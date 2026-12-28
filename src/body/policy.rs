@@ -405,7 +405,8 @@ pub fn classify_mcp_action(
                 _ => None,
             }
         }
-        "body_state" => {
+        "body_state" | "body_handoff" | "body_governance" | "body_fact_write"
+        | "body_ops_state" => {
             let state_action = args
                 .get("action")
                 .and_then(|v| v.as_str())
@@ -1297,6 +1298,51 @@ mod tests {
                     confirmed: false,
                 })
                 .allowed);
+        }
+    }
+
+    #[test]
+    fn test_domain_tools_share_identical_policy_classification_with_body_state() {
+        for (domain_tool, payload) in [
+            (
+                "body_handoff",
+                serde_json::json!({
+                    "action": "locks",
+                    "lock_action": "release",
+                    "resource_id": "res-1",
+                    "force": true
+                }),
+            ),
+            (
+                "body_governance",
+                serde_json::json!({
+                    "action": "memory_override",
+                    "winner_id": "m1",
+                    "retire_ids": ["m2"]
+                }),
+            ),
+            (
+                "body_fact_write",
+                serde_json::json!({
+                    "action": "fact_node_upsert",
+                    "node_type": "project",
+                    "label": "demo"
+                }),
+            ),
+            (
+                "body_ops_state",
+                serde_json::json!({
+                    "action": "runtime_mode",
+                    "mode": "bypass"
+                }),
+            ),
+        ] {
+            let legacy = classify_mcp_action("body_state", &payload);
+            let domain = classify_mcp_action(domain_tool, &payload);
+            assert_eq!(
+                domain, legacy,
+                "Policy classification mismatch for {domain_tool}: {domain:?} vs {legacy:?}"
+            );
         }
     }
 }

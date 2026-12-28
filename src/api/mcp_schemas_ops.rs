@@ -618,6 +618,28 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
 /// 不直接内联进 L0 `core10` 默认 schema，避免膨胀工具列表上下文税（保持 `< 12KB`）。
 pub fn tool_input_examples(tool_name: &str) -> Option<Vec<Value>> {
     match tool_name {
+        "body_handoff" => Some(vec![
+            serde_json::json!({ "action": "locks", "lock_action": "list" }),
+            serde_json::json!({
+                "action": "handoff_save",
+                "from_brain": "agy",
+                "session_id": "sess-demo-01",
+                "goal_summary": "Complete RFC 28 Phase 2 verification",
+                "active_files": ["src/api/mcp_schemas_domains.rs"]
+            }),
+        ]),
+        "body_governance" => Some(vec![
+            serde_json::json!({ "action": "memory_quality", "limit": 10 }),
+            serde_json::json!({ "action": "taint_status", "session_id": "sess-demo-01" }),
+        ]),
+        "body_fact_write" => Some(vec![
+            serde_json::json!({ "action": "fact_nodes_list", "limit": 20 }),
+            serde_json::json!({ "action": "fact_node_upsert", "node_type": "project", "summary": "demo" }),
+        ]),
+        "body_ops_state" => Some(vec![
+            serde_json::json!({ "action": "vitals" }),
+            serde_json::json!({ "action": "manifest" }),
+        ]),
         "body_state" => Some(vec![
             serde_json::json!({ "action": "vitals" }),
             serde_json::json!({ "action": "locks", "lock_action": "list" }),

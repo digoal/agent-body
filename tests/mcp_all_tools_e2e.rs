@@ -90,10 +90,10 @@ fn test_mcp_jsonrpc_protocol_and_profile_exposure() {
 
     // 7. Profile 工具数量与 Schema 合法性全量校验
     for (profile, expected_cnt) in [
-        (McpToolProfile::Full, 43usize),
+        (McpToolProfile::Full, 47usize),
         (McpToolProfile::Core, 10usize),
-        (McpToolProfile::Dev, 18usize),
-        (McpToolProfile::Ops, 20usize),
+        (McpToolProfile::Dev, 21usize),
+        (McpToolProfile::Ops, 23usize),
     ] {
         let srv = McpServer::with_profile(storage.clone(), profile);
         let list_resp = call_rpc(&srv, json!({"jsonrpc": "2.0", "id": 10, "method": "tools/list"}));
@@ -142,7 +142,7 @@ fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
     let storage = Storage::open_in_memory().expect("in-memory storage");
     let server = McpServer::new(storage);
 
-    // 拉取 43 个官方工具全集，确保本次矩阵 100% 覆盖无遗漏
+    // 拉取 47 个官方工具全集，确保本次矩阵 100% 覆盖无遗漏
     let list_resp = call_rpc(&server, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
     let registered_tools: BTreeSet<String> = list_resp["result"]["tools"]
         .as_array()
@@ -150,7 +150,7 @@ fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
         .iter()
         .map(|t| t["name"].as_str().expect("name").to_string())
         .collect();
-    assert_eq!(registered_tools.len(), 43);
+    assert_eq!(registered_tools.len(), 47);
 
     let cases: Vec<(&str, Value)> = vec![
         ("body_brief", json!({"query": "sqlite benchmark", "budget_tokens": 800})),
@@ -196,6 +196,10 @@ fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
         ("body_feedback", json!({"action": "reconcile"})),
         ("body_audit_query", json!({"action": "export", "output_path": audit_csv_s})),
         ("body_state", json!({"action": "manifest"})),
+        ("body_handoff", json!({"action": "locks", "lock_action": "list"})),
+        ("body_governance", json!({"action": "memory_quality", "limit": 5})),
+        ("body_fact_write", json!({"action": "fact_nodes_list", "limit": 5})),
+        ("body_ops_state", json!({"action": "manifest"})),
     ];
 
     let mut covered = BTreeSet::new();
@@ -216,7 +220,7 @@ fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
 
     assert_eq!(
         covered, registered_tools,
-        "43/43 MCP 工具矩阵必须无一遗漏!"
+        "47/47 MCP 工具矩阵必须无一遗漏!"
     );
 }
 
@@ -649,7 +653,7 @@ fn test_mcp_manual_fact_entry_parity() {
     let storage = Storage::open_in_memory().expect("storage");
     let server = McpServer::new(storage.clone());
 
-    // 1. Tool count remains strictly 43
+    // 1. Tool count remains strictly 47 (43 legacy + 4 RFC 28 Phase 2 domain tools)
     let list_resp = call_rpc(
         &server,
         json!({"jsonrpc": "2.0", "id": 1001, "method": "tools/list", "params": {}}),
@@ -657,7 +661,7 @@ fn test_mcp_manual_fact_entry_parity() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 43, "MCP tool count must remain 43");
+    assert_eq!(tools.len(), 47, "MCP tool count must remain 47");
 
     // 2. Upgraded body_asset_register with usage/tags/desc_kv/scan_tier & merge
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -994,7 +998,7 @@ fn test_mcp_memory_governance_detail_quality_boost_downweight_govern_e2e() {
         json!({"jsonrpc": "2.0", "id": 3000, "method": "tools/list", "params": {}}),
     );
     let tools = list_resp["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 43, "43 native MCP tools strict zero bloat");
+    assert_eq!(tools.len(), 47, "47 native MCP tools (43 legacy + 4 domain tools)");
 
     let mm = agent_body::memory::MemoryManager::new(storage.clone());
     let good = mm

@@ -1,5 +1,10 @@
 use serde_json::Value;
 use crate::config::McpToolProfile;
+pub use crate::api::mcp_schemas_domains::{
+    domain_tool_actions, domain_tool_for_body_state_action, is_body_state_domain_tool,
+    BODY_FACT_WRITE_ACTIONS, BODY_GOVERNANCE_ACTIONS, BODY_HANDOFF_ACTIONS,
+    BODY_OPS_STATE_ACTIONS, DOMAIN_BODY_STATE_TOOL_NAMES,
+};
 pub use crate::api::mcp_schemas_ops::tool_input_examples;
 
 /// Core 档位（10 个高频核心工具）：将 tools/list Schema 体积压减 92.8%（tools 数组 3,589 B vs full 49,865 B），大幅降低每轮上下文工具税
@@ -223,10 +228,14 @@ pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
         McpToolProfile::Full => true,
         McpToolProfile::Core => CORE_TOOL_NAMES.contains(&name),
         McpToolProfile::Dev => {
-            CORE_TOOL_NAMES.contains(&name) || DEV_EXTRA_TOOL_NAMES.contains(&name)
+            CORE_TOOL_NAMES.contains(&name)
+                || DEV_EXTRA_TOOL_NAMES.contains(&name)
+                || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
         }
         McpToolProfile::Ops => {
-            CORE_TOOL_NAMES.contains(&name) || OPS_EXTRA_TOOL_NAMES.contains(&name)
+            CORE_TOOL_NAMES.contains(&name)
+                || OPS_EXTRA_TOOL_NAMES.contains(&name)
+                || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
         }
     }
 }
@@ -420,17 +429,31 @@ pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
             .filter(|v| {
                 v.get("name")
                     .and_then(|n| n.as_str())
-                    .map(|name| CORE_TOOL_NAMES.contains(&name) || DEV_EXTRA_TOOL_NAMES.contains(&name))
+                    .map(|name| {
+                        (CORE_TOOL_NAMES.contains(&name) && name != "body_state")
+                            || DEV_EXTRA_TOOL_NAMES.contains(&name)
+                            || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
+                    })
                     .unwrap_or(false)
             })
-            .map(narrow_dev_body_state_schema)
+            .map(|schema| {
+                crate::api::mcp_schemas_domains::narrow_dev_domain_tool_schema(
+                    narrow_dev_body_state_schema(schema),
+                    DEV_BODY_STATE_ACTIONS,
+                    DEV_EXCLUDED_BODY_STATE_PROPERTIES,
+                )
+            })
             .collect(),
         McpToolProfile::Ops => all
             .into_iter()
             .filter(|v| {
                 v.get("name")
                     .and_then(|n| n.as_str())
-                    .map(|name| CORE_TOOL_NAMES.contains(&name) || OPS_EXTRA_TOOL_NAMES.contains(&name))
+                    .map(|name| {
+                        (CORE_TOOL_NAMES.contains(&name) && name != "body_state")
+                            || OPS_EXTRA_TOOL_NAMES.contains(&name)
+                            || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
+                    })
                     .unwrap_or(false)
             })
             .collect(),
@@ -926,12 +949,49 @@ pub fn all_tool_schemas() -> Vec<Value> {
             }),
     ];
     schemas.extend(super::mcp_schemas_ops::ops_tool_schemas());
+    if let Some(base_props) = schemas
+        .iter()
+        .find(|s| s.get("name").and_then(|v| v.as_str()) == Some("body_state"))
+        .and_then(|s| s.get("inputSchema"))
+        .and_then(|s| s.get("properties"))
+        .and_then(|p| p.as_object())
+        .cloned()
+    {
+        schemas.extend(super::mcp_schemas_domains::domain_tool_schemas(&base_props));
+    }
     schemas
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn domain_tools_form_disjoint_exact_partition_of_all_body_state_actions() {
+        assert_eq!(BODY_HANDOFF_ACTIONS.len(), 9);
+        assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 22);
+        assert_eq!(BODY_FACT_WRITE_ACTIONS.len(), 11);
+        assert_eq!(BODY_OPS_STATE_ACTIONS.len(), 39);
+
+        let mut seen = std::collections::HashSet::new();
+        for group in [
+            BODY_HANDOFF_ACTIONS,
+            BODY_GOVERNANCE_ACTIONS,
+            BODY_FACT_WRITE_ACTIONS,
+            BODY_OPS_STATE_ACTIONS,
+        ] {
+            for act in group {
+                assert!(
+                    seen.insert(*act),
+                    "Duplicate action '{}' across domain tools",
+                    act
+                );
+            }
+        }
+        let all_set: std::collections::HashSet<&str> =
+            ALL_BODY_STATE_ACTIONS.iter().copied().collect();
+        assert_eq!(seen, all_set, "4 domain tools must exactly partition ALL_BODY_STATE_ACTIONS");
+    }
 
     #[test]
     fn profile_allowlist_matches_schema_exposure() {
@@ -1021,7 +1081,7 @@ mod tests {
         assert!(core_props.contains_key("approval_token"));
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
-        assert_eq!(full.len(), 43);
+        assert_eq!(full.len(), 47);
         let full_body_state = full
             .iter()
             .find(|s| s["name"] == "body_state")
@@ -1087,15 +1147,39 @@ mod tests {
             );
         }
         let dev = tool_schemas_for_profile(McpToolProfile::Dev);
-        let dev_body_state = dev
+        assert_eq!(dev.len(), 21);
+        assert!(dev.iter().all(|s| s["name"] != "body_state"));
+        assert!(tool_allowed_in_profile(McpToolProfile::Dev, "body_state"));
+        for domain_tool in DOMAIN_BODY_STATE_TOOL_NAMES {
+            assert!(
+                dev.iter().any(|s| s["name"] == *domain_tool),
+                "Dev profile tools/list must include {domain_tool}"
+            );
+        }
+        let dev_actions_count: usize = DOMAIN_BODY_STATE_TOOL_NAMES
             .iter()
-            .find(|s| s["name"] == "body_state")
-            .expect("dev body_state");
-        let dev_actions = dev_body_state["inputSchema"]["properties"]["action"]["enum"]
-            .as_array()
-            .expect("dev action enum");
-        assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 60);
+            .map(|dt| {
+                dev.iter()
+                    .find(|s| s["name"] == *dt)
+                    .expect("domain tool schema")["inputSchema"]["properties"]["action"]["enum"]
+                    .as_array()
+                    .expect("domain action enum")
+                    .len()
+            })
+            .sum();
+        assert_eq!(dev_actions_count, DEV_BODY_STATE_ACTIONS.len());
+        assert_eq!(dev_actions_count, 60);
+
+        let ops = tool_schemas_for_profile(McpToolProfile::Ops);
+        assert_eq!(ops.len(), 23);
+        assert!(ops.iter().all(|s| s["name"] != "body_state"));
+        assert!(tool_allowed_in_profile(McpToolProfile::Ops, "body_state"));
+        for domain_tool in DOMAIN_BODY_STATE_TOOL_NAMES {
+            assert!(
+                ops.iter().any(|s| s["name"] == *domain_tool),
+                "Ops profile tools/list must include {domain_tool}"
+            );
+        }
         for w2 in [
             "undo_list",
             "undo_rollback",
@@ -1218,7 +1302,7 @@ mod tests {
         );
 
         let full = tool_schemas_with_defer_loading(McpToolProfile::Full, true);
-        assert_eq!(full.len(), 43);
+        assert_eq!(full.len(), 47);
         let core_count = full
             .iter()
             .filter(|s| s.get("defer_loading").is_none())
@@ -1228,15 +1312,18 @@ mod tests {
             .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
             .count();
         assert_eq!(core_count, CORE_TOOL_NAMES.len());
-        assert_eq!(deferred_count, 43 - CORE_TOOL_NAMES.len());
+        assert_eq!(deferred_count, 47 - CORE_TOOL_NAMES.len());
 
         let dev = tool_schemas_with_defer_loading(McpToolProfile::Dev, true);
-        assert_eq!(dev.len(), CORE_TOOL_NAMES.len() + DEV_EXTRA_TOOL_NAMES.len());
+        assert_eq!(
+            dev.len(),
+            CORE_TOOL_NAMES.len() - 1 + DEV_EXTRA_TOOL_NAMES.len() + DOMAIN_BODY_STATE_TOOL_NAMES.len()
+        );
         assert_eq!(
             dev.iter()
                 .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
-            DEV_EXTRA_TOOL_NAMES.len()
+            DEV_EXTRA_TOOL_NAMES.len() + DOMAIN_BODY_STATE_TOOL_NAMES.len()
         );
     }
 
@@ -1246,33 +1333,59 @@ mod tests {
         let ops = tool_schemas_for_profile(McpToolProfile::Ops);
         let full = tool_schemas_for_profile(McpToolProfile::Full);
 
-        let dev_bs = dev
+        let dev_ops = dev
             .iter()
-            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
-            .expect("dev body_state");
-        let ops_bs = ops
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_ops_state"))
+            .expect("dev body_ops_state");
+        let ops_ops = ops
             .iter()
-            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
-            .expect("ops body_state");
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_ops_state"))
+            .expect("ops body_ops_state");
+        let dev_gov = dev
+            .iter()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_governance"))
+            .expect("dev body_governance");
         let full_bs = full
             .iter()
             .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
             .expect("full body_state");
 
-        let dev_props = dev_bs["inputSchema"]["properties"].as_object().expect("dev props");
-        let ops_props = ops_bs["inputSchema"]["properties"].as_object().expect("ops props");
+        let dev_props: std::collections::HashSet<&str> = DOMAIN_BODY_STATE_TOOL_NAMES
+            .iter()
+            .flat_map(|dt| {
+                dev.iter()
+                    .find(|s| s.get("name").and_then(Value::as_str) == Some(*dt))
+                    .expect("dev domain tool")["inputSchema"]["properties"]
+                    .as_object()
+                    .expect("dev props")
+                    .keys()
+                    .map(String::as_str)
+            })
+            .collect();
+        let ops_props: std::collections::HashSet<&str> = DOMAIN_BODY_STATE_TOOL_NAMES
+            .iter()
+            .flat_map(|dt| {
+                ops.iter()
+                    .find(|s| s.get("name").and_then(Value::as_str) == Some(*dt))
+                    .expect("ops domain tool")["inputSchema"]["properties"]
+                    .as_object()
+                    .expect("ops props")
+                    .keys()
+                    .map(String::as_str)
+            })
+            .collect();
         let full_props = full_bs["inputSchema"]["properties"].as_object().expect("full props");
 
         for key in DEV_EXCLUDED_BODY_STATE_PROPERTIES {
-            assert!(!dev_props.contains_key(*key), "dev body_state should omit {key}");
-            assert!(ops_props.contains_key(*key), "ops body_state must keep {key}");
+            assert!(!dev_props.contains(*key), "dev domain tools should omit {key}");
+            assert!(ops_props.contains(*key), "ops domain tools must keep {key}");
             assert!(full_props.contains_key(*key), "full body_state must keep {key}");
         }
         for keep in ["window", "snapshot_id", "receipt_id", "wake_mode", "include_revisions"] {
-            assert!(dev_props.contains_key(keep), "dev body_state must keep {keep}");
+            assert!(dev_props.contains(keep), "dev domain tools must keep {keep}");
         }
         assert_eq!(
-            dev_props["include_revisions"].get("default"),
+            dev_gov["inputSchema"]["properties"]["include_revisions"].get("default"),
             Some(&Value::Bool(true))
         );
         assert_eq!(
@@ -1280,11 +1393,11 @@ mod tests {
             Some(&Value::Bool(true))
         );
 
-        let dev_bytes = serde_json::to_string(dev_bs).expect("ser dev").len();
-        let full_bytes = serde_json::to_string(full_bs).expect("ser full").len();
+        let dev_bytes = serde_json::to_string(dev_ops).expect("ser dev").len();
+        let ops_bytes = serde_json::to_string(ops_ops).expect("ser ops").len();
         assert!(
-            dev_bytes < full_bytes,
-            "dev body_state ({dev_bytes}B) must be smaller than full ({full_bytes}B)"
+            dev_bytes < ops_bytes,
+            "dev body_ops_state ({dev_bytes}B) must be smaller than ops ({ops_bytes}B)"
         );
     }
 }

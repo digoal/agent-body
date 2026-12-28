@@ -7,7 +7,15 @@ impl McpToolRegistry {
     pub(super) fn call_body_tool(&self, name: &str, args: &Value) -> Option<Result<String>> {
         if !matches!(
             name,
-            "body_demo_scenario" | "body_benchmark" | "body_feedback" | "body_audit_query" | "body_state"
+            "body_demo_scenario"
+                | "body_benchmark"
+                | "body_feedback"
+                | "body_audit_query"
+                | "body_state"
+                | "body_handoff"
+                | "body_governance"
+                | "body_fact_write"
+                | "body_ops_state"
         ) {
             return None;
         }
@@ -291,7 +299,8 @@ impl McpToolRegistry {
                 }
             }
 
-            "body_state" => self.handle_body_state(args),
+            "body_state" | "body_handoff" | "body_governance" | "body_fact_write"
+            | "body_ops_state" => self.handle_body_state(args),
 
             _ => bail!("Unknown tool: {}", name),
         }

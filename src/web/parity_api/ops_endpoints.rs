@@ -443,6 +443,10 @@ fn map_tool_parity(tool_name: &str) -> (&'static str, &'static str, &'static str
         "body_benchmark" => ("agent-body bench", "POST /api/v1/benchmark/run", "benchmark"),
         "body_feedback" => ("agent-body feedback", "GET/POST /api/v1/feedback", "benchmark"),
         "body_audit_query" => ("agent-body audit", "GET /api/v1/audit/events", "audit"),
+        "body_handoff" => ("agent-body body handoff", "POST /api/v1/body/handoff", "body"),
+        "body_governance" => ("agent-body memory govern", "GET /api/v1/governance", "governance"),
+        "body_fact_write" => ("agent-body fact manual", "GET /api/v1/facts", "facts"),
+        "body_ops_state" => ("agent-body body vitals", "GET /api/v1/body/vitals", "body"),
         "body_state" => ("agent-body body", "GET /api/v1/body/manifest", "body"),
         _ => ("", "", ""),
     }

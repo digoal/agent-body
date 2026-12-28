@@ -37,6 +37,11 @@ impl McpToolRegistry {
         }
     }
 
+    /// 列出当前 MCP 注册表生效的工具暴露档位。
+    pub fn profile(&self) -> crate::config::McpToolProfile {
+        self.profile
+    }
+
     /// 列出所有按当前 Profile 暴露的 MCP 工具及其标准 JSON Schema
     pub fn list_tools(&self) -> Vec<Value> {
         crate::api::mcp_schemas::tool_schemas_for_profile(self.profile)
@@ -62,26 +67,55 @@ impl McpToolRegistry {
                 self.profile.as_str()
             );
         }
-        if name == "body_state" {
+        if name == "body_state" || crate::api::mcp_schemas::is_body_state_domain_tool(name) {
             let action = resolve_body_state_action(&args);
             if !crate::api::mcp_schemas::is_known_body_state_action(action) {
-                let valid = match self.profile {
-                    crate::config::McpToolProfile::Core => {
-                        crate::api::mcp_schemas::CORE_BODY_STATE_ACTIONS.join(", ")
-                    }
-                    crate::config::McpToolProfile::Dev => {
-                        crate::api::mcp_schemas::DEV_BODY_STATE_ACTIONS.join(", ")
-                    }
-                    crate::config::McpToolProfile::Ops | crate::config::McpToolProfile::Full => {
-                        crate::api::mcp_schemas::ALL_BODY_STATE_ACTIONS.join(", ")
+                let valid = if let Some(domain_actions) =
+                    crate::api::mcp_schemas::domain_tool_actions(name)
+                {
+                    domain_actions
+                        .iter()
+                        .copied()
+                        .filter(|a| {
+                            crate::api::mcp_schemas::body_state_action_allowed_in_profile(
+                                self.profile,
+                                a,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    match self.profile {
+                        crate::config::McpToolProfile::Core => {
+                            crate::api::mcp_schemas::CORE_BODY_STATE_ACTIONS.join(", ")
+                        }
+                        crate::config::McpToolProfile::Dev => {
+                            crate::api::mcp_schemas::DEV_BODY_STATE_ACTIONS.join(", ")
+                        }
+                        crate::config::McpToolProfile::Ops | crate::config::McpToolProfile::Full => {
+                            crate::api::mcp_schemas::ALL_BODY_STATE_ACTIONS.join(", ")
+                        }
                     }
                 };
                 bail!(
-                    "Unknown body_state action '{}' (valid actions for profile '{}': {})",
+                    "Unknown {} action '{}' (valid actions for profile '{}': {})",
+                    name,
                     action,
                     self.profile.as_str(),
                     valid
                 );
+            }
+            if let Some(domain_actions) = crate::api::mcp_schemas::domain_tool_actions(name) {
+                if !domain_actions.contains(&action) {
+                    let owner =
+                        crate::api::mcp_schemas::domain_tool_for_body_state_action(action);
+                    bail!(
+                        "Action '{}' belongs to '{}', not '{}'",
+                        action,
+                        owner,
+                        name
+                    );
+                }
             }
             if !crate::api::mcp_schemas::body_state_action_allowed_in_profile(self.profile, action) {
                 let required_hint = if crate::api::mcp_schemas::body_state_action_allowed_in_profile(
@@ -93,7 +127,8 @@ impl McpToolRegistry {
                     "switch to 'ops' or 'full'"
                 };
                 bail!(
-                    "body_state action '{}' is not available in MCP profile '{}' ({})",
+                    "{} action '{}' is not available in MCP profile '{}' ({})",
+                    name,
                     action,
                     self.profile.as_str(),
                     required_hint
@@ -312,7 +347,7 @@ fn extract_mcp_target_id(args: &Value) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn resolve_body_state_action(args: &Value) -> &str {
+pub(crate) fn resolve_body_state_action(args: &Value) -> &str {
     args.get("action")
         .and_then(|v| v.as_str())
         .map(str::trim)

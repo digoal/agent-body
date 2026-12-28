@@ -219,9 +219,12 @@ impl McpServer {
                         &self.session_id,
                     ),
                 );
+                let deprecated_action = (tool_name == "body_state"
+                    && self.tools.profile() != crate::config::McpToolProfile::Core)
+                    .then(|| crate::api::mcp_tools::resolve_body_state_action(&args).to_string());
                 match self.tools.call_tool(tool_name, args) {
                     Ok(text) => {
-                        let result = serde_json::json!({
+                        let mut result = serde_json::json!({
                             "content": [
                                 {
                                     "type": "text",
@@ -230,6 +233,24 @@ impl McpServer {
                             ],
                             "isError": false
                         });
+                        if let Some(action) = deprecated_action {
+                            let replacement =
+                                crate::api::mcp_schemas::domain_tool_for_body_state_action(&action);
+                            if let Some(obj) = result.as_object_mut() {
+                                obj.insert(
+                                    "_meta".to_string(),
+                                    serde_json::json!({
+                                        "deprecated": true,
+                                        "replacement_tool": replacement,
+                                        "removal_target": "v1.6.0",
+                                        "message": format!(
+                                            "Tool 'body_state' is deprecated in v1.5.0 for action '{}'; use '{}' instead.",
+                                            action, replacement
+                                        )
+                                    }),
+                                );
+                            }
+                        }
                         JsonRpcResponse {
                             jsonrpc: "2.0".to_string(),
                             id: Some(id),
@@ -459,7 +480,7 @@ mod tests {
 
         assert_eq!(v["id"], "req-2");
         let tools = v["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 43, "必须注册全部 43 个原生 MCP 工具");
+        assert_eq!(tools.len(), 47, "必须注册全部 47 个原生 MCP 工具（43 legacy + 4 领域工具）");
         assert!(tools.iter().any(|t| t["name"] == "body_state"));
         assert!(tools.iter().any(|t| t["name"] == "body_audit_query"));
         assert!(tools.iter().any(|t| t["name"] == "body_feedback"));
@@ -1108,7 +1129,7 @@ mod tests {
         let full_tools = full_v["result"]["tools"].as_array().expect("full array");
         let core_tools = core_v["result"]["tools"].as_array().expect("core array");
 
-        assert_eq!(full_tools.len(), 43);
+        assert_eq!(full_tools.len(), 47);
         assert_eq!(core_tools.len(), 10);
         assert!(core_resp.len() < 5 * 1024, "Core tools/list payload 应小于 5KB, 实测 {}", core_resp.len());
         assert!(core_tools.iter().any(|t| t["name"] == "body_state"));
@@ -2174,13 +2195,13 @@ mod tests {
             .expect("full tools/list");
         let full_val: Value = serde_json::from_str(&full_raw).expect("parse full");
         let full_tools = full_val["result"]["tools"].as_array().expect("full tools");
-        assert_eq!(full_tools.len(), 43);
+        assert_eq!(full_tools.len(), 47);
         assert_eq!(
             full_tools
                 .iter()
                 .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
-            33
+            37
         );
 
         let full_plain_raw = full_server
@@ -2190,7 +2211,7 @@ mod tests {
             .expect("full plain tools/list");
         let full_plain_val: Value = serde_json::from_str(&full_plain_raw).expect("parse full plain");
         let full_plain_tools = full_plain_val["result"]["tools"].as_array().expect("tools");
-        assert_eq!(full_plain_tools.len(), 43);
+        assert_eq!(full_plain_tools.len(), 47);
         assert!(full_plain_tools.iter().all(|t| t.get("defer_loading").is_none()));
 
         let ops_defer_raw = ops_server
@@ -2200,12 +2221,13 @@ mod tests {
             .expect("ops defer tools/list");
         let ops_defer_val: Value = serde_json::from_str(&ops_defer_raw).expect("parse ops");
         let ops_tools = ops_defer_val["result"]["tools"].as_array().expect("ops tools");
+        assert_eq!(ops_tools.len(), 23);
         assert_eq!(
             ops_tools
                 .iter()
                 .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
-            10
+            14
         );
 
         let ops_default_raw = ops_server
@@ -2213,12 +2235,83 @@ mod tests {
             .expect("ops default tools/list");
         let ops_default_val: Value = serde_json::from_str(&ops_default_raw).expect("parse ops default");
         let ops_default_tools = ops_default_val["result"]["tools"].as_array().expect("ops default tools");
+        assert_eq!(ops_default_tools.len(), 23);
         assert_eq!(
             ops_default_tools
                 .iter()
                 .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
-            10
+            14
         );
+    }
+
+    #[test]
+    fn test_domain_tools_dispatch_and_body_state_deprecation_meta() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let core_server =
+            McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Core);
+        let dev_server =
+            McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Dev);
+        let full_server = McpServer::with_profile(storage, crate::config::McpToolProfile::Full);
+
+        // 1. Direct calls to all 4 domain tools succeed
+        for (idx, (tool, args)) in [
+            ("body_handoff", serde_json::json!({"action": "locks", "lock_action": "list"})),
+            ("body_governance", serde_json::json!({"action": "memory_quality", "limit": 5})),
+            ("body_fact_write", serde_json::json!({"action": "fact_nodes_list", "limit": 5})),
+            ("body_ops_state", serde_json::json!({"action": "manifest"})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 500 + idx,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": args }
+            });
+            let raw = full_server.handle_message(&req.to_string()).expect("resp");
+            let val: Value = serde_json::from_str(&raw).expect("json");
+            assert_eq!(val["result"]["isError"], false, "{tool} failed: {val}");
+            assert!(val["result"].get("_meta").is_none(), "{tool} must not emit deprecation _meta");
+        }
+
+        // 2. Wrong-domain action fails cleanly with owner hint
+        let wrong_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 510,
+            "method": "tools/call",
+            "params": { "name": "body_handoff", "arguments": { "action": "manifest" } }
+        });
+        let wrong_raw = dev_server.handle_message(&wrong_req.to_string()).expect("wrong resp");
+        let wrong_val: Value = serde_json::from_str(&wrong_raw).expect("wrong json");
+        assert_eq!(wrong_val["result"]["isError"], true);
+        let wrong_txt = wrong_val["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(
+            wrong_txt.contains("body_ops_state"),
+            "expected owner hint 'body_ops_state', got: {wrong_txt}"
+        );
+
+        // 3. Legacy body_state under Dev/Full succeeds with _meta deprecation hint
+        let dep_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 511,
+            "method": "tools/call",
+            "params": { "name": "body_state", "arguments": { "action": "manifest" } }
+        });
+        for srv in [&dev_server, &full_server] {
+            let dep_raw = srv.handle_message(&dep_req.to_string()).expect("dep resp");
+            let dep_val: Value = serde_json::from_str(&dep_raw).expect("dep json");
+            assert_eq!(dep_val["result"]["isError"], false);
+            assert_eq!(dep_val["result"]["_meta"]["deprecated"], true);
+            assert_eq!(dep_val["result"]["_meta"]["replacement_tool"], "body_ops_state");
+            assert_eq!(dep_val["result"]["_meta"]["removal_target"], "v1.6.0");
+        }
+
+        // 4. Core body_state stays frozen with no deprecation _meta
+        let core_raw = core_server.handle_message(&dep_req.to_string()).expect("core resp");
+        let core_val: Value = serde_json::from_str(&core_raw).expect("core json");
+        assert_eq!(core_val["result"]["isError"], false);
+        assert!(core_val["result"].get("_meta").is_none());
     }
 }
