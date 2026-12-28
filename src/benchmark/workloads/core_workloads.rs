@@ -452,7 +452,9 @@ pub(super) fn run_w4_placement_governance(storage: Arc<dyn StorageProvider>) -> 
     let body_us = t_body.elapsed().as_micros();
     let body_tokens = estimate_tokens(&serde_json::to_string(&body_out)?);
 
-    let sla_passed = intercepted == cases.len() as i64 && body_us < 200_000;
+    // debug 构建无优化，放宽 5x（与 W12/W18/W21/W22 一致）；release 仍严守 200ms
+    let w4_limit_us = if cfg!(debug_assertions) { 1_000_000 } else { 200_000 };
+    let sla_passed = intercepted == cases.len() as i64 && body_us < w4_limit_us;
     let mut res = finalize_result(
         "W4",
         "placement_governance",
