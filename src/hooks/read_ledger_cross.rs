@@ -46,14 +46,14 @@ pub(crate) const CROSS_SESSION_HEAD_TARGET_BYTES: usize = 2_400;
 pub(crate) const CROSS_SESSION_HEAD_MIN_LINES: usize = 15;
 pub(crate) const CROSS_SESSION_HEAD_MAX_LINES: usize = 45;
 pub(crate) const CROSS_SESSION_WIDE_PROBE_MIN_LINES: usize = 401;
-pub(crate) const CROSS_SESSION_MIN_NET_SAVED_BYTES: u64 = 3_072;
-pub(crate) const EST_CROSS_SESSION_DIGEST_BYTES: u64 = 520;
+pub(crate) const CROSS_SESSION_MIN_NET_SAVED_BYTES: u64 = 6_144;
+pub(crate) const EST_CROSS_SESSION_DIGEST_BYTES: u64 = 360;
 
 const HASH_HEAD_LIMIT_BYTES: u64 = 512 * 1024;
 const HASH_TAIL_LIMIT_BYTES: u64 = 64 * 1024;
 const MAX_HOT_RANGES: usize = 6;
-const MAX_DOC_SUMMARY_BYTES: usize = 220;
-const MAX_OUTLINE_COMPACT_BYTES: usize = 480;
+const MAX_DOC_SUMMARY_BYTES: usize = 140;
+const MAX_OUTLINE_COMPACT_BYTES: usize = 260;
 const MAX_HEADER_SCAN_LINES: usize = 80;
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV1A_PRIME: u64 = 0x100000001b3;
@@ -413,7 +413,7 @@ fn format_compact_outline_summary(path_obj: &Path, after_line: usize) -> (String
         after
     };
     let mut parts = Vec::new();
-    for item in chosen.into_iter().take(12) {
+    for item in chosen.into_iter().take(6) {
         parts.push(crate::hooks::outline::format_outline_item_compact(item));
     }
     let compact = sanitize_digest_text(&parts.join(" ; "), MAX_OUTLINE_COMPACT_BYTES);
@@ -431,7 +431,7 @@ fn format_reuse_hint(
         format_intervals(&entry.hot_ranges)
     };
     let mut msg = format!(
-        "[agent-body 跨会话 ReadLedger 摘要复用] {} ({}, {}L, {}B, 物理指纹一致) 前序会话已读区间 [{}]；本次首屏已收敛至 L1~{}。",
+        "[agent-body 跨会话 ReadLedger 摘要复用] {} ({}, {}L, {}B) 已读[{}] -> 首屏L1~{}",
         base_name(&entry.path),
         entry.language,
         entry.total_lines,
@@ -450,15 +450,15 @@ fn format_reuse_hint(
     let next_start = head_end.saturating_add(1).min(entry.total_lines);
     let guide = match client {
         BridgeClient::Claude => format!(
-            "\n若需后续段落请按 Read(offset={}, limit=...) 精准切片读取，或再次直接读取本文件即可自动放行完整正文。",
+            "\n续读: Read(offset={}, limit=...)；再次整读放行全文。",
             next_start
         ),
         BridgeClient::Agy => format!(
-            "\n若需后续段落请按 StartLine={}/EndLine=... 精准切片读取，或再次直接读取本文件即可自动放行完整正文。",
+            "\n续读: StartLine={}/EndLine=...；再次整读放行全文。",
             next_start
         ),
         _ => format!(
-            "\n若需后续段落请按行号精准切片读取（如 L{}~...），或再次直接读取本文件即可自动放行完整正文。",
+            "\n续读: L{}~...；再次整读放行全文。",
             next_start
         ),
     };

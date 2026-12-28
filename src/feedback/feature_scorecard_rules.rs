@@ -11,7 +11,7 @@ use chrono::DateTime;
 use serde_json::Value;
 
 use super::feature_scorecard::{
-    decide_feature_verdict, round4, FeatureScorecard, FEATURE_CATALOG,
+    decide_feature_verdict_with_overhead, round4, FeatureScorecard, FEATURE_CATALOG,
 };
 use super::product_evolution::EvalInputs;
 use crate::hooks::prescription::InjectionRecord;
@@ -60,7 +60,7 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
-            let verdict = decide_feature_verdict(
+            let verdict = decide_feature_verdict_with_overhead(
                 contract,
                 raw.telemetry_events,
                 raw.sample_size,
@@ -68,12 +68,25 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 raw.primary_value,
                 raw.counter_value,
                 net_tokens,
+                raw.injected_tokens,
             );
-            let rationale = if raw.rationale.is_empty() {
+            let mut rationale = if raw.rationale.is_empty() {
                 format!("events={}, sample={}/{}", raw.telemetry_events, raw.sample_size, contract.min_sample_size)
             } else {
                 raw.rationale
             };
+            if !contract.token_saving_claim
+                && contract.max_avg_injected_tokens > 0
+                && raw.trigger_count > 0
+            {
+                let avg_injected = raw.injected_tokens as f64 / raw.trigger_count as f64;
+                if avg_injected > contract.max_avg_injected_tokens as f64 + 1e-9 {
+                    rationale.push_str(&format!(
+                        "；注入开销超限 avg={:.1} > {} tok/次",
+                        avg_injected, contract.max_avg_injected_tokens
+                    ));
+                }
+            }
             FeatureScorecard {
                 id: contract.id.to_string(),
                 owner_module: contract.owner_module.to_string(),
@@ -579,17 +592,57 @@ fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
 
 fn eval_loop_breaker(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["loop_breaker"]);
-    if evs.is_empty() { return RawScore::default(); }
-    let n = evs.len();
-    let blocks: Vec<(i64, String)> = evs.iter().filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r)))).collect();
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let telemetry_events = evs.len();
+    let triggers: Vec<&&KernelEventRecord> = evs
+        .iter()
+        .filter(|r| {
+            let act = payload_str(r, "action_kind").to_ascii_lowercase();
+            let out = payload_str(r, "outcome").to_ascii_lowercase();
+            act != "command_reset" && out != "ok"
+        })
+        .collect();
+    let resets_excluded = telemetry_events.saturating_sub(triggers.len());
+    let n = triggers.len();
+    if n == 0 {
+        return RawScore {
+            telemetry_events,
+            sample_size: 0,
+            trigger_count: 0,
+            primary_value: None,
+            counter_value: None,
+            saved_tokens: sum_saved_tokens(&evs),
+            injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["loop_breaker"]),
+            rationale: format!("triggers=0, resets_excluded={}", resets_excluded),
+        };
+    }
+    let blocks: Vec<(i64, String)> = triggers
+        .iter()
+        .filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r))))
+        .collect();
     let overrides = count_override_matches(&blocks, &inputs.audit_events, OVERRIDE_WINDOW_SECS)
-        .max(evs.iter().filter(|r| outcome_in(r, &["override", "rerun", "ignored"])).count()).min(n);
+        .max(
+            triggers
+                .iter()
+                .filter(|r| outcome_in(r, &["override", "rerun", "ignored"]))
+                .count(),
+        )
+        .min(n);
     let switched = n.saturating_sub(overrides);
     RawScore {
-        telemetry_events: n, sample_size: n, trigger_count: n,
-        primary_value: ratio(switched, n), counter_value: ratio(overrides, n),
-        saved_tokens: sum_saved_tokens(&evs), injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["loop_breaker"]),
-        rationale: format!("switched={}/{}, forced_rerun_60s={}/{}", switched, n, overrides, n),
+        telemetry_events,
+        sample_size: n,
+        trigger_count: n,
+        primary_value: ratio(switched, n),
+        counter_value: ratio(overrides, n),
+        saved_tokens: sum_saved_tokens(&evs),
+        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["loop_breaker"]),
+        rationale: format!(
+            "switched={}/{}, forced_rerun_60s={}/{}, resets_excluded={}",
+            switched, n, overrides, n, resets_excluded
+        ),
     }
 }
 
@@ -929,5 +982,46 @@ mod tests {
         let bg_ok = evaluate_feature_scorecards(&warn_only).into_iter().find(|c| c.id == "budget_guard").expect("bg");
         assert_eq!(bg_ok.primary_value, Some(1.0));
         assert_eq!(bg_ok.counter_value, Some(0.0));
+    }
+
+    #[test]
+    fn test_wave41_eval_loop_breaker_excludes_command_resets() {
+        let mut inputs = empty_inputs();
+        let now = Utc::now();
+        // 17 routine command_reset/ok events must NOT inflate sample_size / trigger_count
+        for i in 0..17 {
+            inputs.hook_telemetry_events.push(mk_ht_act(
+                "loop_breaker",
+                "command_reset",
+                "ok",
+                0,
+                0,
+                "cargo test",
+                now + Duration::seconds(i),
+            ));
+        }
+        // 12 real ask triggers (below n_min=15)
+        for i in 0..12 {
+            inputs.hook_telemetry_events.push(mk_ht_act(
+                "loop_breaker",
+                "command_loop_ask",
+                "ask",
+                0,
+                0,
+                "cargo test",
+                now + Duration::seconds(100 + i),
+            ));
+        }
+        let lb = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "loop_breaker")
+            .expect("loop_breaker");
+        assert_eq!(lb.telemetry_events, 29);
+        assert_eq!(lb.sample_size, 12);
+        assert_eq!(lb.trigger_count, 12);
+        assert_eq!(lb.primary_value, Some(1.0));
+        assert_eq!(lb.counter_value, Some(0.0));
+        assert_eq!(lb.verdict, crate::feedback::feature_scorecard::FeatureVerdict::InsufficientData);
+        assert!(lb.rationale.contains("resets_excluded=17"), "rationale={}", lb.rationale);
     }
 }

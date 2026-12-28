@@ -260,7 +260,7 @@ fn test_phase82_outline_and_read_ledger_integration() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let big_file = tmp.path().join("sample_engine.rs");
     let mut code = String::new();
-    for i in 1..=360 {
+    for i in 1..=400 {
         if i == 20 || i == 280 {
             code.push_str(&format!("pub fn api_entry_{}() -> i32 {{ {} }}\n", i, i));
         } else {
@@ -340,6 +340,29 @@ fn test_phase82_outline_and_read_ledger_integration() {
         policy: &policy,
     });
     assert!(matches!(after_inv, ReadLedgerDecision::AllowRecord { .. }));
+
+    // 剩余未读行 <= 120 时不再注入骨架导览，避免低 ROI 提示开销
+    let small_rem_ow = serde_json::json!({ "StartLine": 1, "EndLine": 280 });
+    let small_rem = store.evaluate_pre_read(&ReadLedgerRequest {
+        conversation_id: "integration-phase82-small-rem",
+        agent_id: None,
+        transcript_path: None,
+        cwd: None,
+        step_idx: 1,
+        args: &req_args,
+        upstream_overwrite: Some(&small_rem_ow),
+        policy: &policy,
+    });
+    match small_rem {
+        ReadLedgerDecision::AllowRecord { outline_hint, .. } => {
+            assert!(
+                outline_hint.is_none(),
+                "expected no outline_hint when remaining lines <= 120, got {:?}",
+                outline_hint
+            );
+        }
+        other => panic!("unexpected small remainder decision: {:?}", other),
+    }
 }
 
 #[test]

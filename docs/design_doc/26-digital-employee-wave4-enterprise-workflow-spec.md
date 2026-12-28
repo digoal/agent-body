@@ -163,3 +163,24 @@ git status && git diff --stat
 ### 7.3 回滚准则
 - 本步改动均为向后兼容的词表校准、只读遥测埋点与过激截断阈值放宽，**0 schema 变更、0 接口破坏**；
 - 若某特征上线后出现误报或噪音升高，可通过既有配置开关降级或直接回退对应单文件提交（`git revert`），无需迁移数据库或清理用户账本。
+
+## 八、Wave 4.1 活体真 Harmful 治理记录（2026-12-27）
+
+基于 Wave 4 提交 `573b009` 后的宿主机只读记分卡基线（`proven=3 | neutral=1 | vaporware=0 | harmful=2 | insufficient_data=5 | uninstrumented=7`），对两项 `harmful`（`read_ledger` `-34,218` tok、`loop_breaker` `-200` tok）与测试遥测污染完成根因取证并落地四项零 Schema 治理：
+
+1. **封堵集成测试遥测污染源（`src/hooks/prescription.rs`）**：
+   - 根因：`is_test_binary()` 仅识别 `/deps/` 与 `\deps\`，遗漏 Cargo 新布局 `target/*/build/*/out/*`，导致集成测试写入宿主机 `~/.agent-body/body.db` 与 `prescription_injections.jsonl`。
+   - 治理：抽取 `is_test_exe_path(path)`，同时覆盖 `/deps/`、`\deps\` 与 `(/build/ && /out/)`、`(\build\ && \out\)`，并补单测覆盖发布/安装路径不被误判。
+2. **收敛 `read_ledger` 注入膨胀并抬高 ROI 门槛（保持 `token_saving_claim: true`，绝不美化公式）**：
+   - 根因：7 天窗口内 `read_ledger` 真实账本均值 `413.1` tok/次（520..2540B），118 次 `outline_hint` 为 0B 净省，仅 2 次 `deny_duplicate` 省 `816B`（`233` est tok），叠加并行 `outline` 提示导致净收益 `-34,218` tok。
+   - 治理：
+     - `src/hooks/read_ledger_cross.rs`：`MAX_DOC_SUMMARY_BYTES` `220→140`、`MAX_OUTLINE_COMPACT_BYTES` `480→260`、`EST_CROSS_SESSION_DIGEST_BYTES` `520→360`、`CROSS_SESSION_MIN_NET_SAVED_BYTES` `3,072→6,144`（>= 10:1 ROI 门槛）、导览条目 `12→6`，并精简复用提示措辞；
+     - `src/hooks/read_ledger.rs`：新增 `READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES = 640` 与 `READ_LEDGER_OUTLINE_MIN_REMAINING_LINES = 120`，仅在剩余未读行 `> 120` 时注入压缩骨架导览（保留 `TokenGuardPolicy::default().outline_max_bytes = 1400` 兼容既有配置）；
+     - `src/hooks/prescription.rs`：新增 `MAX_NAV_RX_BYTES = 900`，单轮内 `read_ledger` / `outline` 导航提示总字节封顶 `900B`，且绝不阻断 `loop_breaker` / `aopcc_recovery` / `watermark` / `preflight_edit` 等安全与自愈护栏。
+   - 诚实边界：历史 7 天账本未篡改，因此 `read_ledger` 在新流量积累覆盖历史高开销前仍会如实显示为 `harmful`。
+3. **修复非压缩类提示型护栏契约错配与 `loop_breaker` 分母虚胖**：
+   - 根因：`loop_breaker`、`aopcc_recovery`、`procedural_playbook`、`preflight_edit`、`verify_gate`、`budget_guard` 属于安全/重试护栏而非字节压缩器，却被错误标记 `token_saving_claim: true`，导致只要注入 1 条提示即必判 `harmful`；且 `eval_loop_breaker` 将常规 `command_reset/ok`（17 条）计入分母，虚抬样本量越过 `n_min=15`（真实 `ask` 触发仅 12 条）。
+   - 治理：
+     - `src/feedback/feature_scorecard.rs`：`token_saving_claim: true` 严格收敛至 `distill`、`read_ledger`、`token_guard` 三项压缩器；为上述 6 项护栏新增 `max_avg_injected_tokens: 200` 开销红线，通过 `decide_feature_verdict_with_overhead` 确保啰嗦护栏仍会被判 `harmful`；
+     - `src/feedback/feature_scorecard_rules.rs`：调用 `decide_feature_verdict_with_overhead` 并在超限时追加原因；`eval_loop_breaker` 排除 `command_reset` / `outcome == "ok"`（保留 `telemetry_events` 全量计数，仅用真实触发计 `sample_size` 与 `trigger_count`）。
+4. **硬红线与兼容性**：0 新增 SQLite 表 / 0 新增 SPI / 0 新增顶层 MCP 工具或 CLI 组 / 0 新增 `let _ =` / 不篡改宿主机 `~/.agent-body/body.db` 与 `prescription_injections.jsonl`。

@@ -22,6 +22,9 @@ use serde_json::Value;
 /// 处方缓存的最大字节预算（与水位导览、自愈处方共享）
 pub const MAX_RX_CACHE_BYTES: usize = 2600;
 
+/// 导航类提示（`read_ledger` / `outline`）单轮最大字节预算，避免并行读取叠加吞噬上下文
+const MAX_NAV_RX_BYTES: usize = 900;
+
 /// 按会话 ID 计算处方缓存路径
 pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
     let safe_id: String = conv_id
@@ -80,10 +83,31 @@ pub fn push_rx_hint(conv_id: &str, hint: &str) -> bool {
     if existing_trimmed.contains(trimmed) {
         return false;
     }
-    let combined = if existing_trimmed.is_empty() {
-        truncate_utf8_bytes(trimmed, MAX_RX_CACHE_BYTES)
+    let is_nav = matches!(classify_injection_source(trimmed), "read_ledger" | "outline");
+    let has_nav = existing_trimmed.contains("[agent-body 文件骨架导览]")
+        || existing_trimmed.contains("[agent-body 跨会话 ReadLedger")
+        || existing_trimmed.contains("[agent-body ReadLedger");
+    if is_nav && has_nav && existing_trimmed.len() >= MAX_NAV_RX_BYTES {
+        return false;
+    }
+    let effective_limit = if is_nav {
+        let nav_cap = MAX_NAV_RX_BYTES.min(MAX_RX_CACHE_BYTES);
+        if existing_trimmed.is_empty() || has_nav {
+            nav_cap
+        } else {
+            existing_trimmed
+                .len()
+                .saturating_add(2)
+                .saturating_add(nav_cap)
+                .min(MAX_RX_CACHE_BYTES)
+        }
     } else {
-        let remaining = MAX_RX_CACHE_BYTES.saturating_sub(existing_trimmed.len() + 2);
+        MAX_RX_CACHE_BYTES
+    };
+    let combined = if existing_trimmed.is_empty() {
+        truncate_utf8_bytes(trimmed, effective_limit)
+    } else {
+        let remaining = effective_limit.saturating_sub(existing_trimmed.len() + 2);
         if remaining < 120 {
             return false;
         }
@@ -162,14 +186,19 @@ pub fn injections_path() -> PathBuf {
         .join("prescription_injections.jsonl")
 }
 
-/// 是否运行在测试二进制中（编译期 `cfg!(test)` 或可执行文件位于 `target/*/deps/` 下）
+/// 判定可执行文件路径是否属于 Cargo 测试二进制（兼容 `target/*/deps/` 与 `target/*/build/*/out/`）
+pub(crate) fn is_test_exe_path(path: &str) -> bool {
+    path.contains("/deps/")
+        || path.contains("\\deps\\")
+        || (path.contains("/build/") && path.contains("/out/"))
+        || (path.contains("\\build\\") && path.contains("\\out\\"))
+}
+
+/// 是否运行在测试二进制中（编译期 `cfg!(test)` 或可执行文件位于 Cargo 测试目录）
 pub(crate) fn is_test_binary() -> bool {
     cfg!(test)
         || std::env::current_exe()
-            .map(|p| {
-                let s = p.to_string_lossy();
-                s.contains("/deps/") || s.contains("\\deps\\")
-            })
+            .map(|p| is_test_exe_path(&p.to_string_lossy()))
             .unwrap_or(false)
 }
 
@@ -397,5 +426,55 @@ mod tests {
         for (hint, expected) in cases {
             assert_eq!(classify_injection_source(hint), expected, "hint={hint}");
         }
+    }
+
+    #[test]
+    fn test_is_test_exe_path_covers_deps_and_build_out_layouts() {
+        assert!(is_test_exe_path(
+            "/root/new/src/agent-body/target/debug/deps/wave3_integration-abc123"
+        ));
+        assert!(is_test_exe_path(
+            "C:\\repo\\target\\debug\\deps\\hooks_integration.exe"
+        ));
+        assert!(is_test_exe_path(
+            "/root/new/src/agent-body/target/debug/build/agent-body/1234abcd/out/hooks_integration"
+        ));
+        assert!(is_test_exe_path(
+            "C:\\repo\\target\\debug\\build\\agent-body\\1234abcd\\out\\hooks_integration.exe"
+        ));
+        assert!(!is_test_exe_path(
+            "/root/new/src/agent-body/target/debug/agent-body"
+        ));
+        assert!(!is_test_exe_path(
+            "/root/new/src/agent-body/target/release/agent-body"
+        ));
+        assert!(!is_test_exe_path("/root/.local/bin/agent-body"));
+    }
+
+    #[test]
+    fn test_push_rx_hint_caps_nav_bytes_without_blocking_guardrails() {
+        let conv = format!("test-nav-cap-{}", std::process::id());
+        let path = rx_cache_path_for_conv(&conv);
+        let _ = fs::remove_file(&path);
+
+        let nav1 = format!("[agent-body 文件骨架导览] a.rs\n{}", "line_item_1234567890\n".repeat(45));
+        assert!(push_rx_hint(&conv, &nav1));
+        let after_first = fs::read_to_string(&path).expect("rx after first nav");
+        assert!(
+            after_first.len() <= MAX_NAV_RX_BYTES,
+            "first nav hint must be capped at {}B, got {}B",
+            MAX_NAV_RX_BYTES,
+            after_first.len()
+        );
+
+        let nav2 = format!("[agent-body ReadLedger] b.rs\n{}", "extra_nav_detail_0123\n".repeat(25));
+        assert!(!push_rx_hint(&conv, &nav2), "second nav hint must be skipped once nav cap reached");
+
+        let guard = "[agent-body 循环熔断] 连续失败 3 次，请切换排查策略";
+        assert!(push_rx_hint(&conv, guard), "guardrail hint must never be blocked by nav cap");
+        let after_guard = fs::read_to_string(&path).expect("rx after guard");
+        assert!(after_guard.contains(guard));
+
+        let _ = fs::remove_file(&path);
     }
 }

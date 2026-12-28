@@ -75,6 +75,8 @@ pub struct FeatureKpiContract {
     pub target: f64,
     pub counter_redline: f64,
     pub token_saving_claim: bool,
+    /// 非压缩类提示型护栏的单次触发平均注入 Token 红线（`0` 表示不适用）
+    pub max_avg_injected_tokens: u64,
     pub next_hop_window_secs: u64,
     pub override_window_secs: u64,
     pub attribution_mode: AttributionMode,
@@ -93,6 +95,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.60,
         counter_redline: 0.20,
         token_saving_claim: true,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -108,6 +111,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.30,
         counter_redline: 0.30,
         token_saving_claim: true,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -123,6 +127,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.20,
         counter_redline: 0.20,
         token_saving_claim: true,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 60,
         attribution_mode: AttributionMode::Observational,
@@ -138,6 +143,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.60,
         counter_redline: 0.15,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 60,
         attribution_mode: AttributionMode::Observational,
@@ -152,7 +158,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.35,
         target: 0.50,
         counter_redline: 0.40,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -168,6 +175,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.70,
         counter_redline: 0.05,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -182,7 +190,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.50,
         target: 0.60,
         counter_redline: 0.40,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -197,7 +206,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.10,
         target: 0.15,
         counter_redline: 0.30,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -213,6 +223,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.99,
         counter_redline: 0.0,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -228,6 +239,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.95,
         counter_redline: 0.10,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 180,
         override_window_secs: 60,
         attribution_mode: AttributionMode::Observational,
@@ -242,7 +254,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.40,
         target: 0.60,
         counter_redline: 0.25,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 60,
         attribution_mode: AttributionMode::Observational,
@@ -257,7 +270,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.25,
         target: 0.40,
         counter_redline: 0.80,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -272,7 +286,8 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         baseline: 0.45,
         target: 0.60,
         counter_redline: 0.40,
-        token_saving_claim: true,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 200,
         next_hop_window_secs: 180,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -288,6 +303,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 1.00,
         counter_redline: 0.05,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -303,6 +319,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.95,
         counter_redline: 0.05,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -318,6 +335,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.99,
         counter_redline: 0.15,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -333,6 +351,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.95,
         counter_redline: 0.05,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
@@ -348,6 +367,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         target: 0.75,
         counter_redline: 0.25,
         token_saving_claim: false,
+        max_avg_injected_tokens: 0,
         next_hop_window_secs: 0,
         override_window_secs: 0,
         attribution_mode: AttributionMode::Observational,
@@ -444,7 +464,7 @@ pub struct DriftSnapshotSample {
     pub feature_primary_values: BTreeMap<String, f64>,
 }
 
-/// 按 Stage 0 第四节确定性优先级公式执行 6 态裁决（先匹配者胜出）
+/// 按 Stage 0 第四节确定性优先级公式执行 6 态裁决（先匹配者胜出；向后兼容包装）
 pub fn decide_feature_verdict(
     contract: &FeatureKpiContract,
     telemetry_events: usize,
@@ -453,6 +473,30 @@ pub fn decide_feature_verdict(
     primary_value: Option<f64>,
     counter_value: Option<f64>,
     net_tokens: i64,
+) -> FeatureVerdict {
+    decide_feature_verdict_with_overhead(
+        contract,
+        telemetry_events,
+        sample_size,
+        trigger_count,
+        primary_value,
+        counter_value,
+        net_tokens,
+        0,
+    )
+}
+
+/// 带注入开销红线校验的 6 态确定性裁决（提示型护栏平均每次触发注入超过 `max_avg_injected_tokens` 仍判 `Harmful`）
+#[allow(clippy::too_many_arguments)]
+pub fn decide_feature_verdict_with_overhead(
+    contract: &FeatureKpiContract,
+    telemetry_events: usize,
+    sample_size: usize,
+    trigger_count: usize,
+    primary_value: Option<f64>,
+    counter_value: Option<f64>,
+    net_tokens: i64,
+    injected_tokens: i64,
 ) -> FeatureVerdict {
     if telemetry_events == 0 {
         return FeatureVerdict::Uninstrumented;
@@ -464,8 +508,13 @@ pub fn decide_feature_verdict(
     let counter = counter_value.unwrap_or(0.0);
     let counter_breached = counter > contract.counter_redline + 1e-9;
     let negative_net_tokens = contract.token_saving_claim && net_tokens < 0;
+    let overhead_breached = !contract.token_saving_claim
+        && contract.max_avg_injected_tokens > 0
+        && trigger_count > 0
+        && (injected_tokens as f64 / trigger_count as f64)
+            > contract.max_avg_injected_tokens as f64 + 1e-9;
     let regressed_vs_baseline = primary - contract.baseline < -0.05;
-    if counter_breached || negative_net_tokens || regressed_vs_baseline {
+    if counter_breached || negative_net_tokens || overhead_breached || regressed_vs_baseline {
         return FeatureVerdict::Harmful;
     }
     let token_ok_for_proven = !contract.token_saving_claim || net_tokens > 0;
@@ -771,6 +820,42 @@ mod tests {
             decide_feature_verdict(c, 60, 60, 60, Some(0.70), Some(0.05), 0),
             FeatureVerdict::Neutral
         );
+    }
+
+    #[test]
+    fn test_wave41_compressor_vs_guardrail_overhead_contract() {
+        let rl = find_feature_contract("read_ledger").expect("read_ledger contract");
+        assert!(rl.token_saving_claim, "read_ledger must keep token_saving_claim=true");
+        assert_eq!(
+            decide_feature_verdict_with_overhead(rl, 60, 60, 60, Some(1.0), Some(0.0), -100, 1000),
+            FeatureVerdict::Harmful
+        );
+        assert_eq!(
+            decide_feature_verdict_with_overhead(rl, 60, 60, 60, Some(1.0), Some(0.0), 0, 0),
+            FeatureVerdict::Neutral
+        );
+
+        let lb = find_feature_contract("loop_breaker").expect("loop_breaker contract");
+        assert!(!lb.token_saving_claim);
+        assert_eq!(lb.max_avg_injected_tokens, 200);
+        // Healthy guardrail: 100% primary, 0% counter, avg 13.3 tok <= 200 tok -> Proven
+        assert_eq!(
+            decide_feature_verdict_with_overhead(lb, 15, 15, 15, Some(1.0), Some(0.0), -200, 200),
+            FeatureVerdict::Proven
+        );
+        // Bloated guardrail: avg 300 tok > 200 tok -> Harmful
+        assert_eq!(
+            decide_feature_verdict_with_overhead(lb, 15, 15, 15, Some(1.0), Some(0.0), -4500, 4500),
+            FeatureVerdict::Harmful
+        );
+
+        // Verify exact set of token_saving_claim=true features
+        let claimants: Vec<&str> = FEATURE_CATALOG
+            .iter()
+            .filter(|c| c.token_saving_claim)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(claimants, vec!["distill", "read_ledger", "token_guard"]);
     }
 
     #[test]

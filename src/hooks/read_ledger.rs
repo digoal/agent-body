@@ -34,6 +34,8 @@ use crate::hooks::token_guard::TokenGuardPolicy;
 const MAX_SESSION_FILES: usize = 100;
 const TRANSCRIPT_CURSOR_STEP_BYTES: u64 = 32 * 1024;
 const REPEAT_CONFIRM_STEP_WINDOW: u64 = 3;
+const READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES: usize = 640;
+const READ_LEDGER_OUTLINE_MIN_REMAINING_LINES: usize = 120;
 
 /// 单条会话读账本事件（Append-Only JSONL）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -492,19 +494,21 @@ impl ReadLedgerStore {
         );
 
         let outline_key = (norm_path.clone(), mtime_secs, mtime_nanos, size);
+        let has_meaningful_remainder =
+            total_lines > req_end.saturating_add(READ_LEDGER_OUTLINE_MIN_REMAINING_LINES);
+        let outline_cap = req
+            .policy
+            .outline_max_bytes
+            .min(READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES);
         let outline_hint = if req.policy.outline_enabled
             && req.upstream_overwrite.is_some()
+            && has_meaningful_remainder
             && !state.outlines_sent.contains(&outline_key)
         {
             if let Some(hint) = extract_file_outline(path_obj, 80)
                 .ok()
                 .and_then(|o| {
-                    format_outline_compact_for_client(
-                        &o,
-                        Some(req_end),
-                        req.policy.outline_max_bytes,
-                        client,
-                    )
+                    format_outline_compact_for_client(&o, Some(req_end), outline_cap, client)
                 })
             {
                 self.append_event(
@@ -703,10 +707,13 @@ impl ReadLedgerStore {
             .and_then(|v| v.as_i64())
             .unwrap_or(policy.auto_slice_lines as i64)
             .max(start as i64) as usize;
+        let outline_cap = policy
+            .outline_max_bytes
+            .min(READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES);
         let outline_hint = extract_file_outline(path_obj, 80)
             .ok()
             .and_then(|o| {
-                format_outline_compact_for_client(&o, Some(end), policy.outline_max_bytes, client)
+                format_outline_compact_for_client(&o, Some(end), outline_cap, client)
             });
         ReadLedgerDecision::AllowRecord {
             effective_overwrite: Some(ow.clone()),
