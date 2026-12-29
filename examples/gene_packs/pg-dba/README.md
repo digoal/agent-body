@@ -45,7 +45,7 @@ gene_pack_paths = ["/path/to/examples/gene_packs/pg-dba/gene_pack.toml"]
 
 ```bash
 # 零额外 LLM Token 评估基因包线上真实拦截/验证表现（6 态反纸上谈兵裁决）
-agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --window 7d --json
+agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --since 2026-12-01T00:00:00Z --json
 
 # 当裁决达到 Proven 后，导出带溯源 SHA-256 指纹的可分发基因包（未满样本本地调试可加 --allow-unproven）
 agent-body skill gene-crystallize examples/gene_packs/pg-dba/gene_pack.toml \

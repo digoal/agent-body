@@ -46,6 +46,7 @@ impl McpToolRegistry {
                     query,
                     session_id,
                     budget_tokens,
+                    workspace_root: None,
                 };
                 let output = assembler.assemble(&req)?;
                 if mode == crate::config::RuntimeMode::ShadowAb && cfg.runtime.shadow_primary == "live" {

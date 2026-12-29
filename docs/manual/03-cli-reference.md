@@ -196,7 +196,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.5 `memory` — 跨会话长期记忆
-提供 `add`、`search`、`detail`、`supersede`、`revisions`、`conflicts`、`override`、`pin`、`unpin`、`archive`、`restore`、`forget`、`audit`、`digest`、`stats` 共 15 个子命令。
+提供 `add`、`search`、`audit`、`digest`、`demote`、`restore`、`demoted`、`conflicts`、`override`、`detail`、`quality`、`boost`、`downweight`、`govern`、`recompile` 共 15 个子命令。
 
 #### (1) `memory add`
 - **参数**:

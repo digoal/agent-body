@@ -83,6 +83,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     query,
                     session_id,
                     budget_tokens,
+                    workspace_root: None,
                 })?;
                 let mut md = output.markdown;
                 if receipt {

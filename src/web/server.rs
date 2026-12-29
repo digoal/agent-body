@@ -415,7 +415,7 @@ impl WebServer {
                 })
                 .unwrap_or(false);
             if !is_json {
-                return HttpResponse::json(
+                let mut resp = HttpResponse::json(
                     StatusCode::UNSUPPORTED_MEDIA_TYPE,
                     &serde_json::json!({
                         "code": 415,
@@ -423,6 +423,9 @@ impl WebServer {
                         "message": "State-changing requests with a body require application/json"
                     }),
                 );
+                resp.headers.insert("X-Trace-Id".to_string(), trace_id);
+                resp.headers.insert("traceparent".to_string(), traceparent);
+                return resp;
             }
         }
         if let Some(mut response) = enforce_http_policy(req, storage.as_ref()) {

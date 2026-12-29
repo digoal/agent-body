@@ -148,12 +148,12 @@ agent-body bench reset
 
 ---
 
-## 八、Wave 3/4 反虚胖 Feature Scorecard（18 项合约 × 6 态裁决）
+## 八、Wave 3/4/5 反虚胖 Feature Scorecard（22 项合约 × 6 态裁决）
 
-在宏观 `v2_endgame` 罗盘之外，Wave 3/4 将每一项面向数字员工干预的原子特性纳入 **`FEATURE_CATALOG`（18 项合约，`src/feedback/feature_scorecard{,_wave4}.rs`）**，通过零额外 LLM Token 的本地确定性评分防止“只写埋点不兑现”：
+在宏观 `v2_endgame` 罗盘之外，Wave 3/4/5 将每一项面向数字员工干预的原子特性纳入 **`FEATURE_CATALOG`（22 项合约，`src/feedback/feature_scorecard{,_wave4,_wave5}.rs`）**，通过零额外 LLM Token 的本地确定性评分防止“只写埋点不兑现”：
 
-- **18 项登记特征**：`distill`, `read_ledger`, `token_guard`, `shell_guard`, `aopcc_recovery`, `handoff_verify`, `procedural_playbook`, `preflight_edit`, `undo_checkpoint`, `session_taint`, `loop_breaker`, `verify_gate`, `budget_guard`, `task_claim`, `idempotency_guard`, `approval_binding`, `work_receipt`, `failure_taxonomy`；
+- **22 项登记特征**：`distill`, `read_ledger`, `token_guard`, `shell_guard`, `aopcc_recovery`, `handoff_verify`, `procedural_playbook`, `preflight_edit`, `undo_checkpoint`, `session_taint`, `loop_breaker`, `verify_gate`, `budget_guard`, `task_claim`, `idempotency_guard`, `approval_binding`, `work_receipt`, `failure_taxonomy`, `temporal_policy_guard`, `change_window_guard`, `saga_lifecycle`, `delegation_contract`；
 - **6 态裁决枚举**（严格对齐 Rust 实现）：`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`；
 - **O(1) 失败分类汇总**：同步输出 `failure_taxonomy_summary`，帮助定位误拦、重试与参数漂移瓶颈；
-- **CI 门禁锁死**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制核验全部 18 项特征定义与非测试 `src/` 遥测发射端（Emitter-Evaluator Parity）。
+- **CI 门禁锁死**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制核验全部 22 项特征定义与非测试 `src/` 遥测发射端（Emitter-Evaluator Parity）。
 

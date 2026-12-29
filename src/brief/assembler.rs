@@ -69,6 +69,8 @@ pub struct BriefRequest {
     pub session_id: String,
     /// Token 预算上限（默认 1500）
     pub budget_tokens: usize,
+    /// 当前工作区根目录（可选；未传时回退当前 cwd，用于过滤异项目接力胶囊）
+    pub workspace_root: Option<String>,
 }
 
 impl Default for BriefRequest {
@@ -77,6 +79,7 @@ impl Default for BriefRequest {
             query: String::new(),
             session_id: String::new(),
             budget_tokens: 1500,
+            workspace_root: None,
         }
     }
 }
@@ -135,12 +138,45 @@ impl BriefAssembler {
         {
             let now_utc = chrono::Utc::now();
             let ttl_days = crate::body::ContinuityManager::auto_capsule_ttl_days();
-            match self.storage.get_latest_active_body_checkpoint(&body_id) {
-                Ok(Some(cp))
-                    if !crate::body::ContinuityManager::is_capsule_expired(
-                        &cp, now_utc, ttl_days,
-                    ) =>
-                {
+            let cwd_fallback = std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string());
+            let effective_ws_raw = req
+                .workspace_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or(cwd_fallback.as_deref());
+            let active_ws = effective_ws_raw
+                .and_then(crate::body::ContinuityManager::resolve_workspace_root);
+            let matched_cp = match self.storage.list_body_checkpoints(Some("active"), 50) {
+                Ok(cps) => cps.into_iter().find(|cp| {
+                    let body_ok = body_id.is_empty()
+                        || cp.body_id.is_empty()
+                        || cp.body_id == body_id;
+                    if !body_ok
+                        || crate::body::ContinuityManager::is_capsule_expired(
+                            cp, now_utc, ttl_days,
+                        )
+                    {
+                        return false;
+                    }
+                    match (cp.workspace_root.as_deref(), active_ws.as_deref()) {
+                        (Some(cap_ws), Some(cur_ws))
+                            if !cap_ws.trim().is_empty() =>
+                        {
+                            crate::body::ContinuityManager::workspace_roots_match(
+                                Some(cap_ws),
+                                cur_ws,
+                            )
+                        }
+                        _ => true,
+                    }
+                }),
+                Err(_) => None,
+            };
+            match matched_cp {
+                Some(cp) => {
                     let cap_budget = (rem * 12 / 100).min(120);
                     let raw_cap = format!(
                         "{}\n",
@@ -153,7 +189,7 @@ impl BriefAssembler {
                     };
                     (bounded, Some(cp))
                 }
-                _ => (String::new(), None),
+                None => (String::new(), None),
             }
         } else {
             (String::new(), None)
@@ -944,6 +980,7 @@ mod tests {
                 query: "agent-body 核心场景与效果".to_string(),
                 session_id: "sess-brief-tool".to_string(),
                 budget_tokens: 1200,
+                ..Default::default()
             })
             .expect("assemble");
         assert!(!output.markdown.contains("无法获取"));
@@ -957,6 +994,7 @@ mod tests {
                 query: "完全无工具关键词的非能力意图".to_string(),
                 session_id: "sess-cold".to_string(),
                 budget_tokens: 1200,
+                ..Default::default()
             })
             .expect("assemble cold");
         assert!(!cold_out.markdown.contains("无法获取"), "冷启动不应输出无法获取:\n{}", cold_out.markdown);
@@ -989,6 +1027,7 @@ mod tests {
             query: "rust agent".to_string(),
             session_id: "sess-test-001".to_string(),
             budget_tokens: 1500,
+            ..Default::default()
         };
         let output = assembler.assemble(&req).expect("assemble 应成功");
         assert!(!output.markdown.is_empty(), "简报不应为空");
@@ -1016,6 +1055,7 @@ mod tests {
             query: String::new(),
             session_id: String::new(),
             budget_tokens: 300, // 极小预算，测试截断
+            ..Default::default()
         };
         let output = assembler.assemble(&req).expect("assemble 应成功");
         // 极小预算下也应生成合理简报
@@ -1058,6 +1098,7 @@ mod tests {
             query: "BriefAssembler".to_string(),
             session_id: "sess-p4".to_string(),
             budget_tokens: 1500,
+            ..Default::default()
         };
         let output = assembler.assemble(&req).expect("assemble 应成功");
         assert!(output.markdown.contains("🧠 相关历史经验"), "应包含记忆模块");
@@ -1113,6 +1154,7 @@ mod tests {
                 query: "agent-body".to_string(),
                 session_id: "sess-idx".to_string(),
                 budget_tokens: 1500,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1149,6 +1191,7 @@ mod tests {
                 query: "uvicorn".to_string(),
                 session_id: String::new(),
                 budget_tokens: 1500,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1224,6 +1267,7 @@ mod tests {
                 query: "agent body".to_string(),
                 session_id: String::new(),
                 budget_tokens: 1500,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1280,6 +1324,7 @@ mod tests {
                     query: "高密度中文关键架构决策".to_string(),
                     session_id: "sess-heavy-cjk".to_string(),
                     budget_tokens: budget,
+                    ..Default::default()
                 })
                 .expect("assemble");
             assert!(
@@ -1295,6 +1340,7 @@ mod tests {
                 query: "高密度中文关键架构决策".to_string(),
                 session_id: "sess-heavy-cjk".to_string(),
                 budget_tokens: 1200,
+                ..Default::default()
             })
             .expect("assemble 1200");
         let mem_block = out_1200
@@ -1339,6 +1385,7 @@ mod tests {
                 query: secret_query.to_string(),
                 session_id: "sess-rcp".to_string(),
                 budget_tokens: 900,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1388,6 +1435,7 @@ mod tests {
                 query: "check port".to_string(),
                 session_id: "sess-port-dedup".to_string(),
                 budget_tokens: 900,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1475,6 +1523,7 @@ mod tests {
                 query: "distill_profiles".to_string(),
                 session_id: "sess-kv-dedup".to_string(),
                 budget_tokens: 1500,
+                ..Default::default()
             })
             .expect("assemble");
 
@@ -1526,6 +1575,7 @@ mod tests {
                 query: "kv-cache stability".to_string(),
                 session_id: "sess-alpha-111".to_string(),
                 budget_tokens: 1200,
+                ..Default::default()
             })
             .expect("assemble a");
 
@@ -1549,6 +1599,7 @@ mod tests {
                 query: "kv-cache stability".to_string(),
                 session_id: "sess-beta-222".to_string(),
                 budget_tokens: 1200,
+                ..Default::default()
             })
             .expect("assemble b");
 
@@ -1573,5 +1624,58 @@ mod tests {
         assert!(footer_a.contains("sess-alpha-111"));
         assert!(footer_b.contains("sess-beta-222"));
         assert_ne!(footer_a, footer_b);
+    }
+
+    #[test]
+    fn test_brief_isolates_active_capsule_by_workspace_root() {
+        use crate::body::{ContinuityInput, ContinuityManager};
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let cp = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "sess-ws-a".to_string(),
+                goal_summary: "PROJECT_A_ONLY_SECRET_GOAL".to_string(),
+                active_files: vec!["src/a.rs".to_string()],
+                active_locks: vec![],
+                verified_facts: vec!["fact a".to_string()],
+                open_blockers: vec![],
+                next_step_hint: "next a".to_string(),
+                token_budget: Some(240),
+                workspace_root: Some("/tmp/agent-body-ws-proj-a".to_string()),
+            },
+        )
+        .expect("save capsule");
+
+        let assembler = BriefAssembler::new(storage, None);
+
+        let out_b = assembler
+            .assemble(&BriefRequest {
+                query: "hello".to_string(),
+                session_id: "sess-ws-b".to_string(),
+                budget_tokens: 1500,
+                workspace_root: Some("/tmp/agent-body-ws-proj-b".to_string()),
+            })
+            .expect("assemble b");
+        assert!(
+            out_b.active_capsule_id.is_none(),
+            "checkpoint from proj-a must not leak into proj-b"
+        );
+        assert!(
+            !out_b.markdown.contains("PROJECT_A_ONLY_SECRET_GOAL"),
+            "proj-a goal must not appear in proj-b brief:\n{}",
+            out_b.markdown
+        );
+
+        let out_a = assembler
+            .assemble(&BriefRequest {
+                query: "hello".to_string(),
+                session_id: "sess-ws-a2".to_string(),
+                budget_tokens: 1500,
+                workspace_root: Some("/tmp/agent-body-ws-proj-a".to_string()),
+            })
+            .expect("assemble a");
+        assert_eq!(out_a.active_capsule_id.as_deref(), Some(cp.checkpoint_id.as_str()));
+        assert!(out_a.markdown.contains("PROJECT_A_ONLY_SECRET_GOAL"));
     }
 }

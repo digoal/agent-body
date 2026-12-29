@@ -974,6 +974,24 @@ mod tests {
         assert!(std::str::from_utf8(&api_resp.body)
             .expect("utf8 api")
             .contains("agent_body_homeostasis_score"));
+
+        // 404 未匹配路由也必须回显 X-Trace-Id 与 traceparent
+        let mut nf_headers = std::collections::HashMap::new();
+        nf_headers.insert("x-trace-id".to_string(), "nf-trace-1234567890".to_string());
+        let nf_req = HttpRequest {
+            method: Method::Get,
+            path: "/api/v1/body/nonexistent-route".to_string(),
+            raw_query: String::new(),
+            query_params: Default::default(),
+            headers: nf_headers,
+            body: Vec::new(),
+        };
+        let storage3 = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite mem 3"));
+        storage3.init().expect("init 3");
+        let nf_resp = server::WebServer::route_request_arc(&nf_req, storage3, &start_time, &None);
+        assert_eq!(nf_resp.status, StatusCode::NOT_FOUND);
+        assert!(nf_resp.headers.contains_key("X-Trace-Id"));
+        assert!(nf_resp.headers.contains_key("traceparent"));
     }
 
     fn strip_js_comments(src: &str) -> String {

@@ -695,6 +695,7 @@ impl DemoEngine {
                     query: "宿主机全局态势与近期变更".into(),
                     session_id: "demo-roadshow".into(),
                     budget_tokens: 1500,
+                    workspace_root: None,
                 })?;
                 let mem_audit = MemoryLifecycleManager::new(&st).audit_memories()?;
                 let tmp_dir = cfg.effective_temp_dir();

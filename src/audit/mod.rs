@@ -640,6 +640,7 @@ mod tests {
                 query: "audit check".to_string(),
                 session_id: "sess-wire-43".to_string(),
                 budget_tokens: 800,
+                workspace_root: None,
             })
             .expect("brief");
 

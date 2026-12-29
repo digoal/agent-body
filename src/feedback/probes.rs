@@ -498,6 +498,7 @@ impl SelfEvolutionProbeEngine {
             query: "agent body".to_string(),
             session_id: String::new(),
             budget_tokens: 1500,
+            workspace_root: None,
         })?;
         let brief_us = t_brief.elapsed().as_micros();
         let dup_ratio = if post_stats.total_auto_sync_mems == 0 {

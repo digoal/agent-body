@@ -268,6 +268,10 @@ fn check_remote_pipe_exec(tokens: &[ShellToken], saw_remote_fetch: &mut bool, ou
 fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
     let Some(idx) = first_cmd_index(tokens) else { return };
     let cmd = cmd_basename(&tokens[idx].text);
+    if matches!(cmd.as_str(), "curl" | "wget") {
+        super::shell_guard_ports::check_http_client_credential_upload(&cmd, &tokens[idx + 1..], cwd, out);
+        return;
+    }
     if !matches!(
         cmd.as_str(),
         "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "gawk" | "mawk"

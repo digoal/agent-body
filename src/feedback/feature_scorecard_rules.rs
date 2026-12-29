@@ -848,6 +848,7 @@ fn eval_verify_gate(inputs: &EvalInputs) -> RawScore {
 }
 
 fn eval_task_claim(inputs: &EvalInputs) -> RawScore {
+    const UNBOUNDED_TASK_CLAIM_ORPHAN_GRACE_SECS: i64 = 3600;
     let ht_evs = events_of_kinds(&inputs.hook_telemetry_events, &["task_claim"]);
     let stream_evs = &inputs.task_claim_events;
     let total_events = ht_evs.len() + stream_evs.len();
@@ -855,23 +856,46 @@ fn eval_task_claim(inputs: &EvalInputs) -> RawScore {
         return RawScore::default();
     }
 
-    let mut claimed: BTreeMap<(String, u64), String> = BTreeMap::new();
-    let mut released: BTreeSet<(String, u64)> = BTreeSet::new();
+    let parse_ts = |raw: &str| -> Option<i64> {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .ok()
+            .map(|dt| dt.timestamp())
+    };
+    let mut claimed_keys: BTreeSet<(String, u64)> = BTreeSet::new();
+    let mut active: BTreeMap<(String, u64), (i64, Option<i64>, u64)> = BTreeMap::new();
     let mut conflict_total = 0usize;
     let mut conflict_rejected = 0usize;
+    let now_secs = chrono::Utc::now().timestamp();
 
     for ev in stream_evs {
         let task_id = ev.payload.get("task_id").and_then(Value::as_str).unwrap_or("").to_string();
         let token = ev.payload.get("fencing_token").and_then(Value::as_u64).unwrap_or(0);
+        let ev_ts = ev
+            .payload
+            .get("claimed_at")
+            .and_then(Value::as_str)
+            .and_then(parse_ts)
+            .or_else(|| parse_ts(&ev.occurred_at))
+            .unwrap_or(now_secs);
+        let expires_at = ev.payload.get("expires_at").and_then(Value::as_i64);
+        let ttl_secs = ev.payload.get("ttl_secs").and_then(Value::as_u64).unwrap_or(0);
         match ev.event_type.as_str() {
             "task_claim.claimed" => {
                 if !task_id.is_empty() && token > 0 {
-                    claimed.insert((task_id, token), ev.occurred_at.clone());
+                    let key = (task_id, token);
+                    claimed_keys.insert(key.clone());
+                    active.insert(key, (ev_ts, expires_at, ttl_secs));
+                }
+            }
+            "task_claim.renewed" => {
+                if !task_id.is_empty() && token > 0 {
+                    let key = (task_id, token);
+                    active.insert(key, (ev_ts, expires_at, ttl_secs));
                 }
             }
             "task_claim.released" => {
                 if !task_id.is_empty() && token > 0 {
-                    released.insert((task_id, token));
+                    active.remove(&(task_id, token));
                 }
             }
             "task_claim.conflict" => {
@@ -895,8 +919,19 @@ fn eval_task_claim(inputs: &EvalInputs) -> RawScore {
         }
     }
 
-    let total_claims = claimed.len();
-    let orphans = claimed.keys().filter(|k| !released.contains(*k)).count();
+    let total_claims = claimed_keys.len();
+    let orphans = active
+        .values()
+        .filter(|&&(ev_ts, expires_at, ttl_secs)| {
+            if let Some(exp) = expires_at.filter(|&e| e > 0) {
+                now_secs > exp
+            } else if ttl_secs > 0 {
+                now_secs > ev_ts.saturating_add(ttl_secs as i64)
+            } else {
+                now_secs.saturating_sub(ev_ts) > UNBOUNDED_TASK_CLAIM_ORPHAN_GRACE_SECS
+            }
+        })
+        .count();
     let primary = if conflict_total > 0 {
         ratio(conflict_rejected, conflict_total)
     } else if total_claims > 0 {
@@ -1396,5 +1431,78 @@ mod tests {
         assert_eq!(card.primary_value, Some(0.6667), "rationale={}", card.rationale);
         assert_eq!(card.counter_value, Some(0.3333), "rationale={}", card.rationale);
         assert!(card.rationale.contains("sid_scoped=3"), "rationale={}", card.rationale);
+    }
+
+    #[test]
+    fn test_task_claim_orphan_respects_ttl_and_renew() {
+        let now = Utc::now();
+        let mk_claim_ev = |id: &str, event_type: &str, task_id: &str, token: u64, ts: chrono::DateTime<Utc>, expires_at: Option<i64>| KernelEventRecord {
+            event_id: id.to_string(),
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            stream: "task_claim".to_string(),
+            event_type: event_type.to_string(),
+            source_ext: "test".to_string(),
+            entity_id: Some(task_id.to_string()),
+            occurred_at: ts.to_rfc3339(),
+            payload: serde_json::json!({
+                "task_id": task_id,
+                "fencing_token": token,
+                "claimed_at": ts.to_rfc3339(),
+                "ttl_secs": 0,
+                "expires_at": expires_at,
+            }),
+            evidence_sha256: "0".to_string(),
+            action: None,
+        };
+
+        // 1. Fresh claim with future expiry -> NOT orphan, NOT Harmful
+        let mut inputs = empty_inputs();
+        inputs.task_claim_events.push(mk_claim_ev(
+            "tc-1",
+            "task_claim.claimed",
+            "ab-active",
+            1,
+            now - Duration::seconds(10),
+            Some((now + Duration::seconds(600)).timestamp()),
+        ));
+        let score_active = eval_task_claim(&inputs);
+        assert_eq!(score_active.counter_value, Some(0.0), "rationale={}", score_active.rationale);
+        assert!(score_active.rationale.contains("orphans=0"));
+
+        // 2. Expired claim with no release -> counted as orphan
+        let mut inputs_exp = empty_inputs();
+        inputs_exp.task_claim_events.push(mk_claim_ev(
+            "tc-2",
+            "task_claim.claimed",
+            "ab-expired",
+            2,
+            now - Duration::seconds(7200),
+            Some((now - Duration::seconds(120)).timestamp()),
+        ));
+        let score_exp = eval_task_claim(&inputs_exp);
+        assert_eq!(score_exp.counter_value, Some(1.0), "rationale={}", score_exp.rationale);
+        assert!(score_exp.rationale.contains("orphans=1"));
+
+        // 3. Old unbounded claim renewed recently -> NOT orphan
+        let mut inputs_ren = empty_inputs();
+        inputs_ren.task_claim_events.push(mk_claim_ev(
+            "tc-3",
+            "task_claim.claimed",
+            "ab-renew",
+            3,
+            now - Duration::seconds(7200),
+            None,
+        ));
+        inputs_ren.task_claim_events.push(mk_claim_ev(
+            "tc-4",
+            "task_claim.renewed",
+            "ab-renew",
+            3,
+            now - Duration::seconds(30),
+            None,
+        ));
+        let score_ren = eval_task_claim(&inputs_ren);
+        assert_eq!(score_ren.counter_value, Some(0.0), "rationale={}", score_ren.rationale);
+        assert!(score_ren.rationale.contains("orphans=0"));
     }
 }

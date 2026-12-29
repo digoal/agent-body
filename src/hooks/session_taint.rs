@@ -383,7 +383,10 @@ fn is_sensitive_context_file(path: &str, cwd: Option<&str>) -> bool {
     let resolved = normalize_shell_path(path, cwd);
     let lower = resolved.to_ascii_lowercase();
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
-    if lower.starts_with("/etc/") {
+    if lower.starts_with("/etc/")
+        || crate::hooks::shell_guard_ports::is_sensitive_credential_path(&resolved)
+        || crate::hooks::shell_guard_ports::is_sensitive_credential_path(path)
+    {
         return true;
     }
     file_name == "config.toml"
@@ -1039,5 +1042,17 @@ mod tests {
         assert_eq!(cleared.cleared_labels, vec!["untrusted_data", "sensitive_context"]);
         assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", "~/.bashrc").is_none());
         assert!(!clear_session_taint(&cfg, "v2-s").expect("second clear").cleared);
+    }
+
+    #[test]
+    fn sensitive_context_file_covers_env_and_credentials_without_example_fp() {
+        assert!(is_sensitive_context_file(".env", Some("/tmp/proj")));
+        assert!(is_sensitive_context_file("/proj/.env.production", None));
+        assert!(is_sensitive_context_file("~/.ssh/id_ed25519", None));
+        assert!(is_sensitive_context_file("/tmp/server.key", None));
+        assert!(is_sensitive_context_file("/home/u/.npmrc", None));
+        assert!(!is_sensitive_context_file(".env.example", Some("/tmp/proj")));
+        assert!(!is_sensitive_context_file("/proj/.env.sample", None));
+        assert!(!is_sensitive_context_file("/proj/src/main.rs", None));
     }
 }

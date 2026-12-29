@@ -101,6 +101,19 @@ impl McpServer {
 
         // 如果没有 id，则是通知 (Notification)，无需响应
         let id = req.id.clone()?;
+        if !id.is_string() && !id.is_number() && !id.is_null() {
+            let err_resp = JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: Some(Value::Null),
+                result: None,
+                error: Some(JsonRpcError {
+                    code: -32600,
+                    message: "Invalid Request: 'id' must be a string, number, or null".to_string(),
+                    data: None,
+                }),
+            };
+            return serde_json::to_string(&err_resp).ok();
+        }
         if req.jsonrpc != "2.0" {
             let err_resp = JsonRpcResponse {
                 jsonrpc: "2.0".to_string(),
@@ -2318,5 +2331,55 @@ mod tests {
         let core_val: Value = serde_json::from_str(&core_raw).expect("core json");
         assert_eq!(core_val["result"]["isError"], false);
         assert!(core_val["result"].get("_meta").is_none());
+    }
+
+    #[test]
+    fn test_domain_tools_require_string_action_and_jsonrpc_id_validation() {
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let srv = McpServer::with_profile(storage, crate::config::McpToolProfile::Dev);
+
+        // Missing or non-string action on domain tools must fail closed
+        for args in [
+            serde_json::json!({}),
+            serde_json::json!({"action": 12345}),
+            serde_json::json!({"action": ""}),
+        ] {
+            let req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 601,
+                "method": "tools/call",
+                "params": { "name": "body_handoff", "arguments": args }
+            });
+            let raw = srv.handle_message(&req.to_string()).expect("resp");
+            let val: Value = serde_json::from_str(&raw).expect("json");
+            assert_eq!(val["result"]["isError"], true, "expected error for {args}: {val}");
+        }
+
+        // Non-string/non-number/non-null JSON-RPC id must return -32600 with id: null
+        for bad_id in [serde_json::json!({}), serde_json::json!([1]), serde_json::json!(true)] {
+            let req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": bad_id,
+                "method": "tools/list",
+                "params": {}
+            });
+            let raw = srv.handle_message(&req.to_string()).expect("resp");
+            let val: Value = serde_json::from_str(&raw).expect("json");
+            assert_eq!(val["error"]["code"], -32600, "expected -32600 for id={bad_id}: {val}");
+            assert!(val["id"].is_null(), "expected id: null for bad id={bad_id}: {val}");
+        }
+
+        // memory_search with explicit tenant_scope on SQLite must fail closed
+        let ms_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 602,
+            "method": "tools/call",
+            "params": { "name": "body_memory_search", "arguments": { "query": "test", "tenant_scope": "tenant_a" } }
+        });
+        let ms_raw = srv.handle_message(&ms_req.to_string()).expect("ms resp");
+        let ms_val: Value = serde_json::from_str(&ms_raw).expect("ms json");
+        assert_eq!(ms_val["result"]["isError"], true, "expected fail-closed error: {ms_val}");
+        let ms_txt = ms_val["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(ms_txt.contains("pg_tx"), "expected pg_tx message, got: {ms_txt}");
     }
 }

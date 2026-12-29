@@ -43,9 +43,13 @@ pub struct LinkAuditor {
     storage: Arc<Storage>,
 }
 
-fn is_in_sys_temp(path: &str) -> bool {
+fn is_in_ephemeral_temp_root(path: &str) -> bool {
     let norm = path.replace('\\', "/");
-    if norm.starts_with("/tmp/") || norm.starts_with("/private/tmp/") {
+    if norm.starts_with("/tmp/")
+        || norm.starts_with("/var/tmp/")
+        || norm.starts_with("/private/tmp/")
+        || norm.starts_with("/private/var/tmp/")
+    {
         return true;
     }
     let tmp_dir = std::env::temp_dir();
@@ -61,7 +65,20 @@ fn is_in_sys_temp(path: &str) -> bool {
             return true;
         }
     }
-    false
+    let allowed = crate::config::Config::load_effective_or_default().allowed_temp_roots();
+    allowed.iter().any(|root| {
+        let r = root.to_string_lossy().replace('\\', "/");
+        let rt = r.trim_end_matches('/');
+        if !rt.is_empty() && norm.starts_with(&format!("{}/", rt)) {
+            return true;
+        }
+        if let Ok(canon_root) = std::fs::canonicalize(root) {
+            let cr = canon_root.to_string_lossy().replace('\\', "/");
+            let crt = cr.trim_end_matches('/');
+            return !crt.is_empty() && norm.starts_with(&format!("{}/", crt));
+        }
+        false
+    })
 }
 
 impl LinkAuditor {
@@ -83,20 +100,21 @@ impl LinkAuditor {
 
         for link in &all_links {
             // 过滤早期版本遗留的模板/占位符/临时日志/纯数据 JSON 端口等假阳性边
-            // 注意：当 source 与 target 同处于系统临时沙盒目录 (/tmp 或 temp_dir) 时保留审计（供 TempDir 单元测试与 W5 基准使用）
-            let both_in_sys_tmp = is_in_sys_temp(&link.source_id) && is_in_sys_temp(&link.target_id);
+            // 注意：当 source 与 target 同处于系统临时沙盒目录 (/tmp、temp_dir 或 allowed_temp_roots) 时保留审计
+            let both_in_sys_tmp = is_in_ephemeral_temp_root(&link.source_id)
+                && is_in_ephemeral_temp_root(&link.target_id);
             let is_false_positive = if link.target_type == "asset" {
                 (!both_in_sys_tmp && crate::links::is_non_static_link_target(&link.target_id, None))
                     || (both_in_sys_tmp
                         && crate::links::is_non_static_link_target(&link.target_id, None)
-                        && !is_in_sys_temp(&link.target_id))
+                        && !is_in_ephemeral_temp_root(&link.target_id))
                     || (!both_in_sys_tmp
                         && crate::links::is_test_or_example_link(
                             &link.source_id,
                             &link.target_id,
                             link.snippet.as_deref(),
                         ))
-                    || (!is_in_sys_temp(&link.source_id)
+                    || (!is_in_ephemeral_temp_root(&link.source_id)
                         && link.source_id.ends_with(".md")
                         && !Path::new(&link.target_id).exists()
                         && !crate::links::is_explicit_markdown_link(link.snippet.as_deref()))
@@ -195,7 +213,7 @@ impl LinkAuditor {
             (
                 0,
                 "no_edges".to_string(),
-                "ℹ️ 尚未发现任何依赖关系边 (total_links=0, Status: N/A)，请先运行 asset scan / links scan 建立拓扑后再审计。".to_string(),
+                "ℹ️ 尚未发现任何依赖关系边 (total_links=0, Status: N/A)，请先运行 asset scan 建立拓扑后再审计。".to_string(),
             )
         } else if dangling_count == 0 {
             (
@@ -355,6 +373,51 @@ mod tests {
 
         let remaining = storage.query_links_for_node("asset", "/root/new/shared_proj/real_worker.py").unwrap();
         assert_eq!(remaining.len(), 1, "不应误删真实 .py 的 redis:6379 依赖边");
+    }
+
+    #[test]
+    fn test_ephemeral_tmp_does_not_exempt_nested_project_tmp() {
+        assert!(!crate::links::is_ephemeral_or_log_path("/repo/src/tmp/module.rs"));
+        assert!(crate::links::is_ephemeral_or_log_path("/tmp/scratch.txt"));
+
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let auditor = LinkAuditor::new(storage.clone());
+        storage
+            .add_link(&LinkRecord {
+                id: None,
+                source_type: "asset".to_string(),
+                source_id: "/tmp/ab-audit-proj/app.py".to_string(),
+                target_type: "asset".to_string(),
+                target_id: "/tmp/ab-audit-proj/missing_mod.py".to_string(),
+                relation: "depends_on".to_string(),
+                confidence: 1.0,
+                auto_discovered: true,
+                line_number: Some(1),
+                snippet: Some("import missing_mod".to_string()),
+                provenance: Some("test".to_string()),
+                created_at: None,
+            })
+            .expect("add broken tmp link");
+        storage
+            .add_link(&LinkRecord {
+                id: None,
+                source_type: "asset".to_string(),
+                source_id: "/repo/README.md".to_string(),
+                target_type: "asset".to_string(),
+                target_id: "/tmp/scratch_note.txt".to_string(),
+                relation: "references".to_string(),
+                confidence: 0.8,
+                auto_discovered: true,
+                line_number: Some(1),
+                snippet: Some("[note](/tmp/scratch_note.txt)".to_string()),
+                provenance: Some("test".to_string()),
+                created_at: None,
+            })
+            .expect("add cross-boundary tmp link");
+
+        let rep = auditor.audit_links(false).expect("audit");
+        assert_eq!(rep.dangling_count, 1, "issues={:?}", rep.issues);
+        assert_eq!(rep.issues[0].target, "/tmp/ab-audit-proj/missing_mod.py");
     }
 
     #[test]

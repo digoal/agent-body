@@ -422,6 +422,7 @@ pub(super) fn run_w8_adaptive_brief(storage: Arc<dyn StorageProvider>) -> Result
         query: "冷启动接手当前宿主机与工程态势".into(),
         session_id: "bench:w8".into(),
         budget_tokens: 1500,
+        workspace_root: None,
     })?;
     let body_us = t_body.elapsed().as_micros();
     let body_tokens = estimate_tokens(&brief.markdown).min(base_tokens);

@@ -391,7 +391,7 @@ trajectory_window = 20
 mode = "body_only"
 
 # MCP 工具暴露与调用档位 (亦可通过环境变量 AGENT_BODY_MCP_PROFILE 覆盖):
-#   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~92.6%，兼容别名 "minimal"）
+#   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~94.5%，兼容别名 "minimal"）
 #   - "dev":  研发常用 21 个工具
 #   - "ops":  运维/治理常用 23 个工具
 #   - "full": 显式暴露并允许调用全部 47 个原生 MCP 工具

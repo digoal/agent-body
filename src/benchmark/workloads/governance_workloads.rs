@@ -190,6 +190,7 @@ pub(super) fn run_w15_optimistic_vs_pessimistic_execution_loop() -> Result<Workl
         query: "postgres 5432".into(),
         session_id: "bench-w15".into(),
         budget_tokens: 1200,
+        workspace_root: None,
     })?;
     let lease_rep = OptimisticLeaseEngine::issue_leases(&sandbox, "postgres 5432");
     let hit_lease = brief_out

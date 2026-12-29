@@ -68,7 +68,23 @@ impl McpToolRegistry {
             );
         }
         if name == "body_state" || crate::api::mcp_schemas::is_body_state_domain_tool(name) {
-            let action = resolve_body_state_action(&args);
+            let is_domain_tool = crate::api::mcp_schemas::is_body_state_domain_tool(name);
+            let action = match args.get("action") {
+                Some(Value::String(s)) if !s.trim().is_empty() => s.trim(),
+                Some(_) => {
+                    bail!(
+                        "Invalid required string parameter 'action' for tool '{}'",
+                        name
+                    );
+                }
+                None if is_domain_tool => {
+                    bail!(
+                        "Missing required string parameter 'action' for tool '{}'",
+                        name
+                    );
+                }
+                None => resolve_body_state_action(&args),
+            };
             if !crate::api::mcp_schemas::is_known_body_state_action(action) {
                 let valid = if let Some(domain_actions) =
                     crate::api::mcp_schemas::domain_tool_actions(name)

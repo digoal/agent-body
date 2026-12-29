@@ -540,7 +540,7 @@ def build_talk_04() -> None:
                         "icon": "capsule",
                         "lines": [
                             "detail/quality/boost/downweight/govern",
-                            "body_state 66 actions · /api/v1/memories/*",
+                            "4 领域工具 89 actions · /api/v1/memories/*",
                             "09_memory_governance.js WebUI 面板",
                         ],
                     },

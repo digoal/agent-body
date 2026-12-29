@@ -621,6 +621,7 @@ pub(crate) fn run_comp_c4_host_cli(storage: Arc<dyn StorageProvider>) -> Result<
         query: "postgres".into(),
         session_id: "bench:comp_c4".into(),
         budget_tokens: 800,
+        workspace_root: None,
     })?;
     let impact = ImpactAnalyzer::new(iso_storage).analyze_impact("worker.py", 3)?;
     let body_out = format!(

@@ -81,7 +81,6 @@ pub(crate) fn is_ephemeral_or_log_path(target: &str) -> bool {
         || target.starts_with("/var/tmp/")
         || target.starts_with("/private/tmp/")
         || target.starts_with("/private/var/tmp/")
-        || target.contains("/tmp/")
         || target.contains("/_scratch/")
         || target.ends_with(".log")
         || target.ends_with(".tmp")

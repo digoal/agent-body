@@ -118,6 +118,34 @@ def extract_manifest() -> dict:
     cmd_block = cli_src_text.split("enum Commands {")[1].split("\n}")[0]
     cli_commands = re.findall(r"^\s{4}([A-Z][A-Za-z0-9_]*)\s*(?:\{|,)", cmd_block, flags=re.MULTILINE)
 
+    feature_catalog_path = ROOT / "src/feedback/feature_scorecard.rs"
+    feature_catalog_count = 0
+    if feature_catalog_path.exists():
+        fc_txt = feature_catalog_path.read_text(encoding="utf-8")
+        feature_catalog_count = len(re.findall(r"\bFeatureContract\s*\{", fc_txt))
+
+    dev_body_state_actions: list[str] = []
+    if mcp_schemas_path.exists():
+        raw_schemas = mcp_schemas_path.read_text(encoding="utf-8")
+        m_dev = re.search(
+            r"pub\s+const\s+DEV_BODY_STATE_ACTIONS\s*:\s*&\[&str\]\s*=\s*&\[(.*?)\];",
+            raw_schemas,
+            flags=re.DOTALL,
+        )
+        if m_dev:
+            block_no_comments = re.sub(r"//.*", "", m_dev.group(1))
+            dev_body_state_actions = re.findall(r'"([a-zA-Z0-9_]+)"', block_no_comments)
+
+    memory_subcommands: list[str] = []
+    data_cli_path = ROOT / "src/cli_subcommands/data.rs"
+    if data_cli_path.exists():
+        d_txt = data_cli_path.read_text(encoding="utf-8")
+        if "pub(crate) enum MemoryCommands {" in d_txt:
+            m_blk = d_txt.split("pub(crate) enum MemoryCommands {")[1].split("\n}")[0]
+            memory_subcommands = [
+                v.lower() for v in re.findall(r"^\s{4}([A-Z][A-Za-z0-9_]*)\s*(?:\{|\(|,)", m_blk, flags=re.MULTILINE)
+            ]
+
     kernel_crates = sorted(
         p.name for p in (ROOT / "kernel").iterdir() if p.is_dir() and (p / "Cargo.toml").exists()
     ) if (ROOT / "kernel").is_dir() else []
@@ -147,6 +175,9 @@ def extract_manifest() -> dict:
             "modules": len(modules),
             "mcp_tools": len(mcp_tools),
             "body_state_actions": len(body_state_actions),
+            "dev_body_state_actions": len(dev_body_state_actions),
+            "feature_catalog": feature_catalog_count,
+            "memory_subcommands": len(memory_subcommands),
             "cli_commands": len(cli_commands),
             "spi_methods": len(spi_methods),
             "tables": len(tables),
@@ -164,6 +195,7 @@ def extract_manifest() -> dict:
         "latest_design_spec": latest_design_spec,
         "modules": modules,
         "mcp_tools": mcp_tools,
+        "memory_subcommands": memory_subcommands,
         "cli_commands": cli_commands,
         "spi_methods": spi_methods,
         "tables": tables,
@@ -603,6 +635,69 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     arch_svg = ROOT / "docs/markdown/svg/architecture.svg"
     if arch_svg.exists() and "8756" in arch_svg.read_text(encoding="utf-8"):
         errors.append("[Check F] docs/markdown/svg/architecture.svg 仍残留旧端口 8756")
+
+    # Check H: FEATURE_CATALOG count parity across CLI help, manual ROI doc, and deck visuals
+    fc_cnt = counts.get("feature_catalog", 0)
+    if fc_cnt > 0:
+        for fc_target in (
+            ROOT / "src/cli_args.rs",
+            ROOT / "docs/manual/10-benchmark-and-roi.md",
+            ROOT / "scripts/deck_visuals.py",
+        ):
+            if not fc_target.exists():
+                continue
+            ftxt = fc_target.read_text(encoding="utf-8")
+            rel_f = fc_target.relative_to(ROOT).as_posix()
+            for m in re.finditer(r"(\d+)\s*项\s*(?:反纸上谈兵特征|FEATURE_CATALOG|登记特征|合约)", ftxt):
+                val = int(m.group(1))
+                if val != fc_cnt:
+                    errors.append(
+                        f"[Check H] {rel_f} FEATURE_CATALOG 计数漂移: '{m.group(0)}' (源码实测 {fc_cnt})"
+                    )
+            for m in re.finditer(r"FEATURE_CATALOG[^\n]{0,20}?(\d+)\s*项", ftxt):
+                val = int(m.group(1))
+                if val != fc_cnt:
+                    errors.append(
+                        f"[Check H] {rel_f} FEATURE_CATALOG 计数漂移: '{m.group(0)}' (源码实测 {fc_cnt})"
+                    )
+
+    # Check I: README.md MCP profile table tool/action counts match live manifest
+    if readme_path.exists():
+        rtxt = readme_path.read_text(encoding="utf-8")
+        expected_profiles = {
+            "core": (10, 7),
+            "dev": (21, counts.get("dev_body_state_actions", 68)),
+            "ops": (23, counts.get("body_state_actions", 89)),
+            "full": (counts.get("mcp_tools", 47), counts.get("body_state_actions", 89)),
+        }
+        for prof, (exp_tools, exp_actions) in expected_profiles.items():
+            row_pat = re.compile(
+                rf"^\|\s*\*\*`{prof}`[^|]*\|\s*\*\*(\d+)\*\*\s*\|[^|]*\|\s*(?:\*\*)?`?(\d+)`?(?:\*\*)?\s*\|",
+                flags=re.MULTILINE,
+            )
+            m = row_pat.search(rtxt)
+            if m:
+                got_tools, got_actions = int(m.group(1)), int(m.group(2))
+                if got_tools != exp_tools or got_actions != exp_actions:
+                    errors.append(
+                        f"[Check I] README.md MCP 档位 '{prof}' 表格漂移: 工具={got_tools}/动作={got_actions}，实测工具={exp_tools}/动作={exp_actions}"
+                    )
+
+    # Check J: 03-cli-reference.md memory subcommands match MemoryCommands enum
+    cli_ref = ROOT / "docs/manual/03-cli-reference.md"
+    mem_subs = manifest.get("memory_subcommands", [])
+    if cli_ref.exists() and mem_subs:
+        ctxt = cli_ref.read_text(encoding="utf-8")
+        m_sec = re.search(r"### 2\.5 `memory`[^\n]*\n([^\n]+)", ctxt)
+        if m_sec:
+            line = m_sec.group(1)
+            doc_subs = re.findall(r"`([a-z_]+)`", line)
+            if set(doc_subs) != set(mem_subs):
+                missing = sorted(set(mem_subs) - set(doc_subs))
+                extra = sorted(set(doc_subs) - set(mem_subs))
+                errors.append(
+                    f"[Check J] docs/manual/03-cli-reference.md memory 子命令漂移: missing={missing}, extra={extra}"
+                )
 
     return errors
 

@@ -45,6 +45,7 @@ pub fn handle_brief(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> Htt
         query,
         session_id,
         budget_tokens: budget,
+        workspace_root: None,
     };
     match assembler.assemble(&brief_req) {
         Ok(output) => {

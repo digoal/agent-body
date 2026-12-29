@@ -436,7 +436,7 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
-        #[arg(long, default_value_t = false, help = "输出 14 项反纸上谈兵特征记分卡与慢漂移告警")]
+        #[arg(long, default_value_t = false, help = "输出 22 项反纸上谈兵特征记分卡与慢漂移告警")]
         features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
