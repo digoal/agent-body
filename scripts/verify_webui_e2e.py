@@ -29,6 +29,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from evolution_manifest import extract_manifest  # noqa: E402
+
+EXPECTED_MCP_TOOLS = extract_manifest()["counts"]["mcp_tools"]
+EXPECTED_PARITY = f"{EXPECTED_MCP_TOOLS}/{EXPECTED_MCP_TOOLS}"
 
 
 def find_binary(explicit: str | None) -> Path:
@@ -264,7 +269,7 @@ def run_browser_checks(
                 timeout=15000,
             )
             unauth_page.wait_for_function(
-                "() => (document.getElementById('parity-badge')?.innerText || '').includes('43/43')",
+                f"() => (document.getElementById('parity-badge')?.innerText || '').includes('{EXPECTED_PARITY}')",
                 timeout=15000,
             )
             if unauth_page_errors:
@@ -296,21 +301,21 @@ def run_browser_checks(
             else None,
         )
 
-        # 1. 打开首页并校验顶部栏 KPI、43/43 对齐徽章与 SSE 在线状态
+        # 1. 打开首页并校验顶部栏 KPI、Parity 对齐徽章与 SSE 在线状态
         page.goto(base_url, wait_until="domcontentloaded")
         page.wait_for_function(
             "() => (document.getElementById('k-host')?.innerText || '-') !== '-'",
             timeout=15000,
         )
         page.wait_for_function(
-            "() => (document.getElementById('parity-badge')?.innerText || '').includes('43/43')",
+            f"() => (document.getElementById('parity-badge')?.innerText || '').includes('{EXPECTED_PARITY}')",
             timeout=15000,
         )
         page.wait_for_function(
             "() => (document.getElementById('sse-badge')?.innerText || '').includes('SSE 在线')",
             timeout=15000,
         )
-        print("  ✅ [1/12] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
+        print(f"  ✅ [1/12] 首页拓扑、{EXPECTED_PARITY} 对齐徽章与 SSE 在线建连正常")
 
         # 主题切换测试
         page.click("#btn-theme-toggle")
@@ -372,7 +377,7 @@ def run_browser_checks(
             "() => (document.getElementById('parity-matrix-box')?.innerText || '').includes('body_benchmark')",
             timeout=10000,
         )
-        print("  ✅ [5/12] 规约推导、记忆写入与 43/43 对齐矩阵正常")
+        print(f"  ✅ [5/12] 规约推导、记忆写入与 {EXPECTED_PARITY} 对齐矩阵正常")
 
         # 6. 本体中枢、五维稳态与性能体检快照/差分报告（验证老库迁移后 benchmark_runs 性能快照正常）
         page.click("button.nav-btn[data-view='body']")

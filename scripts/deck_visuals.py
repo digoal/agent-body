@@ -26,6 +26,8 @@ _VIS_WL_CNT = _VIS_COUNTS["workloads"]
 _VIS_MICRO_CNT = _VIS_COUNTS["micro"]
 _VIS_DQ_CNT = _VIS_COUNTS["dq"]
 _VIS_TOTAL_SLA = _VIS_WL_CNT + _VIS_MICRO_CNT + _VIS_DQ_CNT
+_VIS_TOOL_CNT = _VIS_COUNTS["mcp_tools"]
+_VIS_CLI_CNT = _VIS_COUNTS["cli_commands"]
 
 # Palette — Warm Architectural Blueprint (light, crisp, high-contrast, never dark)
 C_PAPER = "#FAF8F4"
@@ -363,7 +365,7 @@ def _cover_illustration(theme: str) -> str:
             parts.append(f'<rect x="{bx - 12}" y="176" width="24" height="16" rx="4" fill="{col}"/>')
         # Unified Neural Bus
         parts.append(f'<rect x="52" y="196" width="656" height="46" rx="12" fill="{C_TEAL_D}"/>')
-        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · 43 MCP · 34 CLI · Hooks · Web</text>')
+        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · {_VIS_TOOL_CNT} MCP · {_VIS_CLI_CNT} CLI · Hooks · Web</text>')
         # Host Body chassis with 6 organs orbiting central core
         parts.append(f'<rect x="52" y="274" width="656" height="366" rx="22" fill="{C_TEAL_L}" fill-opacity="0.45" stroke="{C_TEAL}" stroke-width="2"/>')
         parts.append(f'<line x1="380" y1="242" x2="380" y2="274" stroke="{C_TEAL_D}" stroke-width="3.5"/>')
@@ -395,7 +397,7 @@ def _cover_illustration(theme: str) -> str:
         # Microkernel + Layered Architecture Blueprint
         parts.append(f'<text x="380" y="42" font-family="var(--f-m)" font-size="12" fill="{C_MUTE}" text-anchor="middle" letter-spacing="2.2">MICROKERNEL &amp; LAYERED BLUEPRINT</text>')
         # Top interface pills
-        for lbl, x, col in [("43 MCP", 130, C_TEAL), ("34 CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
+        for lbl, x, col in [(f"{_VIS_TOOL_CNT} MCP", 130, C_TEAL), (f"{_VIS_CLI_CNT} CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
             parts.append(f'<rect x="{x - 66}" y="64" width="132" height="44" rx="22" fill="{col}"/>')
             parts.append(f'<text x="{x}" y="91" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
             parts.append(f'<line x1="{x}" y1="108" x2="{x}" y2="148" stroke="{col}" stroke-width="2" stroke-dasharray="5 4" class="flow-line"/>')
@@ -554,7 +556,7 @@ def _cover_illustration(theme: str) -> str:
         # Bottom KPI rings
         parts.append(ring_gauge(170, 568, 40, 99.2, "-99.2%", "Token 节省", C_TEAL))
         parts.append(ring_gauge(380, 568, 40, 98.0, "98.0", "质量得分 Q", C_GREEN))
-        parts.append(ring_gauge(590, 568, 40, 100.0, "39/39", "全维门禁 PASS", C_CLAY))
+        parts.append(ring_gauge(590, 568, 40, 100.0, f"{_VIS_TOTAL_SLA}/{_VIS_TOTAL_SLA}", "全维门禁 PASS", C_CLAY))
 
     parts.append("</g>")
     return "".join(parts)
@@ -644,7 +646,7 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
     parts.append(f'<rect x="16" y="192" width="1440" height="60" rx="14" fill="{C_TEAL_D}"/>')
     parts.append(icon("plug", 62, 222, 28, C_PAPER))
     parts.append(f'<text x="92" y="228" font-family="var(--f-r)" font-size="20" fill="{C_PAPER}" font-weight="700">统一神经接口总线</text>')
-    bus_pills = [("43 MCP 工具", 470), ("34 CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 10 视图", 1130), ("10ms 接力", 1340)]
+    bus_pills = [(f"{_VIS_TOOL_CNT} MCP 工具", 470), (f"{_VIS_CLI_CNT} CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 10 视图", 1130), ("10ms 接力", 1340)]
     for lbl, px in bus_pills:
         parts.append(f'<rect x="{px - 88}" y="205" width="176" height="34" rx="17" fill="#27697D"/>')
         parts.append(f'<text x="{px}" y="227" font-family="var(--f-m)" font-size="13" fill="{C_PAPER}" font-weight="600" text-anchor="middle">{lbl}</text>')
@@ -1323,7 +1325,7 @@ def vis_security_dual_audit(animated: bool = True) -> str:
 
     # Two top domains: IN_AGENT & OUT_OF_AGENT
     domains = [
-        ("IN_AGENT · 接入域", "43 MCP · Brief · Hook · Mesh", 928, C_TEAL, "brain"),
+        ("IN_AGENT · 接入域", f"{_VIS_TOOL_CNT} MCP · Brief · Hook · Mesh", 928, C_TEAL, "brain"),
         ("OUT_OF_AGENT · 域外自治", "巡检 · GC · 自愈 · Watcher", 1272, C_GREEN, "gear"),
     ]
     for dt, ds, dx, col, ic in domains:
@@ -1893,7 +1895,7 @@ def vis_storage_tri_engine(animated: bool = True) -> str:
     parts.append(s(1))
     parts.append(f'<rect x="16" y="14" width="1440" height="92" rx="16" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="1.8"/>')
     parts.append(f'<text x="44" y="46" font-family="var(--f-m)" font-size="12" fill="{C_TEAL}" font-weight="700">LAYER 1 · 零业务逻辑接入层</text>')
-    for lbl, lx, col in [("43 MCP Tools", 220, C_TEAL_D), ("34 CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
+    for lbl, lx, col in [(f"{_VIS_TOOL_CNT} MCP Tools", 220, C_TEAL_D), (f"{_VIS_CLI_CNT} CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
         parts.append(f'<rect x="{lx - 110}" y="54" width="220" height="38" rx="19" fill="{col}"/>')
         parts.append(f'<text x="{lx}" y="78" font-family="var(--f-m)" font-size="13.5" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
     parts.append(f'<line x1="736" y1="106" x2="736" y2="142" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#st_t)"/>')
@@ -1950,7 +1952,7 @@ def vis_storage_tri_engine(animated: bool = True) -> str:
 
 
 def vis_parity_console(animated: bool = True) -> str:
-    """43/43 Black-Screen (MCP/CLI/Hooks) <-> Parity Matrix <-> White-Screen Web Cockpit + 7-Act Theater."""
+    """N/N Black-Screen (MCP/CLI/Hooks) <-> Parity Matrix <-> White-Screen Web Cockpit + 7-Act Theater."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
     parts = [f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">', _arrow_defs("pc")]
@@ -1962,8 +1964,8 @@ def vis_parity_console(animated: bool = True) -> str:
     parts.append(f'<text x="120" y="53" font-family="var(--f-m)" font-size="12.5" fill="#A6CFD5" font-weight="700">BLACK SCREEN · 大脑极速接口</text>')
     # Terminal visual pills
     term_items = [
-        ("43 原生 MCP 工具", "JSON-RPC 2.0 stdio · body_*", 112, "#357B92"),
-        ("34 顶层 CLI 命令", "$ agent-body brief / links / body perf-report / shim", 222, "#2E7B64"),
+        (f"{_VIS_TOOL_CNT} 原生 MCP 工具", "JSON-RPC 2.0 stdio · body_*", 112, "#357B92"),
+        (f"{_VIS_CLI_CNT} 顶层 CLI 命令", "$ agent-body brief / links / body perf-report / shim", 222, "#2E7B64"),
         ("7 大确定性 Hook", "SessionStart · PreToolUse · PostToolUse", 332, "#B86B43"),
         ("6 套内置 SKILL", "guide / developer / doc-writer 等 6 套", 442, "#9B7B32"),
     ]
@@ -1974,13 +1976,13 @@ def vis_parity_console(animated: bool = True) -> str:
         parts.append(f'<text x="72" y="{ty + 40}" font-family="var(--f-m)" font-size="13" fill="#B5D4D8">{ts}</text>')
     parts.append("</g>")
 
-    # Center: 43/43 Parity Lock Core
+    # Center: N/N Parity Lock Core
     parts.append(s(2))
     parts.append(f'<line x1="550" y1="278" x2="626" y2="278" stroke="{C_TEAL}" stroke-width="4" stroke-dasharray="7 5" class="flow-line" marker-end="url(#pc_t)"/>')
     parts.append(f'<line x1="846" y1="278" x2="914" y2="278" stroke="{C_GREEN}" stroke-width="4" stroke-dasharray="7 5" class="flow-line" marker-end="url(#pc_g)"/>')
     parts.append(f'<rect x="630" y="138" width="212" height="280" rx="22" fill="{C_TEAL_D}" filter="url(#pc_sh)"/>')
     parts.append(icon("check", 736, 198, 44, C_GREEN_M))
-    parts.append(f'<text x="736" y="264" font-family="var(--f-m)" font-size="36" fill="{C_PAPER}" font-weight="700" text-anchor="middle">43/43</text>')
+    parts.append(f'<text x="736" y="264" font-family="var(--f-m)" font-size="36" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{_VIS_TOOL_CNT}/{_VIS_TOOL_CNT}</text>')
     parts.append(f'<text x="736" y="298" font-family="var(--f-r)" font-size="19" fill="{C_PAPER}" font-weight="700" text-anchor="middle">1:1:1 同源对齐</text>')
     parts.append(f'<text x="736" y="334" font-family="var(--f-m)" font-size="11.5" fill="#A6CFD5" text-anchor="middle">/api/v1/parity/matrix</text>')
     parts.append(f'<rect x="664" y="356" width="144" height="36" rx="18" fill="{C_GREEN}"/>')

@@ -23,6 +23,8 @@ from evolution_manifest import extract_manifest
 
 _DECK_MANIFEST = extract_manifest()
 _BENCH_VER = _DECK_MANIFEST["bench_spec_version"]
+_MOD_CNT = _DECK_MANIFEST["counts"]["modules"]
+_TOOL_CNT = _DECK_MANIFEST["counts"]["mcp_tools"]
 
 from deck_visuals import (
     C_CARD,
@@ -221,8 +223,8 @@ def svg_cover(
             badges.append((val, _short(lbl, 10), cols[len(badges) % len(cols)]))
     if len(badges) < 3:
         badges = [
-            ("27 模块", "Rust 单二进制", C_TEAL),
-            ("43 MCP", "黑白屏同源", C_CLAY),
+            (f"{_MOD_CNT} 模块", "Rust 单二进制", C_TEAL),
+            (f"{_TOOL_CNT} MCP", "黑白屏同源", C_CLAY),
             ("-99.2%", f"Bench v{_BENCH_VER}", C_GREEN),
         ]
     return vis_cover_visual(

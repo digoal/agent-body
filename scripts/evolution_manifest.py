@@ -261,6 +261,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     ]
     obsolete_cli_counts = [str(n) for n in range(27, cli_cnt)]
     obsolete_cli_pat = "|".join(obsolete_cli_counts) if obsolete_cli_counts else "27|28|29"
+    total_sla = counts["workloads"] + counts["micro"] + counts["dq"]
     stale_checks = [
         (
             re.compile(
@@ -311,6 +312,12 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                 ctx = text[max(0, m.start() - 24) : min(len(text), m.end() + 24)]
                 if any(tok in ctx for tok in ("→", "Phase ", "早期", "历史", "v0.3", "v1.1.0", "v1.4", "v2.0", "第 ", "43 历史", "对抗", "ASR", "拦截")):
                     continue
+                if desc.startswith("MCP Parity"):
+                    wide_ctx = text[max(0, m.start() - 40) : min(len(text), m.end() + 200)]
+                    if (m.group(1) == str(total_sla) and ("全维门禁" in wide_ctx or "SLA" in wide_ctx)) or any(
+                        tok in wide_ctx for tok in ("对抗", "ASR", "拦截")
+                    ):
+                        continue
                 errors.append(
                     f"{doc.relative_to(ROOT)} 存在过期{desc}: '{m.group(0)}'"
                 )
