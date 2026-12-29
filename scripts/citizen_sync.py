@@ -820,6 +820,7 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     re_skill_actions = re.compile(
         r"body_state`?\s*(?:共|含|全量)?\s*\*{0,2}(\d+)\*{0,2}\s*个?\s*action"
     )
+    re_skill_stale_triples = re.compile(r"\b7/(?:56/77|60/81)\b")
     re_skill_caps = re.compile(r"\b(\d+)\s*(?:个)?窄能力\s*SPI")
     for sk_md in sorted((ROOT / "skills").rglob("*.md")):
         rel_md = sk_md.relative_to(ROOT).as_posix()
@@ -841,6 +842,13 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                     checks["CC-8_cross_platform_and_skills_guard"].append(
                         f"{rel_md}:{ln} body_state action 数漂移: 声明 {m.group(1)}，源码为 {body_state_action_cnt}"
                     )
+        for m in re_skill_stale_triples.finditer(sk_txt):
+            if _is_hist(sk_txt, m.start(), m.end()):
+                continue
+            ln = sk_txt[: m.start()].count("\n") + 1
+            checks["CC-8_cross_platform_and_skills_guard"].append(
+                f"{rel_md}:{ln} 发现过期 body_state 档位三元组 {m.group(0)}"
+            )
         if cap_trait_cnt is not None:
             for m in re_skill_caps.finditer(sk_txt):
                 if _is_hist(sk_txt, m.start(), m.end()):
@@ -872,6 +880,10 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "approval_binding",
         "work_receipt",
         "failure_taxonomy",
+        "temporal_policy_guard",
+        "change_window_guard",
+        "saga_lifecycle",
+        "delegation_contract",
     )
     if not scorecard_p.exists():
         checks["CC-9_feature_scorecard_coverage"].append(

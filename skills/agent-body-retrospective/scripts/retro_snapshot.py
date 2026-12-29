@@ -1924,6 +1924,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
         "## 3. MCP Surface & God-Tool Probes",
         f"- Default MCP profile: `{mcp['default_mcp_profile']}` | Core tools: `{mcp['core_tools_count']}` | `core` filters `body_state`: `{mcp['core_profile_enforced_for_body_state']}`",
         f"- `body_state` actions: core=`{mcp['body_state_core_action_count']}`, full=`{mcp['body_state_full_action_count']}`, handler_arms=`{mcp['body_state_handler_arms']}` | params: core=`{mcp.get('body_state_core_param_count')}`, full=`{mcp['body_state_param_count']}` | `audit_pending_intents` fails without feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
+        f"- `FEATURE_CATALOG` contracts: `{len(re.findall(r'FeatureKpiContract\\s*\\{', read_text_safe(ROOT / 'src' / 'feedback' / 'feature_scorecard.rs')))}` (health gate: `agent-body body evolution --features`)",
         f"- `core` hides recent M2 params: `{mcp['core_hides_recent_m2_params']}` ({', '.join(mcp['core_hidden_m2_params']) or 'none'})",
         "",
         "## 4. Runtime-vs-Narrative & Half-Wired Control Probes",

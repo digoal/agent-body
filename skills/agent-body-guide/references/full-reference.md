@@ -1,6 +1,6 @@
 # Agent Body 全量参考手册 (agent-body-guide Reference)
 
-> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、47 个原生 MCP 工具全表、`body_state` 81 个 action 明细（含 `v1.5.0` RFC 28 Phase 2 拆分出的 4 个领域工具）、34 个顶层 CLI 子命令分组与活体治理速查。
+> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、47 个原生 MCP 工具全表、`body_state` 89 个 action 明细（含 `v1.5.0` RFC 28 Phase 2 拆分出的 4 个领域工具与 RFC 30 Wave 5 企业级执行动作）、34 个顶层 CLI 子命令分组与活体治理速查。
 > 详细部署与参数口径另见 [INSTALL.md](../../../INSTALL.md)、[config.example.toml](../../../config.example.toml) 与 [04-mcp-integration.md](../../../docs/manual/04-mcp-integration.md)。
 
 ---
@@ -101,7 +101,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
-| **RFC 28 领域拆分** | `body_handoff` | 跨脑连续性交接、协作锁、任务认领与会话临时资源治理（9 actions） |
+| **RFC 28 领域拆分** | `body_handoff` | 跨脑连续性交接、协作锁、任务认领/续租/委托与会话临时资源治理（11 actions） |
 | | `body_governance` | 记忆品质与冲突治理、撤销回滚、编辑预检、污点护栏、防篡改回执与幂等账本（22 actions，`dev` 18） |
 | | `body_fact_write` | 宿主机事实图谱手工录入与维护（11 actions） |
 | | `body_ops_state` | 本体状态与运维中枢：`manifest`/`vitals`/`envelope`/`heal`/运行模式/A-B/性能体检/技能冷库/资产治理/进化观测（39 actions，`dev` 22） |
@@ -147,9 +147,9 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
-| **Agent 本体中枢** | `body_state` | 共 **81** 个 action（完整分组见下节） |
+| **Agent 本体中枢** | `body_state` | 共 **89** 个 action（完整分组见下节；`core=7` / `dev=68` / `ops=89` / `full=89`） |
 
-### 3.1 `body_state` 全量 81 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
+### 3.1 `body_state` 全量 89 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
 
 - **核心 / 稳态 / 接力 (8)**：`manifest`、`vitals`、`envelope`、`handoff_save`、`handoff_resume`、`heal`、`locks`、`peers`（`core` 档仅开放前 7 个）
 - **记忆治理 (12)**：`memory_trust_update`、`memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`
@@ -164,7 +164,8 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 - **6D 反熵增 (2)**：`anti_entropy_report`、`anti_entropy_repair`
 - **事实手工录入与认识论反馈 (10)**：`fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`
 - **主权总账 (1)**：`sovereign_ledger`
-- **终局罗盘 v2 · 产品自进化可观测性与特性记分卡 (3)**：`evolution_obs`、`evolution_snapshot`、`feature_scorecard`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列 + `FEATURE_CATALOG` 18 项 6 态裁决 + `failure_taxonomy_summary`；仅 Dev/Ops/Full 档开放，不进 `core`）
+- **终局罗盘 v2 · 产品自进化可观测性与特性记分卡 (3)**：`evolution_obs`、`evolution_snapshot`、`feature_scorecard`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列 + `FEATURE_CATALOG` 22 项 6 态裁决 + `failure_taxonomy_summary`；仅 Dev/Ops/Full 档开放，不进 `core`）
+- **Wave 5 企业级执行内核 (RFC 27/29/30，8)**：`task_renew`、`task_delegate`（归属 `body_handoff`）；`approval_request`、`approval_pending`、`approval_decide`、`saga_list`、`saga_compensate`、`change_window_status`（归属 `body_governance`）。其中 `approval_decide` / `saga_compensate` / `task_delegate` 强制归类 `L2_SUPERVISED`。
 - **工作区微快照 / 编辑前哨 / CaMeL 污点观测 / 任务认领 / Wave 4 工单回执与幂等守卫 (12)**：`undo_list`、`undo_rollback`（`L2_SUPERVISED`，默认 `dry_run=true`）、`preflight_edit`、`taint_status`、`taint_clear`、`task_claim`、`task_release`、`task_list`、`work_receipt_generate`、`work_receipt_verify`、`work_receipt_list`、`idempotency_list`（仅 Dev/Ops/Full 档开放，不进 `core`）
 
 > **PDP 安全闭环**：8 个 `fact_*` 写动作（含 `fact_edge_feedback`）、`memory_override`、`memory_boost`、`memory_downweight`、`memory_govern`（`apply=true`）、`body_asset_scan` 与 `session_close_clean` 均接入统一 PDP / L3 禁区多字段全量扫描；L2 写动作须提供带外一次性 `approval_token`。

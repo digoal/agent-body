@@ -14,7 +14,7 @@ description: 帮助新接入 Agent 快速理解「脑体分离 · Agent 本体�
 **Agent Body（Agent 本体 · 宿主机具身底座）** 是脑体分离架构下常驻在宿主机中的数字躯干与轻量级认知底座：**管物理感官（软件/进程/端口/图谱）、管规约脊柱与 `L0~L3` 权限红线、管海马体记忆与跨大脑接力、管静态与动态对象的位置规范**。
 
 - **它不是**：单次对话编排框架（不替代 LangChain/CrewAI）、全盘盲爬爬虫、单纯 KV 缓存，也不是重复造轮子的 AST 解析器（微观符号穿透直接桥接 CodeGraph）。
-- **核心价值**：① `body_brief` 解决跨会话失忆；② Placement Advice 规范目录（工具进 `<workspace>/shared_proj/`、项目进 `<workspace>/work/`、临时进 `<workspace>/tmp/`、技能进 `<workspace>/skills/`）；③ 分级扫描白名单深挖、黑名单（`node_modules`/`.cache`/`.git`/`.ssh`）浅层阻断；④ 动态任务进程去噪纳管；⑤ `body_port_check` 防端口踩踏、`body_links_impact` 推演爆炸半径；⑥ 宏微双层联邦（宏观拓扑 vs CodeGraph 微观符号）；⑦ `body_session_close` 收工自洁。
+- **核心价值**：① `body_brief` 解决跨会话失忆；② Placement Advice 规范目录（工具进 `<workspace>/shared_proj/`、项目进 `<workspace>/work/`、临时进 `<workspace>/tmp/`、技能进 `<workspace>/skills/`）；③ 分级扫描白名单深挖、黑名单（`node_modules`/`.cache`/`.git`/`.ssh`）浅层阻断；④ 动态任务进程去噪纳管；⑤ `body_port_check` 防端口踩踏、`body_links_impact` 推演爆炸半径；⑥ 宏微双层联邦（宏观拓扑 vs CodeGraph 微观符号）；⑦ `body_session_close` 收工自洁；⑧ **企业级数字员工闭环（RFC 27/29/30）**：支持现实与行动代数基因包（`gene-crystallize`）、时间策略单调收窄、变更冻结窗口、HITL 审批队列（`approval-request`/`pending`/`decide`）、Saga LIFO 补偿、任务 TTL 续租与跨 Agent 委托契约（`task-renew`/`task-delegate`）。
 
 ---
 

@@ -1426,27 +1426,27 @@ def build_talk_06() -> None:
             ),
         },
         {
-            "eyebrow": "04.6 · 反虚胖记分卡 (Wave 3/4)",
-            "title": "18 项核心特征零 Token 边用边验与数字员工运行期护栏",
+            "eyebrow": "04.6 · 反虚胖记分卡 (Wave 3/4/5)",
+            "title": "22 项核心特征零 Token 边用边验与数字员工运行期护栏",
             "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 门禁</b>",
             "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
             "anim_caps": [
-                "Step 1/4：FEATURE_CATALOG 登记 18 项核心特征，复用既有流零额外 Token 采集",
+                "Step 1/4：FEATURE_CATALOG 登记 22 项核心特征（含 #19–#22 时序/冻结窗/Saga/委派），复用既有流零额外 Token 采集",
                 "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决",
                 "Step 3/4：loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
                 "Step 4/4：body evolution --features 三端对等 + CC-9 铁门禁守住发射端与定义覆盖率",
             ],
-            "next": "最后看 Wave 4 企业级工作流四原语：防重、绑票、防篡改回执与 O(1) 失败分类。",
+            "next": "最后看 Wave 4/5 企业级工作流闭环：防重、绑票、补偿、防篡改回执与 O(1) 失败分类。",
             "script": (
-                "把可观测再推进一步，就是 Wave 3/4 的反虚胖特征记分卡。\n"
-                "每一项面向数字员工行为干预的能力，都必须先登记 `FEATURE_CATALOG`（18 项），定义主指标、反向指标和净省流口径，边用边采集，零额外 LLM Token。\n"
+                "把可观测再推进一步，就是 Wave 3/4/5 的反虚胖特征记分卡。\n"
+                "每一项面向数字员工行为干预的能力，都必须先登记 `FEATURE_CATALOG`（22 项），定义主指标、反向指标和净省流口径，边用边采集，零额外 LLM Token。\n"
                 "同时 `loop_breaker`、`verify_gate`、`budget_guard` 与 `undo v2`、`session_taint v2` 全面接线，由 `CC-9_feature_scorecard_coverage` 锁死定义与非测试发射端覆盖率，让企业用实证而非主观印象决策留存、修复还是淘汰。"
             ),
         },
         {
-            "eyebrow": "04.7 · 企业工作流四原语 (Wave 4)",
-            "title": "防重 · 绑票 · 回执 · 归因：零新表企业级交付闭环",
-            "lead": f"0 新建表 / 0 新 SPI / core 冻结 · <b>body_state 7 / 60 / {ACTION_CNT} actions</b>",
+            "eyebrow": "04.7 · 企业工作流与执行治理 (Wave 4/5)",
+            "title": "防重 · 绑票 · 补偿 · 验真：零新表企业级交付闭环",
+            "lead": f"0 新建表 / 0 新 SPI / core 冻结 · <b>body_state 7 / 68 / {ACTION_CNT} actions</b>",
             "svg": vis_wave4_enterprise_loop(animated=True),
             "anim_caps": [
                 "Step 1/4：idempotency_guard 拦截重复副作用调用",
@@ -1685,7 +1685,7 @@ def build_index_hub() -> None:
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 16 页", "trophy", C_GOLD,
-         ["长任务 -47.3% · 微基准 -99.2%", "18 特征记分卡 + Wave 4 闭环", f"{TEST_CNT} 测 · 微内核"]),
+         ["长任务 -47.3% · 微基准 -99.2%", "22 特征记分卡 · RFC 27/28/30", f"{TEST_CNT} 测 · 微内核"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:

@@ -62,7 +62,11 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 16. **可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware，对齐规约 #25 & #26）**:
     - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决枚举（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`，唯一真相源 `src/feedback/feature_scorecard.rs`），并登记进 `FEATURE_CATALOG`（当前 **18 项**：Wave 3 14 项 + Wave 4 `idempotency_guard` / `approval_binding` / `work_receipt` / `failure_taxonomy`）；
     - **Emitter-Evaluator Parity 红线**：发射端 `action_kind`/`outcome` 词表必须与评估端规则集合严格对齐（排除 `dry_run`/`preview`、拆分零节省提示 vs 真实省流截断、隔离 `mark`/`clear` 与拦截分母），杜绝静默 `Uninstrumented` 或假 `Harmful`；
-    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（18 项契约 + 非测试遥测发射点覆盖）强制守卫。
+    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（22 项契约 + 非测试遥测发射点覆盖）强制守卫。
+17. **企业级执行内核、RFC 28 4 KiB 预算与零膨胀红线（Wave 5，对齐 [30-digital-employee-wave5-enterprise-execution-spec.md](../../docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)）**:
+    - 坚持 **47 个顶层 MCP 工具 (+0)**、**34 个顶层 CLI 组 (+0)** 与 **`core` 档位绝对冻结**（10 工具 / 7 `body_state` actions / `< 4096 B`）；
+    - RFC 28 四个领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`）在 `dev` 与 `ops` 档位必须各自严守 **`<= 4075 B`**（预留 21 B 给 `defer_loading`）；
+    - Wave 5 新增企业级能力（`temporal_policy_guard` / `change_window_guard` / `saga_lifecycle` / `delegation_contract`、HITL 审批队列、任务 TTL 续租）必须零新增 SQLite 表、零新增 `core` 体积、高危写动作（`approval_decide` / `saga_compensate` / `task_delegate`）强制归类 `L2_SUPERVISED`。
 
 ---
 
@@ -109,7 +113,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | `user_feedback.md` | 主理人与 Agent 实际使用体验与探针自上报总账 | `body_feedback` 双向读写目标 |
 | `docs/manual/` | 面向使用者与架构师的分卷深度技术手册 (01~10) | 保持与代码演进实时同步 |
 | `docs/src_doc/` | 开发者指南、产品边界治理、活跃演进路线图与历史 `archive/` | 任务流转枢纽，统一 kebab-case |
-| `docs/design_doc/` | 架构设计文档闭环交付件 (01~27，含 CLI 参数模块 `src/cli_wave4_args.rs`) | 顶层架构事实依据，统一 kebab-case |
+| `docs/design_doc/` | 架构设计文档闭环交付件 (01~30，含 CLI 参数模块 `src/cli_wave4_args.rs` / `src/cli_wave5_args.rs`) | 顶层架构事实依据，统一 kebab-case |
 | `docs/idea_doc/` | 初始思考、方案推导与设计全过程长文 | 原始产品哲学思考沉淀 |
 | `docs/markdown/` | 面向公众传播的技术长文与高保真 SVG 架构图 | 宣传与技术分享沉淀 |
 | `skills/` | 本项目内置技能库 (`developer`, `doc-writer`, `guide`, `citizen-align`, `retrospective`, `evolution-radar`) | 指导 Agent 认知、迭代、文档对齐、复盘沉淀与月度演进雷达 |
@@ -186,7 +190,7 @@ flowchart TD
 ## 四、常见场景与标准模板（Cookbook）
 
 ### 场景 A: 新增一个 MCP 宿主感知工具
-1. 在 `src/api/mcp_schemas.rs` 或 `src/api/mcp_schemas_ops.rs` 中追加工具定义，给出清晰的 `description` 与 JSON Schema 参数校验。
+1. 在 `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` 或 `src/api/mcp_schemas_domains.rs` 中追加工具/领域 action 定义，给出清晰的 `description` 与 JSON Schema 参数校验（领域工具须严守 `dev`/`ops` `<= 4075 B`）。
 2. 在 `src/api/mcp_tools/mod.rs` 及其子模块（`core_handlers.rs` / `infra_handlers.rs` / `body_handlers.rs` / `body_state_handlers.rs` / `memory_gov_handlers.rs`）中注入执行代码（必填参数缺失须显式返回错误，禁止静默降级）。
 3. 在 `src/cli_args.rs`、`src/cli_subcommands.rs`、`src/cli_subcommands/{data,ops}.rs` 与 `src/cli_handlers/` 及 `src/web/` (`server.rs` + `parity_api/`) 保持 1:1:1 对等支持。
 4. 运行 `cargo test --test mcp_all_tools_e2e` 与 `cargo test --test web_full_e2e` 确保全矩阵 E2E 与 Parity 契约全绿。

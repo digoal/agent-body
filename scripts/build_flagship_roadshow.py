@@ -95,7 +95,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (28 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (29 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -745,41 +745,41 @@ def build_roadshow_deck() -> None:
         {
             "eyebrow": f"17.12 · v{APP_VER} · ENTERPRISE · AI 数字员工闭环",
             "title": "企业业务流程落地：AI 数字员工上岗的 6 大确定性优势",
-            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>18 特征零 Token 验收</b>",
+            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>22 特征零 Token 验收</b>",
             "svg": vis_enterprise_digital_employee_loop(animated=True),
             "anim_caps": [
                 "Step 1/4：经 mcp --gateway 与 [[gateway.secret_bindings]] 零明文接驳企业工具链，编排层留给既有 BPM/LangGraph",
-                "Step 2/4：preflight-edit + undo v2 成组回滚 + loop_breaker / verify_gate / budget_guard 防止误改与无人值守跑飞",
-                "Step 3/4：task_claim 原子领单（12 Agent 0 脑裂）+ 协作锁/WFG + L0~L3 PDP 与双域审计追责",
-                "Step 4/4：FEATURE_CATALOG 18 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
+                "Step 2/4：preflight-edit + undo v2 成组回滚 + loop_breaker / verify_gate / budget_guard + 变更冻结窗口守卫",
+                "Step 3/4：task_claim 原子领单/续期/委派 + 审批队列 + Saga 补偿生命周期 + L0~L3 PDP 与双域审计追责",
+                "Step 4/4：FEATURE_CATALOG 22 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
             ],
-            "next": "再往企业生产上线走最后一步：Wave 4 四原语闭环让每次副作用都可防重、可绑票、可验真、可归因。",
+            "next": "再往企业生产上线走最后一步：Wave 4/5 闭环（RFC 26/27/28/30）让每次副作用都可防重、可绑票、可补偿、可验真。",
             "script": (
                 "把镜头拉到企业业务流程：工单、CMDB、数据库巡检、CI/CD——为什么很多 AI 数字员工演示惊艳、上岗却总翻车？核心不是模型不够聪明，而是少了宿主机侧的确定性底座。\n"
                 "第一层接驳安全：第三方企业 MCP 走 `mcp --gateway` 钉扎防投毒，凭据通过 `[[gateway.secret_bindings]]` 句柄注入，明文不进模型上下文，再叠加会话污点 v2 守住外发与持久化路径；\n"
-                "第二层执勤护栏：动刀前 `preflight-edit`，改坏用 `undo v2` 按 `group_id` 整组回滚（兼容删除新建文件），无人值守还有 `loop_breaker`、`verify_gate`（默认 warn）、`budget_guard` 三道刹车；\n"
-                "第三层多体与验收：`task_claim` 避免多个数字员工抢单撞车，双域审计确保责任可溯，最后用 `body evolution --features` 跑 18 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
+                "第二层执勤护栏：动刀前 `preflight-edit`，改坏用 `undo v2` 按 `group_id` 整组回滚（兼容删除新建文件），无人值守还有 `loop_breaker`、`verify_gate`（默认 warn）、`budget_guard` 与变更冻结窗口四道刹车；\n"
+                "第三层多体与验收：`task_claim` 配合续期/委派避免多个数字员工抢单撞车，人机审批队列与 Saga 补偿管住高危执行，双域审计确保责任可溯，最后用 `body evolution --features` 跑 22 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
             ),
         },
-        # 17.13 Wave 4 企业级工作流四原语闭环
+        # 17.13 Wave 4/5 企业级工作流与执行治理闭环
         {
-            "eyebrow": f"17.13 · v{APP_VER} · WAVE 4 · ENTERPRISE WORKFLOW LOOP",
-            "title": "Wave 4 企业级数字员工闭环：防重 · 绑票 · 回执 · 归因",
-            "lead": f"0 新建表 · 0 新 SPI · core 冻结 · <b>body_state 7 / 60 / {ACTION_CNT} actions</b>",
+            "eyebrow": f"17.13 · v{APP_VER} · WAVE 4/5 · RFC 26–30 ENTERPRISE LOOP",
+            "title": "Wave 4/5 企业级数字员工闭环：防重 · 绑票 · 补偿 · 验真",
+            "lead": f"0 新建表 · 0 新 SPI · core 冻结 · <b>body_state 7 / 68 / {ACTION_CNT} actions</b>",
             "svg": vis_wave4_enterprise_loop(animated=True),
             "anim_caps": [
-                "Step 1/4：idempotency_guard 拦截重复副作用提交，body idempotency-list 只读核查",
-                "Step 2/4：approval_binding 绑定载荷 SHA-256、工单与执行体，彻底杜绝「批 A 执 B」",
-                "Step 3/4：work_receipt 生成防篡改 SHA-256 交付回执，支持离线 body receipt --verify",
-                "Step 4/4：failure_taxonomy O(1) 归类汇总直通 18 项特征记分卡与 CC-9 静态发射端校验",
+                "Step 1/4：idempotency_guard 拦截重复副作用提交 + temporal_policy / change_window 守住变更冻结窗口",
+                "Step 2/4：approval_binding 绑死载荷哈希/工单/Agent + approval_{request,pending,decide} 人机审批队列",
+                "Step 3/4：work_receipt 生成 RFC 2104 hmac_sha256 可验工单回执，支持会话关闭自动签发",
+                "Step 4/4：saga_{list,compensate} + task_{renew,delegate} + failure_taxonomy 直通 22 项记分卡与 CC-9",
             ],
             "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
             "script": (
-                "Wave 3 解决的是「跑飞与虚胖」，Wave 4（RFC 26）补上的是企业生产交付最在意的四块拼图——而且全程零新增 SQLite 表（33）、零新增 SPI（66+13）、零新增顶层 MCP/CLI 工具，`core` 档位继续冻结在 10 工具 / 7 action：\n"
-                "1) 幂等去重守卫 `idempotency_guard`：网络重试或 Agent 重复调用不会造成双写或重复发单；\n"
-                "2) 参数绑定审批 `approval_binding`：`body approve` 与 `/api/v1/policy/approve` 可绑死 `--payload-sha256`、`--ticket-ref`、`--bound-agent`、`--risk-summary`，杜绝批东干西；\n"
-                "3) 防篡改工单回执 `work_receipt`：把会话、工单、审批与产出文件收敛成可离线验真的 SHA-256 回执；\n"
-                "4) O(1) 失败分类 `failure_taxonomy`：零额外 Token 归类运行故障，连同修复的 4 条缺失遥测埋点与 6 项口径校准一起汇入 18 项 `FEATURE_CATALOG` 记分卡，并由 `CC-9` 锁死发射端与评估端一致。"
+                "Wave 3 解决的是「跑飞与虚胖」，Wave 4/5（RFC 26/27/28/30）补上的是企业生产交付最在意的执行治理拼图——而且全程零新增 SQLite 表（33）、零新增 SPI（66+13）、零新增顶层 MCP/CLI 工具（47 / 34），`core` 档位继续冻结在 10 工具 / 7 action：\n"
+                "1) 幂等与冻结窗口：`idempotency_guard` 防双写，`temporal_policy_guard` 与 `change_window_guard` 在窗口期内阻断或告警高危变更；\n"
+                "2) 参数绑定审批与队列：`body approve` 绑死载荷/工单/执行体，并补齐 `approval-{request,pending,decide}` 人机审批队列；\n"
+                "3) 可验工单回执 `work_receipt`：升级 RFC 2104 `hmac_sha256` 会话作用域签名，支持 `work_receipt_auto_on_close` 自动签发与离线验真；\n"
+                "4) 补偿、委派与 22 项记分卡：`saga-{list,compensate}`、`task-{renew,delegate}` 与 `failure_taxonomy` O(1) 归类汇总进 22 项 `FEATURE_CATALOG` 记分卡，并由 `CC-9` 锁死发射端与评估端一致。"
             ),
         },
         # 17 终局与 5 分钟三步上手

@@ -101,10 +101,10 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (37 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (38 页)",
             ),
             "script": (
-                "各位技术同行好，这份 37 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                "各位技术同行好，这份 38 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
                 f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、{ACTION_CNT} 个 `body_state` 原生治理 action（含 Wave 2 写前微快照 Undo / `preflight_edit` 复合编辑前哨 / CaMeL 会话污点动态提级）、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
@@ -894,7 +894,7 @@ def build_tech_deck() -> None:
         # 25.8 v1.3.0 · M1 PDP/IFC · M2 MEMORY V2 · M3 CONFORMANCE
         {
             "eyebrow": f"25.8 · v{APP_VER} · M1 PDP/IFC · M2 MEMORY V2 · M3 CONFORMANCE",
-            "title": "M1–M3 内核落地：源码拓扑、66 Actions 与 13 窄能力 SPI",
+            "title": f"M1–M3 与 RFC 28/30 内核落地：源码拓扑、7 / 68 / {ACTION_CNT} Actions 与 13 窄能力 SPI",
             "lead": f"v{APP_VER} 零新增外部 Cargo 依赖 · <b>全部路径与指标直连源码与独立测试套件</b>",
             "svg": svg_columns(
                 [
@@ -911,12 +911,12 @@ def build_tech_deck() -> None:
                     },
                     {
                         "tag": "M2 · src/memory/* v2",
-                        "title": "P95=2.408ms · 66 Actions",
+                        "title": f"P95=2.408ms · {ACTION_CNT} Actions",
                         "accent": C_GREEN,
                         "icon": "brain",
                         "lines": [
                             "taxonomy / recompile / surprise / ppr.rs",
-                            "66 body_state actions · 13 窄能力 SPI",
+                            f"7/68/{ACTION_CNT} body_state · 13 窄能力 SPI",
                             "09_memory_governance.js 治理面板",
                         ],
                     },
@@ -1066,21 +1066,21 @@ def build_tech_deck() -> None:
         # 25.12 Wave 3 反纸上谈兵与防跑飞三护栏
         {
             "eyebrow": f"25.12 · v{APP_VER} · WAVE 3 · ANTI-VAPORWARE & GUARDRAILS",
-            "title": "Wave 3 工程闭环：防跑飞三护栏 × 18 特征反虚胖记分卡",
+            "title": "Wave 3–5 工程闭环：防跑飞护栏 × 22 特征反虚胖记分卡",
             "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 门禁</b>",
             "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
             "anim_caps": [
-                "Step 1/4：FEATURE_CATALOG 登记 18 项核心特征，复用 hook_telemetry / evolution_obs / task_claim 零新表采集",
+                "Step 1/4：FEATURE_CATALOG 登记 22 项核心特征（含 #19–#22 时序/冻结窗/Saga/委派），复用既有流零新表采集",
                 "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决与慢漂移降级",
                 "Step 3/4：独立模块 loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
-                f"Step 4/4：CLI/MCP(dev/full {ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
+                f"Step 4/4：CLI/MCP(dev=68 / ops/full={ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
             ],
-            "next": "下一页深入 Wave 4 企业级工作流四原语与 Emitter-Evaluator Parity 校准。",
+            "next": "下一页深入 Wave 4/5 企业级工作流原语、RFC 27–30 与 Emitter-Evaluator Parity 校准。",
             "script": (
-                "Wave 3 的工程主线不是堆功能，而是解决数字员工长期运行里最致命的「静默空转、半接通断链、无护栏跑飞」三件事：\n"
-                "1) `src/feedback/feature_scorecard.rs` 与 `feature_scorecard_wave4.rs` 定义 Rule #16 与 18 项 `FEATURE_CATALOG`，严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及 `net = saved - injected` 净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
-                "2) 运行期护栏模块化落地：`src/hooks/loop_breaker.rs`（同失败 3 次 / 编辑震荡 4 次 → ask）、`src/hooks/verify_gate.rs`（未验证脏源码，默认 warn）、`src/hooks/budget_guard.rs`（80% warn / 100% ask），叠加 `undo_checkpoint` v2（文件锁 + 原子 rename + `group_id` + `existed_before`）与 `session_taint` v2（显式审计解除 + 持久化路径升级 + 失败命令回显污点）。\n"
-                "3) 多端保持 `core` 档位冻结（10 工具 / 7 action），仅向 `dev`/`ops`/`full`、CLI `body evolution --features`、只读 Web API `/api/v1/body/feature-scorecard` 与 Prometheus 指标对齐，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死特征与非测试发射端覆盖率。"
+                "Wave 3–5 的工程主线不是堆功能，而是解决数字员工长期运行里最致命的「静默空转、半接通断链、无护栏跑飞」三件事：\n"
+                "1) `src/feedback/feature_scorecard{,_wave4,_wave5}.rs` 定义 Rule #16 与 22 项 `FEATURE_CATALOG`（#19 `temporal_policy_guard` / #20 `change_window_guard` / #21 `saga_lifecycle` / #22 `delegation_contract`），严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
+                "2) 运行期护栏模块化落地：`src/hooks/loop_breaker.rs`、`src/hooks/verify_gate.rs`、`src/hooks/budget_guard.rs` 叠加 `undo_checkpoint` v2 与 `session_taint` v2，并在 RFC 30 补齐 `aopcc_recovery` / `budget_guard` / `failure_taxonomy` 止血校准与 RFC 2104 `hmac_sha256` 会话回执。\n"
+                "3) 多端保持 `core` 档位冻结（10 工具 / 7 action / 3,589 B），RFC 28 四领域工具扩充后每项仍 `<= 4,014 B`，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死特征与非测试发射端覆盖率。"
             ),
         },
         # 25.13 Wave 4 企业级数字员工工作流四原语与发射端校准

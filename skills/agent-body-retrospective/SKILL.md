@@ -94,7 +94,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 
 1. **勾选漂移**：Roadmap 标 `[x]` / `✅`，但默认旗舰运行路径仍绕过设计目标或停在旧适配器。
 2. **跳级扩张**：前序退出门未过即在同批提交里混写后续里程碑特性。
-3. **God-Tool 膨胀**：`core10` 外壳不变，但 `body_state` 等复合工具在 `full`/`dev` 仍堆满数十个动作与参数。
+3. **God-Tool 膨胀**：`core10` 外壳不变，但 `body_state` 复合工具未按 RFC 28 领域拆分（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，`dev`/`ops` 各自 `<= 4075 B`），或新特性未登记 `FEATURE_CATALOG` 并通过 `agent-body body evolution --features` 健康门禁。
 4. **SPI 与代码双膨胀**：宣称减法收口，实测 `src/`/`kernel/`/`contrib/` 总 Rust 行数却净增且冻结目录继续加码。
 5. **自证式审批**：PDP 直接采信调用方传入的 `confirm: true` 作为人类确认凭证。
 6. **无生产者的防御层**：增加了 `trust_level` / `contradiction_refs` 等隔离字段与召回过滤，但生产写入路径只填默认值。
