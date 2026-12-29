@@ -1,0 +1,72 @@
+schema_version = "agent-body.role-corpus.v1"
+
+[[sources]]
+id = "pg-dba-jd"
+slot = "role_jd"
+path = "docs/jd.md"
+security_level = "internal"
+authority_rank = 75
+effective_date = "2026-01-01"
+chunking = "heading"
+tags = ["jd", "pg-dba"]
+
+[[sources]]
+id = "engineering-handbook"
+slot = "handbook"
+path = "docs/handbook.md"
+security_level = "internal"
+authority_rank = 85
+effective_date = "2026-01-01"
+chunking = "heading"
+tags = ["handbook", "security"]
+
+[[sources]]
+id = "billing-domain"
+slot = "product_domain"
+path = "docs/billing_domain.md"
+security_level = "internal"
+authority_rank = 80
+effective_date = "2026-01-01"
+chunking = "heading"
+tags = ["billing", "domain"]
+
+[[sources]]
+id = "billing-core-ddl"
+slot = "data_schema"
+path = "schema/billing_core.sql"
+security_level = "confidential"
+authority_rank = 95
+effective_date = "2026-01-01"
+chunking = "sql_ddl"
+tags = ["schema", "ddl", "postgres"]
+
+[[sources]]
+id = "billing-admin-api"
+slot = "system_api"
+path = "api/billing_admin_openapi.yaml"
+security_level = "internal"
+authority_rank = 90
+effective_date = "2026-01-01"
+chunking = "openapi"
+tags = ["api", "openapi"]
+
+[[sources]]
+id = "refund-sop-v2"
+slot = "sop_runbook"
+path = "sops/refund-v2.md"
+security_level = "internal"
+authority_rank = 60
+effective_date = "2025-03-01"
+chunking = "heading"
+tags = ["sop", "refund", "legacy"]
+
+[[sources]]
+id = "refund-sop-v3"
+slot = "sop_runbook"
+path = "sops/refund-v3.md"
+security_level = "internal"
+authority_rank = 98
+effective_date = "2026-01-01"
+supersedes = "refund-sop-v2"
+chunking = "heading"
+tags = ["sop", "refund", "active"]

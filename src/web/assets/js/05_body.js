@@ -104,6 +104,7 @@ async function loadBodyWorkbench() {
     loadBodyRuntimeAndAb();
     loadBodyEvolution();
     loadBodyBranches();
+    if (typeof loadBodyRolesStudio === "function") loadBodyRolesStudio();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
     if (orgBox) orgBox.innerHTML = `<div class="empty">加载本体中枢失败: ${esc(e.message)}</div>`;

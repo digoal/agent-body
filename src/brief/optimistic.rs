@@ -73,7 +73,7 @@ impl OptimisticLeaseEngine {
 
         // 探测活跃 PG 事务记忆逻辑纪元并混入短纪元指纹
         let cfg = crate::config::Config::load_effective_or_default();
-        let tx_epoch = if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
+        let tx_epoch = if cfg.memory.is_tx_provider() {
             cfg.build_tx_memory_provider(storage.clone())
                 .ok()
                 .and_then(|p| p.current_tx_epoch().ok())

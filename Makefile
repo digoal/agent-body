@@ -48,7 +48,7 @@ ifeq ($(filter $(DEPLOY_ENV),prod sandbox),)
 endif
 DIST ?= .
 
-.PHONY: all build check check-extensions test-extensions test test-pg preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
+.PHONY: all build check check-extensions test-extensions test test-pg test-seekdb preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
 
 all: build
 
@@ -96,6 +96,12 @@ test-pg:
 	export PATH="$$HOME/.cargo/bin:$$PATH" && \
 	AGENT_BODY_REQUIRE_PG=1 RUST_TEST_THREADS=1 cargo test --locked -p ext-mem-pg-tx --test regress -- --nocapture && \
 	AGENT_BODY_REQUIRE_PG=1 RUST_TEST_THREADS=1 cargo test --locked --test pg_tx_memory_integration -- --nocapture
+
+# 运行真实 OceanBase SeekDB 环境下的 ext-mem-seekdb 与全链路多租户 + 混合检索回归
+test-seekdb:
+	export PATH="$$HOME/.cargo/bin:$$PATH" && \
+	AGENT_BODY_REQUIRE_SEEKDB=1 RUST_TEST_THREADS=1 cargo test --locked -p ext-mem-seekdb --test regress -- --nocapture && \
+	AGENT_BODY_REQUIRE_SEEKDB=1 RUST_TEST_THREADS=1 cargo test --locked --test seekdb_memory_integration -- --nocapture
 
 # 运行宿主环境运行依赖预检
 preflight:

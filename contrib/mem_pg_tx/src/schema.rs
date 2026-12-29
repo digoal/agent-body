@@ -112,3 +112,7 @@ CREATE OR REPLACE VIEW agent_memory_segments AS SELECT * FROM ext_mem_pg_tx__seg
 CREATE OR REPLACE VIEW fast_weight_snapshots AS SELECT * FROM ext_mem_pg_tx__fast_weight_snapshots;
 CREATE OR REPLACE VIEW compaction_jobs AS SELECT * FROM ext_mem_pg_tx__compaction_jobs;
 "#;
+
+/// PostgreSQL 15+/16/18 可选生产多租户物理隔离加固 DDL（FORCE RLS + 视图 security_invoker）
+pub const PG_TX_RLS_HARDENING_SQL: &str =
+    include_str!("../sql/mem_pg_tx--rls-hardening.sql");

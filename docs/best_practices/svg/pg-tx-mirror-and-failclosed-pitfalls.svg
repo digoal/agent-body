@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="100%" height="auto">
+  <rect width="960" height="460" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">生产最隐蔽的两个「接缝串租户」事故（Before vs After）</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">大多数跨租户泄露不是 SQL 忘了写 WHERE，而是死在「本地镜像接缝」与「容灾降级接缝」</text>
+  <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
+
+  <!-- Left Panel: Seam A -->
+  <rect x="32" y="80" width="438" height="352" rx="8" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.2"/>
+  <rect x="32" y="80" width="438" height="36" rx="8" fill="#245A6B"/>
+  <rect x="32" y="100" width="438" height="16" fill="#245A6B"/>
+  <text x="50" y="104" fill="#FFFFFF" font-size="12.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">接缝 A · 宿主 SQLite 本地镜像污染与误归档</text>
+
+  <!-- Before A -->
+  <rect x="50" y="132" width="402" height="128" rx="6" fill="#FDF2EE" stroke="#BE653B" stroke-width="1.2"/>
+  <text x="64" y="153" fill="#8C3E1B" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">✕ 修复前（Before）：仅按 fact_key 生成镜像 ID</text>
+  <rect x="66" y="166" width="160" height="38" rx="4" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="146" y="183" fill="#1B2B33" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">异租户 tenant_beta 写入</text>
+  <text x="146" y="197" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">fact_key = shared:mirror_key</text>
+  <line x1="226" y1="185" x2="262" y2="185" stroke="#BE653B" stroke-width="1.8"/>
+  <polygon points="260,180 268,185 260,190" fill="#BE653B"/>
+  <rect x="270" y="166" width="166" height="38" rx="4" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="353" y="183" fill="#8C3E1B" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">覆写宿主 tenant_alpha 镜像</text>
+  <text x="353" y="197" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">墓碑化 beta 甚至误归档 alpha</text>
+  <text x="66" y="232" fill="#8C3E1B" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">后果：PG 表虽然隔离了，但宿主本地 SQLite 已被污染或误删，</text>
+  <text x="66" y="247" fill="#8C3E1B" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">一旦下次读本地镜像或断网回退，立刻发生跨租户串味！</text>
+
+  <!-- After A -->
+  <rect x="50" y="276" width="402" height="138" rx="6" fill="#EBF5F0" stroke="#2F7A66" stroke-width="1.2"/>
+  <text x="64" y="297" fill="#1F5647" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">✓ 修复后（After）：effective_scope 严格围栏</text>
+  <rect x="66" y="310" width="160" height="44" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="146" y="328" fill="#1B2B33" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">PG 正常写入 / 墓碑化</text>
+  <text x="146" y="344" fill="#2F7A66" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">effective_scope = tenant_beta</text>
+  <line x1="226" y1="332" x2="262" y2="332" stroke="#2F7A66" stroke-width="1.8"/>
+  <polygon points="260,327 268,332 260,337" fill="#2F7A66"/>
+  <rect x="270" y="310" width="166" height="44" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="353" y="328" fill="#1F5647" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">判定 != host.tenant_scope</text>
+  <text x="353" y="344" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">直接跳过 SQLite 镜像与归档</text>
+  <text x="66" y="382" fill="#1F5647" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">锚点：src/memory/adapters/pg_tx.rs</text>
+  <text x="66" y="398" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">结果：宿主 tenant_alpha 镜像 100% 保持原样 active。</text>
+
+  <!-- Right Panel: Seam B -->
+  <rect x="490" y="80" width="438" height="352" rx="8" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.2"/>
+  <rect x="490" y="80" width="438" height="36" rx="8" fill="#1E4B5A"/>
+  <rect x="490" y="100" width="438" height="16" fill="#1E4B5A"/>
+  <text x="508" y="104" fill="#FFFFFF" font-size="12.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">接缝 B · fallback_to_sqlite 容灾降级静默越权</text>
+
+  <!-- Before B -->
+  <rect x="508" y="132" width="402" height="128" rx="6" fill="#FDF2EE" stroke="#BE653B" stroke-width="1.2"/>
+  <text x="522" y="153" fill="#8C3E1B" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">✕ 修复前（Before）：Fail-Open 静默查本地</text>
+  <rect x="524" y="166" width="160" height="38" rx="4" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="604" y="183" fill="#1B2B33" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">CLI/MCP 显式指定租户</text>
+  <text x="604" y="197" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">--tenant-scope tenant_beta</text>
+  <line x1="684" y1="185" x2="720" y2="185" stroke="#BE653B" stroke-width="1.8"/>
+  <polygon points="718,180 726,185 718,190" fill="#BE653B"/>
+  <rect x="728" y="166" width="166" height="38" rx="4" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="811" y="183" fill="#8C3E1B" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">PG 闪断 → 回退单库 SQLite</text>
+  <text x="811" y="197" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">静默返回 tenant_alpha 数据</text>
+  <text x="524" y="232" fill="#8C3E1B" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">后果：为了“可用性”强行降级，在多租户场景下直接变成</text>
+  <text x="524" y="247" fill="#8C3E1B" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">最恶劣的安全事故——把宿主租户的机密喂给了请求方 beta！</text>
+
+  <!-- After B -->
+  <rect x="508" y="276" width="402" height="138" rx="6" fill="#EBF5F0" stroke="#2F7A66" stroke-width="1.2"/>
+  <text x="522" y="297" fill="#1F5647" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">✓ 修复后（After）：显式租户强制 Fail-Closed</text>
+  <rect x="524" y="310" width="160" height="44" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="604" y="328" fill="#1B2B33" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">检测到 explicit_scope</text>
+  <text x="604" y="344" fill="#2F7A66" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">PG 不可达或 fallback_active</text>
+  <line x1="684" y1="332" x2="720" y2="332" stroke="#2F7A66" stroke-width="1.8"/>
+  <polygon points="718,327 726,332 718,337" fill="#2F7A66"/>
+  <rect x="728" y="310" width="166" height="44" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="811" y="328" fill="#1F5647" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">立即阻断 (Exit Code = 1)</text>
+  <text x="811" y="344" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">仅不带租户参数的单机模式降级</text>
+  <text x="524" y="382" fill="#1F5647" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">实测：PG 19991 不可达时带 --tenant-scope 34.29ms 返回 RC=1</text>
+  <text x="524" y="398" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">原则：多租户安全边界宁可报错停摆，绝不静默串号！</text>
+</svg>

@@ -575,7 +575,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     cli_cnt = len(manifest["cli_commands"])
     spi_cnt = counts["spi_methods"]
     stale_contrib_re = re.compile(
-        r"(?:contrib\s*(?:9|10|九|十)\s*(?:个)?(?:扩展|插件)?|(?:9|10|九|十)\s*(?:个|套)?\s*(?:`?contrib`?|周边|标准五件套|磁吸)\s*(?:扩展|模块|插件)?)",
+        r"(?:contrib\s*(?:9|10|11|九|十|十一)\s*(?:个)?(?:扩展|插件)?|(?:9|10|11|九|十|十一)\s*(?:个|套)?\s*(?:`?contrib`?|周边|标准五件套|磁吸)\s*(?:扩展|模块|插件)?)",
         re.IGNORECASE,
     )
     stale_cli_re = re.compile(
@@ -589,10 +589,10 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             continue
         rel_doc = doc.relative_to(ROOT).as_posix()
         txt_doc = doc.read_text(encoding="utf-8")
-        if contrib_cnt >= 11:
+        if contrib_cnt >= 12:
             for m in stale_contrib_re.finditer(txt_doc):
                 ctx = txt_doc[max(0, m.start() - 32) : min(len(txt_doc), m.end() + 32)]
-                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期", "第 10 个")):
+                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期", "第 10 个", "第 11 个")):
                     continue
                 errors.append(f"[Check D] {rel_doc} 残留过时 contrib 扩展计数 '{m.group(0)}' (实测 {contrib_cnt})")
         if cli_cnt >= 33:

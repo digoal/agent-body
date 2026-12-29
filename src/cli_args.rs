@@ -436,7 +436,7 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
-        #[arg(long, default_value_t = false, help = "输出 22 项反纸上谈兵特征记分卡与慢漂移告警")]
+        #[arg(long, default_value_t = false, help = "输出 23 项反纸上谈兵特征记分卡与慢漂移告警")]
         features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -691,6 +691,11 @@ pub(crate) enum BodyCommands {
     TaskDelegate(crate::cli_wave5_args::TaskDelegateArgs),
     #[command(name = "change-window-status", about = "评估当前企业变更冻结窗口状态")]
     ChangeWindowStatus(crate::cli_wave5_args::ChangeWindowStatusArgs),
+    #[command(about = "FDE 岗位包与数字员工上岗控制面（init / ingest / exam / promote / recall）")]
+    Role {
+        #[command(subcommand)]
+        action: crate::cli_role_args::RoleCommands,
+    },
 }
 
 #[derive(Subcommand)]

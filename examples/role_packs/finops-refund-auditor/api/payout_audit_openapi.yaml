@@ -1,0 +1,13 @@
+openapi: "3.0.3"
+info:
+  title: FinOps Payout Audit API
+  version: "1.0.0"
+paths:
+  /v1/payouts/audit-check:
+    post:
+      summary: Run read-only compliance check on payout_ledger
+      operationId: audit_check
+  /v1/payouts/approve:
+    post:
+      summary: Approve payout disbursement (requires dual signature > 10000 CNY)
+      operationId: approve_payout

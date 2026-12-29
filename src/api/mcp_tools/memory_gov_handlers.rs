@@ -168,23 +168,28 @@ impl McpToolRegistry {
         };
 
         let cfg = crate::config::Config::load_effective_or_default();
-        let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
-        if is_pg_provider || fact_key.is_some() || expected_epoch.is_some() || !tenant_scope.is_empty()
+        let is_tx_provider = cfg.memory.is_tx_provider();
+        let tx_label = if cfg.memory.provider.trim().eq_ignore_ascii_case("seekdb") {
+            "SeekDB MVCC"
+        } else {
+            "PG MVCC"
+        };
+        if is_tx_provider || fact_key.is_some() || expected_epoch.is_some() || !tenant_scope.is_empty()
         {
             let pg_err: Option<String> = match cfg.build_tx_memory_provider(self.storage.clone()) {
                 Ok(tx_prov) => match tx_prov.tx_health() {
                     Ok(health) if health.connected => {
                         if expires_at.is_some() {
-                            bail!("expires_at 暂不支持 pg_tx 写入，请使用内置记忆存储");
+                            bail!("expires_at 暂不支持事务后端写入，请使用内置记忆存储");
                         }
                         if supersedes_id.is_some() || expected_version.is_some() {
-                            bail!("supersedes_id/expected_version 暂不支持 pg_tx 写入，请改用 fact_key + expected_epoch 或内置记忆存储");
+                            bail!("supersedes_id/expected_version 暂不支持事务后端写入，请改用 fact_key + expected_epoch 或内置记忆存储");
                         }
                         let fk = fact_key
                             .map(str::to_string)
                             .unwrap_or_else(|| format!("mcp:{}", uuid::Uuid::new_v4()));
                         let scope = if tenant_scope.is_empty() {
-                            cfg.memory.pg_tenant_scope.clone()
+                            cfg.memory.effective_tx_tenant_scope().to_string()
                         } else {
                             tenant_scope.to_string()
                         };
@@ -204,13 +209,13 @@ impl McpToolRegistry {
                             embedding_ref: None,
                         })?;
                         return Ok(format!(
-                            "✅ 事务级长期记忆已录入 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
-                            out.event_id, fk, out.tx_epoch, out.retries
+                            "✅ 事务级长期记忆已录入 ({}): event_id={}, fact_key={}, tx_epoch={}, retries={}",
+                            tx_label, out.event_id, fk, out.tx_epoch, out.retries
                         ));
                     }
                     Ok(health) => {
                         if health.detail.trim().is_empty() {
-                            Some("PG 未连通".to_string())
+                            Some("事务记忆后端未连通".to_string())
                         } else {
                             Some(health.detail)
                         }
@@ -221,13 +226,13 @@ impl McpToolRegistry {
             };
             let suffix = pg_err.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
             if expected_epoch.is_some() {
-                bail!("expected_epoch (MVCC CAS) 要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}");
+                bail!("expected_epoch (MVCC CAS) 要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{suffix}");
             }
             if !tenant_scope.is_empty() {
-                bail!("tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}");
+                bail!("tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{suffix}");
             }
-            if is_pg_provider && (fact_key.is_some() || explicit_evidence_tier.is_some()) {
-                bail!("已配置 memory.provider=\"pg_tx\" 但 PostgreSQL 事务记忆后端不可用，拒绝静默丢弃 PG 专属字段{suffix}");
+            if is_tx_provider && (fact_key.is_some() || explicit_evidence_tier.is_some()) {
+                bail!("已配置 memory.provider=\"{}\" 但事务记忆后端不可用，拒绝静默丢弃事务专属字段{suffix}", cfg.memory.provider.trim());
             }
         }
 
@@ -311,13 +316,18 @@ impl McpToolRegistry {
 
         let cfg = crate::config::Config::load_effective_or_default();
         let explicit_scope = (!tenant_scope.trim().is_empty()).then_some(tenant_scope.trim());
-        let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
-        if explicit_scope.is_some() && !is_pg_provider {
+        let is_tx_provider = cfg.memory.is_tx_provider();
+        let tx_mode = if cfg.memory.provider.trim().eq_ignore_ascii_case("seekdb") {
+            "seekdb"
+        } else {
+            "pg_tx"
+        };
+        if explicit_scope.is_some() && !is_tx_provider {
             bail!(
-                "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite"
+                "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite"
             );
         }
-        if as_of_epoch.is_some() || include_history || is_pg_provider {
+        if as_of_epoch.is_some() || include_history || is_tx_provider {
             let tx_prov_res = cfg.build_tx_memory_provider(self.storage.clone());
             if explicit_scope.is_some() && tx_prov_res.is_err() {
                 let suffix = tx_prov_res
@@ -326,13 +336,13 @@ impl McpToolRegistry {
                     .map(|e| format!(" ({e})"))
                     .unwrap_or_default();
                 bail!(
-                    "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                    "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{suffix}"
                 );
             }
             if let Ok(tx_prov) = tx_prov_res {
                 let opts = crate::memory::TxSearchOptions {
                     tenant_scope: explicit_scope
-                        .unwrap_or(&cfg.memory.pg_tenant_scope)
+                        .unwrap_or_else(|| cfg.memory.effective_tx_tenant_scope())
                         .to_string(),
                     as_of_epoch,
                     include_history,
@@ -341,7 +351,7 @@ impl McpToolRegistry {
                 let snap = tx_prov.search_tx(query, &opts)?;
                 if explicit_scope.is_some() && snap.fallback_active {
                     bail!(
-                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，当前检测到后端回退，拒绝静默降级至 SQLite"
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，当前检测到后端回退，拒绝静默降级至 SQLite"
                     );
                 }
                 if !snap.fallback_active || as_of_epoch.is_some() || include_history {
@@ -384,7 +394,7 @@ impl McpToolRegistry {
                             query,
                             budget_tokens,
                             backend: &snap.backend,
-                            search_mode: "pg_tx",
+                            search_mode: tx_mode,
                             fallback_reason: None,
                             raw_hit_count: hit_count,
                             candidate_count: hit_count,

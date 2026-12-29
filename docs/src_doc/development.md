@@ -2,7 +2,7 @@
 
 > **版本**: v1.5.1 (Rust Edition)
 > **更新时间**: 2026-12-29
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **36 套集成测试套件**（MANIFEST `verified_tests=1463` 基线，含 Wave 4 与 RFC 27 集成套件）
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **41 套集成测试套件**（MANIFEST `verified_tests=1516` 基线，含 Wave 4/5、RFC 27 与 RFC 31 M1/M2/M3 集成套件）
 
 ---
 
@@ -47,10 +47,14 @@ agent-body/
 ├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.5.1)
 ├── docs/src_doc/            # 研发指南、边界治理、进度总表、活跃路线图与 archive/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
-├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
+├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 37 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数与基准套件
+├── tests/                   # 41 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测与盲区飞轮套件
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
+│   ├── fde_role_pack_integration.rs # RFC 31 M1 FDE 岗位包 5 文件契约、安全门禁、策略耦合五路召回、沙盒考卷与工牌渲染回归
+│   ├── fde_role_pack_m2_studio_and_stress.rs # RFC 31 M2 多角色热切换、属性图 supersedes 纠偏、Web 鉴权/XSS 报告、CLI 往返与 60 文件企业语料压测
+│   ├── fde_role_pack_m3_flywheel_and_scorecard.rs # RFC 31 M3 盲区飞轮 gaps/REST、跨客户去敏结晶导出 fail-closed 自检、FEATURE_CATALOG #23 与 CLI 往返回归
+│   ├── seekdb_memory_integration.rs # OceanBase SeekDB 单引擎双时态 MVCC、ik+vsag 混合召回、多租户隔离与离线降级回归
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
 │   ├── superset_search_regression.rs  # Phase 79 超集检索、DB Trigram 模糊、5000+ 无截断与防噪门禁回归

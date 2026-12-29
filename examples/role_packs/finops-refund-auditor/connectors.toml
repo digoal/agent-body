@@ -1,0 +1,30 @@
+schema_version = "agent-body.role-connectors.v1"
+
+[[mcp]]
+name = "finops-audit-mcp"
+command = "finops-mcp-server"
+args = ["--audit-readonly"]
+auth_type = "env_var"
+auth_env_var = "FINOPS_MCP_AUDIT_TOKEN"
+capabilities = "payout_inspect,settlement_reconcile"
+usage_example = "approve_payout(payout_id=\"po_1001\", amount_cents=50000)"
+mode = "read_only"
+
+[[api]]
+name = "payout-audit-api"
+endpoint = "https://finops-audit.internal.example.com"
+auth_type = "bearer_env"
+auth_env_var = "FINOPS_AUDIT_API_TOKEN"
+capabilities = "audit_check,reconciliation_report"
+health_endpoint = "/healthz"
+usage_example = "POST /v1/payouts/audit-check"
+mode = "read_only"
+
+[[databases]]
+name = "finops-ledger-ro"
+engine = "postgresql"
+endpoint = "postgres://finops-ro.internal.example.com:5432/finops"
+auth_type = "dsn_env"
+dsn_env = "FINOPS_PG_RO_DSN"
+capabilities = "select,aggregate"
+mode = "read_only"

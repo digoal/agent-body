@@ -1,0 +1,17 @@
+openapi: 3.1.0
+info:
+  title: Billing Admin Internal API
+  version: 1.0.0
+paths:
+  /v1/orders/{id}:
+    get:
+      summary: 查询订单基础信息（不含明文 PII）
+      parameters:
+        - name: id
+          in: path
+          required: true
+  /v1/refunds/execute:
+    post:
+      summary: 执行退款冲正接口（超过 5000 元需携带双人审批单号）
+      requestBody:
+        required: true

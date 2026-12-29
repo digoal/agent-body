@@ -1196,7 +1196,7 @@ class ToolingAntiDriftGateTests(unittest.TestCase):
         self.assertNotIn("31 CLI", readme)
         self.assertNotIn("31 组 CLI", readme)
         self.assertNotIn("32 CLI", readme)
-        self.assertNotIn("12 contrib/", readme)
+        self.assertNotIn("11 contrib/", readme)
         self.assertIn(f"{len(cli_variants)} CLI", readme)
         self.assertIn(f"{contrib_count}", readme)
 

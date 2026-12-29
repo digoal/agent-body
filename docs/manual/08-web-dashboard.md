@@ -130,7 +130,8 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/audit/evolve` / `export` | 手动触发审计驱动自进化飞轮与 Parquet/CSV 安全导出 | Bearer Token |
 | `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
 | `GET` | `/api/v1/body/evolution?window=7d&history=10` | **终局罗盘 v2 (`v2_endgame`)** 只读体检报告：B/C/A/R1 10 项护城河断言、Layer 0 `G1~G3` 反指标护栏、`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列与跨模型趋势差分 | 开放 |
-| `GET` | `/api/v1/body/feature-scorecard` | **Wave 3/4/5 反虚胖 Feature Scorecard** 只读报告：22 项 `FEATURE_CATALOG` 特征的 6 态裁决（`Proven`/`Neutral`/`Vaporware`/`Harmful`/`InsufficientData`/`Uninstrumented`）、慢漂移告警与 `failure_taxonomy_summary` O(1) 失败分类汇总 | 开放 |
+| `GET` | `/api/v1/body/roles/:id/gaps` | **RFC 31 M3 盲区飞轮**：按时间窗口（`?since=<rfc3339>&limit=10`）聚合 `zero_hit`、`guard_blocked`、`handoff_escalated` 与待审核 `supersedes` 冲突，对应 WebUI `#fde-gaps-box` 面板 | 开放 |
+| `GET` | `/api/v1/body/feature-scorecard` | **Wave 3/4/5 反虚胖 Feature Scorecard** 只读报告：23 项 `FEATURE_CATALOG` 特征的 6 态裁决（`Proven`/`Neutral`/`Vaporware`/`Harmful`/`InsufficientData`/`Uninstrumented`）、慢漂移告警与 `failure_taxonomy_summary` O(1) 失败分类汇总 | 开放 |
 | `GET` | `/api/v1/body/undo` / `/api/v1/body/taint` / `/api/v1/body/tasks` | Wave 2/3 数字员工运行态只读视图：微快照历史（Undo Checkpoint）、会话污点状态（Session Taint v2）与多 Agent Fencing Token 任务认领列表 | 开放 |
 | `GET` | `/api/v1/body/receipts?verify=<id>&limit=20` | **Wave 4/5 可验工单回执** 只读列表与离线验真（`work_receipt`，SHA-256 + RFC 2104 `hmac_sha256` 会话作用域绑定，0 新建表） | 开放 |
 | `GET` | `/api/v1/body/idempotency?limit=20` | **Wave 4 幂等去重守卫** 只读记录列表（`idempotency_guard`，核验高风险副作用拦截与缓存重放） | 开放 |

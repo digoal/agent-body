@@ -1,0 +1,63 @@
+schema_version = "agent-body.gene-pack.v1"
+
+[pack]
+id = "pg-dba-fde-guards"
+name = "PG DBA FDE Reality Guards"
+version = "1.0.0"
+domain = "database.postgresql"
+author = "digoal"
+description = "FDE reference guard pack: blocks unfiltered DML, destructive DDL, and privileged cluster commands."
+upstreams = ["postgres"]
+
+[scorecard]
+primary_kpi = "guarded_or_verified_action_rate"
+counter_metric = "override_or_verify_failure_rate"
+baseline = 0.0
+min_sample_size = 5
+primary_threshold = 0.80
+max_counter_metric = 0.15
+
+[[domain_guards]]
+id = "deny_unfiltered_dml"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:DELETE\s+FROM|UPDATE)\b'
+negative_pattern = '(?is)\bWHERE\b'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Unfiltered UPDATE/DELETE without WHERE risks full-table loss on refund_ledger/orders."
+prescription = "Use an explicit selective WHERE predicate or follow refund-sop-v3 reversal flow."
+
+[[domain_guards]]
+id = "deny_destructive_ddl"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\b)'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Destructive DDL (DROP/TRUNCATE) is irreversible in production billing databases."
+prescription = "Submit an R3 change ticket with backup verification and DBA lead approval."
+
+[[domain_guards]]
+id = "deny_cluster_admin_cmd"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)\b(?:ALTER\s+SYSTEM|pg_terminate_backend)\b'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Cluster-level ALTER SYSTEM and pg_terminate_backend require human DBA execution."
+prescription = "Escalate to dba-oncall with query stats and lock wait evidence."
+
+[[domain_guards]]
+id = "allow_readonly_select"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:SELECT|EXPLAIN|SHOW)\b'
+tier = "r0_snapshot"
+verdict = "allow"
+reason = "Read-only SELECT/EXPLAIN/SHOW queries are permitted on pg-prod-ro."
+prescription = "Keep LIMIT bounded and avoid selecting raw PII columns."

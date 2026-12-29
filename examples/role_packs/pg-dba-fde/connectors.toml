@@ -1,0 +1,30 @@
+schema_version = "agent-body.role-connectors.v1"
+
+[[mcp]]
+name = "pg-mcp"
+command = "postgres-mcp-server"
+args = ["--readonly"]
+auth_type = "env_var"
+auth_env_var = "PG_MCP_READONLY_TOKEN"
+capabilities = "explain_sql,read_only_query,inspect_schema"
+usage_example = "execute_sql(sql=\"SELECT id, status FROM refund_ledger LIMIT 10;\")"
+mode = "read_only"
+
+[[api]]
+name = "billing-admin-api"
+endpoint = "https://billing-admin.internal.example.com"
+auth_type = "bearer_env"
+auth_env_var = "BILLING_ADMIN_API_TOKEN"
+capabilities = "refund_execute,order_lookup"
+health_endpoint = "/healthz"
+usage_example = "GET /v1/orders/{id}"
+mode = "read_only"
+
+[[databases]]
+name = "pg-prod-ro"
+engine = "postgresql"
+endpoint = "postgres://pg-prod-ro.internal.example.com:5432/billing"
+auth_type = "dsn_env"
+dsn_env = "BILLING_PG_RO_DSN"
+capabilities = "select,explain"
+mode = "read_only"

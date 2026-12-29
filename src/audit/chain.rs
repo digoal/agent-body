@@ -144,6 +144,7 @@ pub fn should_record_in_chain(rec: &AuditEventRecord) -> bool {
             | ("perf", "perf_snapshot")
             | ("perf_awr", "perf_snapshot")
             | ("memory_op", "pg_tx_append")
+            | ("memory_op", "seekdb_append")
     )
 }
 

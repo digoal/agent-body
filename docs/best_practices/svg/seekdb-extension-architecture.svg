@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="auto">
+  <rect width="960" height="540" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent Body × OceanBase SeekDB 分层接入架构（脑体分离 × 微内核防腐）</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">零侵入 kernel/ · 纯 Rust mysql 协议直连 · 事务双时态账本 + 原生 FULLTEXT (ik) + HNSW 向量 (vsag) 单引擎收敛</text>
+  <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
+
+  <!-- Layer 1: Unified Entry -->
+  <rect x="32" y="78" width="896" height="72" rx="6" fill="#EBF1EE" stroke="#74A5AD" stroke-width="1.2"/>
+  <text x="48" y="98" fill="#1E4B5A" font-size="11.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Layer 1 · 统一调用面（CLI / MCP / Preflight / Continuity）</text>
+  <rect x="48" y="108" width="200" height="32" rx="4" fill="#FFFFFF" stroke="#74A5AD"/>
+  <text x="148" y="128" fill="#1B2B33" font-size="10.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">agent-body memory add/search</text>
+  <rect x="266" y="108" width="200" height="32" rx="4" fill="#FFFFFF" stroke="#74A5AD"/>
+  <text x="366" y="128" fill="#1B2B33" font-size="10.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">MCP body_memory_* / fact_*</text>
+  <rect x="484" y="108" width="200" height="32" rx="4" fill="#FFFFFF" stroke="#74A5AD"/>
+  <text x="584" y="128" fill="#1B2B33" font-size="10.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">body preflight SeekDB 探针</text>
+  <rect x="702" y="108" width="210" height="32" rx="4" fill="#E5EFF0" stroke="#245A6B"/>
+  <text x="807" y="128" fill="#245A6B" font-size="10.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">config.toml · provider = "seekdb"</text>
+
+  <!-- Arrow Down -->
+  <line x1="480" y1="150" x2="480" y2="170" stroke="#245A6B" stroke-width="1.8"/>
+  <polygon points="475,168 485,168 480,176" fill="#245A6B"/>
+
+  <!-- Layer 2: Root Adapter -->
+  <rect x="32" y="176" width="896" height="106" rx="6" fill="#F1EFE9" stroke="#245A6B" stroke-width="1.2"/>
+  <text x="48" y="196" fill="#245A6B" font-size="11.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Layer 2 · 宿主适配层（src/memory/adapters/seekdb.rs）· 免疫与容灾防线</text>
+
+  <rect x="48" y="208" width="198" height="60" rx="4" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="147" y="227" fill="#1E4B5A" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">MemoryProvider</text>
+  <text x="147" y="242" fill="#46585F" font-size="9" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">TxMemoryProvider 双 Trait</text>
+  <text x="147" y="256" fill="#2F7A66" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">is_tx_provider() 统一路由</text>
+
+  <rect x="262" y="208" width="204" height="60" rx="4" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="364" y="227" fill="#1E4B5A" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">入库安全免疫门禁</text>
+  <text x="364" y="242" fill="#46585F" font-size="9" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">SecretRedactor + 注入扫描</text>
+  <text x="364" y="256" fill="#BE653B" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">URL 凭证脱敏 · 禁止云元数据</text>
+
+  <rect x="482" y="208" width="212" height="60" rx="4" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="588" y="227" fill="#1E4B5A" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">多租户镜像防复活</text>
+  <text x="588" y="242" fill="#46585F" font-size="9" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">seekdb_mirror_memory_id 哈希</text>
+  <text x="588" y="256" fill="#245A6B" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Tombstone 优先 · 0 僵尸召回</text>
+
+  <rect x="710" y="208" width="202" height="60" rx="4" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="811" y="227" fill="#BE653B" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">降级回退 SQLite 本地镜像</text>
+  <text x="811" y="242" fill="#46585F" font-size="9" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">远端抖动不阻塞 Agent 思考</text>
+  <text x="811" y="256" fill="#BE653B" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">恢复后 sync_sqlite_to_seekdb</text>
+
+  <!-- Arrow Down Split -->
+  <line x1="330" y1="282" x2="330" y2="302" stroke="#2F7A66" stroke-width="1.8"/>
+  <polygon points="325,300 335,300 330,308" fill="#2F7A66"/>
+  <line x1="780" y1="282" x2="780" y2="302" stroke="#BE653B" stroke-width="1.8" stroke-dasharray="4,3"/>
+  <polygon points="775,300 785,300 780,308" fill="#BE653B"/>
+
+  <!-- Layer 3: Contrib Extension & Local Mirror -->
+  <rect x="32" y="308" width="600" height="96" rx="6" fill="#E5EFF0" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="48" y="328" fill="#2F7A66" font-size="11.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Layer 3 · 周边扩展 Crate（contrib/mem_seekdb · 第 12 个五件套）</text>
+
+  <rect x="48" y="338" width="180" height="54" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="138" y="357" fill="#1B2B33" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">MemSeekDbExtension</text>
+  <text x="138" y="372" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">body_module_magic!() · SDK v1</text>
+  <text x="138" y="384" fill="#2F7A66" font-size="8" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">status / query 双微内核算子</text>
+
+  <rect x="242" y="338" width="190" height="54" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="337" y="357" fill="#1B2B33" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">SeekDbTxEngine</text>
+  <text x="337" y="372" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">单事务写穿 + FOR UPDATE 定序</text>
+  <text x="337" y="384" fill="#245A6B" font-size="8" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">MVCC_EPOCH_CONFLICT OCC</text>
+
+  <rect x="446" y="338" width="170" height="54" rx="4" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="531" y="357" fill="#1B2B33" font-size="10" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">schema.rs 契约层</text>
+  <text x="531" y="372" fill="#46585F" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">ext_mem_seekdb__* 前缀</text>
+  <text x="531" y="384" fill="#46585F" font-size="8" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">SHA-256 证据指纹 + URL 校验</text>
+
+  <!-- Fallback SQLite box -->
+  <rect x="652" y="308" width="276" height="96" rx="6" fill="#FBF2EC" stroke="#BE653B" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="668" y="328" fill="#BE653B" font-size="11.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">本地容灾镜像（SQLite WAL）</text>
+  <text x="668" y="350" fill="#1B2B33" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">• 按 tenant_scope 命名空间隔离</text>
+  <text x="668" y="368" fill="#1B2B33" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">• FTS5 降级检索保底可用</text>
+  <text x="668" y="386" fill="#46585F" font-size="9" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">• 审计链记录降级与同步事件</text>
+
+  <!-- Arrow Down to SeekDB -->
+  <line x1="330" y1="404" x2="330" y2="424" stroke="#1E4B5A" stroke-width="2"/>
+  <polygon points="325,422 335,422 330,430" fill="#1E4B5A"/>
+  <text x="344" y="420" fill="#1E4B5A" font-size="9" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">纯 Rust mysql v28 协议直连（:2881）</text>
+
+  <!-- Layer 4: OceanBase SeekDB -->
+  <rect x="32" y="430" width="896" height="86" rx="6" fill="#1E4B5A" stroke="#1E4B5A" stroke-width="1.2"/>
+  <text x="48" y="452" fill="#F7F6F2" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Layer 4 · OceanBase SeekDB 单引擎存储底座（MySQL 兼容协议 · ACID 事务 · 内置 AI 原生索引）</text>
+
+  <rect x="48" y="464" width="204" height="40" rx="4" fill="#2A5E70" stroke="#74A5AD"/>
+  <text x="150" y="481" fill="#F7F6F2" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">ext_mem_seekdb__epoch_seq</text>
+  <text x="150" y="495" fill="#CFE0DC" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">租户级单调提交纪元锁</text>
+
+  <rect x="266" y="464" width="210" height="40" rx="4" fill="#2A5E70" stroke="#74A5AD"/>
+  <text x="371" y="481" fill="#F7F6F2" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">ext_mem_seekdb__events</text>
+  <text x="371" y="495" fill="#CFE0DC" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Append-only 双时态账本 + 墓碑</text>
+
+  <rect x="490" y="464" width="222" height="40" rx="4" fill="#2A5E70" stroke="#74A5AD"/>
+  <text x="601" y="481" fill="#F7F6F2" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">ext_mem_seekdb__segments</text>
+  <text x="601" y="495" fill="#CFE0DC" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">VECTOR(dim) HNSW + FULLTEXT ik</text>
+
+  <rect x="726" y="464" width="186" height="40" rx="4" fill="#2F7A66" stroke="#A4C4C6"/>
+  <text x="819" y="481" fill="#F7F6F2" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">RRF 混合融合召回</text>
+  <text x="819" y="495" fill="#EBF1EE" font-size="8.5" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">as_of_epoch 一致性快照</text>
+</svg>

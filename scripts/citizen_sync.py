@@ -188,6 +188,7 @@ CITIZEN_REGISTRY: list[dict] = [
             "skills/agent-body-citizen-align/SKILL.md",
             "skills/agent-body-retrospective/SKILL.md",
             "skills/agent-body-evolution-radar/SKILL.md",
+            "skills/fde-onboarder/SKILL.md",
         ],
         "verify": "make evolution-check && make citizen-audit",
     },
@@ -884,6 +885,7 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "change_window_guard",
         "saga_lifecycle",
         "delegation_contract",
+        "fde_role_pack",
     )
     if not scorecard_p.exists():
         checks["CC-9_feature_scorecard_coverage"].append(

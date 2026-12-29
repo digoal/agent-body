@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="100%" height="auto">
+  <rect width="960" height="560" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent Body × ext-mem-pg-tx 六层纵深多租户隔离全景</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">从协议入口到数据库引擎物理保险丝 · 每一层只负责拦截上一层可能穿透的接缝风险</text>
+  <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
+
+  <!-- L1 -->
+  <rect x="32" y="80" width="896" height="62" rx="6" fill="#EBF1EE" stroke="#74A5AD" stroke-width="1.2"/>
+  <rect x="44" y="92" width="54" height="38" rx="4" fill="#245A6B"/>
+  <text x="71" y="116" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L1</text>
+  <text x="114" y="106" fill="#1E4B5A" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">协议入口防注入与 SSRF（P0-20）</text>
+  <text x="114" y="125" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">HTTP / REST Proc（contrib/mem_pg_tx/src/lib.rs）严格拒绝调用方覆盖 pg_url 与越权切换 tenant_scope</text>
+  <rect x="742" y="96" width="170" height="30" rx="14" fill="#FFFFFF" stroke="#245A6B"/>
+  <text x="827" y="115" fill="#245A6B" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">防 SSRF / 凭据外泄 / 越权</text>
+
+  <!-- L2 -->
+  <rect x="32" y="156" width="896" height="62" rx="6" fill="#FBF1EB" stroke="#BE653B" stroke-width="1.2"/>
+  <rect x="44" y="168" width="54" height="38" rx="4" fill="#BE653B"/>
+  <text x="71" y="192" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L2</text>
+  <text x="114" y="182" fill="#8C3E1B" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">CLI / MCP 显式 tenant_scope Fail-Closed</text>
+  <text x="114" y="201" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">memory_core.rs · memory_gov_handlers.rs：一旦显式传入 tenant_scope，后端不可达或回退时立即返回非零错误</text>
+  <rect x="742" y="172" width="170" height="30" rx="14" fill="#FFFFFF" stroke="#BE653B"/>
+  <text x="827" y="191" fill="#BE653B" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">拒绝静默降级至 SQLite</text>
+
+  <!-- L3 -->
+  <rect x="32" y="232" width="896" height="62" rx="6" fill="#F1EFE9" stroke="#74A5AD" stroke-width="1.2"/>
+  <rect x="44" y="244" width="54" height="38" rx="4" fill="#1E4B5A"/>
+  <text x="71" y="268" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L3</text>
+  <text x="114" y="258" fill="#1E4B5A" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">宿主 SQLite 本地镜像围栏</text>
+  <text x="114" y="277" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">PgTxMemoryAdapter（src/memory/adapters/pg_tx.rs）：写入镜像与墓碑归档严格校验 effective_scope == host.tenant_scope</text>
+  <rect x="742" y="248" width="170" height="30" rx="14" fill="#FFFFFF" stroke="#1E4B5A"/>
+  <text x="827" y="267" fill="#1E4B5A" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">防异租户覆写与误归档</text>
+
+  <!-- L4 -->
+  <rect x="32" y="308" width="896" height="62" rx="6" fill="#EBF1EE" stroke="#2F7A66" stroke-width="1.2"/>
+  <rect x="44" y="320" width="54" height="38" rx="4" fill="#2F7A66"/>
+  <text x="71" y="344" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L4</text>
+  <text x="114" y="334" fill="#1F5647" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">PostgreSQL 事务锁定与唯一约束</text>
+  <text x="114" y="353" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">pg_advisory_xact_lock(hashtextextended(body_id|tenant_scope|fact_key, 0)) + Partial Unique Index（免 btree_gist）</text>
+  <rect x="742" y="324" width="170" height="30" rx="14" fill="#FFFFFF" stroke="#2F7A66"/>
+  <text x="827" y="343" fill="#2F7A66" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">0 重叠 · 0 丢写 · 0 跨键锁</text>
+
+  <!-- L5 -->
+  <rect x="32" y="384" width="896" height="62" rx="6" fill="#F1EFE9" stroke="#245A6B" stroke-width="1.2"/>
+  <rect x="44" y="396" width="54" height="38" rx="4" fill="#245A6B"/>
+  <text x="71" y="420" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L5</text>
+  <text x="114" y="410" fill="#1E4B5A" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">双时态四表全链路隔离（ext_mem_pg_tx__*）</text>
+  <text x="114" y="429" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">events / segments / compaction_jobs / fast_weight_snapshots 全量带 tenant_scope + RepeatableRead 快照 + 墓碑隔离</text>
+  <rect x="742" y="400" width="170" height="30" rx="14" fill="#FFFFFF" stroke="#245A6B"/>
+  <text x="827" y="419" fill="#245A6B" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">检索 / 回放 / 压缩 / 遗忘</text>
+
+  <!-- L6 -->
+  <rect x="32" y="460" width="896" height="64" rx="6" fill="#E6EFEA" stroke="#1F5647" stroke-width="1.8" stroke-dasharray="6,3"/>
+  <rect x="44" y="473" width="54" height="38" rx="4" fill="#1B2B33"/>
+  <text x="71" y="497" fill="#FFFFFF" font-size="13" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">L6</text>
+  <text x="114" y="487" fill="#1B2B33" font-size="12" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">数据库引擎物理保险丝（生产可选叠加 · PG 18 原生 FORCE ROW LEVEL SECURITY）</text>
+  <text x="114" y="506" fill="#46585F" font-size="10" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">非超管角色（NOSUPERUSER NOBYPASSRLS）+ 事务级 SET LOCAL app.tenant_scope，即使裸查漏写 WHERE 也返回 0 行</text>
+  <rect x="742" y="477" width="170" height="30" rx="14" fill="#1B2B33"/>
+  <text x="827" y="496" fill="#FFFFFF" font-size="9.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">防漏写 / 防直连 / 终局兜底</text>
+
+  <!-- Footer -->
+  <text x="32" y="544" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">注：L1–L5 已随 agent-body v1.5.1 默认生效并纳入 CI 真实 PG 18 回归；L6 为多团队共享 PG 实例或强合规场景推荐叠加的 DBA 加固配方。</text>
+</svg>

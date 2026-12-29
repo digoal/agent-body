@@ -75,7 +75,7 @@ flowchart TD
 
 ### 步骤 1: 提取代码事实
 在动笔前，Agent 必须快速查阅：
-- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 47 工具 / 66 核心 SPI + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）/ 33 表（27 实表 + 6 FTS5 虚表）/ 36 套 `tests/*.rs` 集成测试 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源，严禁编造）；
+- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 47 工具 / 66 核心 SPI + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）/ 33 表（27 实表 + 6 FTS5 虚表）/ 38 套 `tests/*.rs` 集成测试 + 3 微内核 Crate / 12 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源，严禁编造）；
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) / `24` / [25-digital-employee-wave3-anti-vaporware-spec.md](../../docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) / `26` / `27` / `28` / `29` / `30`：纯微内核契约、标准五件套扩展、全栈可观测闭环、现实与行动代数、RFC 28 领域拆分 4 KiB 预算、Wave 3~5 数字员工企业执行内核；
 - `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 34 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs`、`src/api/mcp_schemas_domains.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **47 个原生 MCP 工具** 名与 inputSchema；

@@ -16,6 +16,10 @@ pub(super) fn default_memory_vector_backend() -> String {
     "none".to_string()
 }
 
+pub(super) fn default_memory_seekdb_hybrid_alpha() -> f32 {
+    0.5
+}
+
 pub(super) fn default_sleep_idle_cpu_pct() -> f32 {
     45.0
 }
@@ -62,6 +66,11 @@ impl Default for MemoryConfig {
             pg_tenant_scope: default_memory_tenant_scope(),
             vector_backend: default_memory_vector_backend(),
             fallback_to_sqlite: true,
+            seekdb_url: None,
+            seekdb_pool_size: default_memory_pg_pool_size(),
+            seekdb_tenant_scope: default_memory_tenant_scope(),
+            seekdb_vector_dim: 0,
+            seekdb_hybrid_alpha: default_memory_seekdb_hybrid_alpha(),
             sleep_compaction_enabled: true,
             sleep_idle_cpu_pct: default_sleep_idle_cpu_pct(),
             sleep_min_events: default_sleep_min_events(),

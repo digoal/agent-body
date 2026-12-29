@@ -29,7 +29,7 @@
 
 ## 第一性原理：脑体分离与六大生理器官
 
-Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是严格锚定「宿主机物理具身底座」，用高内聚的 **27 个 Rust 模块** 构筑起六大生理器官，并自 Phase 70~80 起在同仓演进出 **PostgreSQL 式纯机制微内核 (`kernel/`) + 11 个独立周边扩展 (`contrib/`) + 四大发行版 (`distributions/`)**：
+Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是严格锚定「宿主机物理具身底座」，用高内聚的 **27 个 Rust 模块** 构筑起六大生理器官，并自 Phase 70~80 起在同仓演进出 **PostgreSQL 式纯机制微内核 (`kernel/`) + 12 个独立周边扩展 (`contrib/`) + 四大发行版 (`distributions/`)**：
 
 ![Agent Body 分层架构与微内核全景图](svg/architecture.svg)
 
@@ -78,11 +78,11 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ---
 
-## 核心特性五：微内核 (`kernel/`) + 11 周边 (`contrib/`)、全栈可观测与 PG 事务级海马体 (`Phase 70~80`)
+## 核心特性五：微内核 (`kernel/`) + 12 周边 (`contrib/`)、全栈可观测与事务级海马体 (`Phase 70~80+`)
 
 借鉴 PostgreSQL 插件体系，同一套微内核底座已衍生出 **四大发行版** 并进一步演进出 **PostgreSQL SPI 事务级海马体（方案 A → 方案 B 全闭环）**、嵌入式 openCypher 图谱与原生 PreToolUse Token 守卫：
 - **纯机制微内核 (`kernel/`)**：`body-sdk` + `body-protocol` + `body-kernel`（8 张 `body_cat_*` 目录表 + 6 大 Routine + 7 大 Lifecycle Hook + `FastWeightCheckpointSpi` 旁路契约 + 轨 B `OutOfProcessFdwAdapter` 超时强杀沙盒 + 只读 `ObservabilityProvider`），`arch_boundary_check.py` 强制守卫零业务与零观测协议词污染；
-- **11 个独立周边扩展 (`contrib/`)**：按标准五件套与 `ext_<id>__*` 前缀隔离实现——包含 `idx_fts_fuzzy`、`probe_db_engines`、Linux/JVM/Nginx 深度探针、mTLS/RBAC+租户 RLS、合规脱敏、SIEM 外发、轨 B CMDB 工单沙盒、`obs_telemetry`、`mem_pg_tx`（双时态 MVCC + LSM 向量解耦 + 空闲睡眠整理 + 旁路快权重三门禁/定向遗忘/`tx_epoch` 秒级回滚，PG 18.6 100 万事件流实测 `search_tx P99 = 4.42 ms`、回滚 `24 ms`，PG 不可达零崩溃透明降级 SQLite）与第 11 扩展 **`graph_relate`**（嵌入式 openCypher 多跳图谱引擎）；
+- **12 个独立周边扩展 (`contrib/`)**：按标准五件套与 `ext_<id>__*` 前缀隔离实现——包含 `idx_fts_fuzzy`、`probe_db_engines`、Linux/JVM/Nginx 深度探针、mTLS/RBAC+租户 RLS、合规脱敏、SIEM 外发、轨 B CMDB 工单沙盒、`obs_telemetry`、`mem_pg_tx`（双时态 MVCC + LSM 向量解耦 + 空闲睡眠整理 + 旁路快权重三门禁/定向遗忘/`tx_epoch` 秒级回滚，PG 18.6 100 万事件流实测 `search_tx P99 = 4.42 ms`、回滚 `24 ms`，PG 不可达零崩溃透明降级 SQLite）、`mem_seekdb`（OceanBase SeekDB 单引擎双时态 + 原生 `ik` 全文 + HNSW `vsag` 向量混合检索，详见 `docs/best_practices/01-database-extension-seekdb.md`）与 **`graph_relate`**（嵌入式 openCypher 多跳图谱引擎）；
 - **三大零 C++/零 DuckDB 精简发行版（Maintenance-Only 冻结参考构建）**：`agent-body-kernel-minimal`（**3.9M**）、政务云探针 `agent-body-probe`（**6.7M**，`otool -L` 零 `libc++`/`libstdc++`/DuckDB）与 `agent-body-dba`（**6.4M**），均内置 OpenMetrics `metrics` 与 `diagnose`（`OBS-01~05` 异常规则），全链路单一 `trace_id` 贯穿请求、审计 `AuditEnvelope`、慢环与 RFC 5424 SIEM 日志。
 
 ---
@@ -104,7 +104,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
   - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
   - **终局罗盘 v2 · 产品自进化可观测性（`evolution_obs` / `v2_endgame`）——用三象限护城河与现网证据自证**：离线合成跑分再漂亮，也替代不了宿主机长期运行的真实体检。我们在 **0 新建表（33）/ 0 新 SPI（66 核心）/ 0 新 MCP 工具（43）** 下建成 `ProductEvolutionEngine`，把 `distill`/`read_ledger`/`token_guard`/`prescription` 遥测写入 `kernel_event_log`（stream `"hook_telemetry"`），按 **`v2_endgame`** 四大支柱加权核验 **10 项终局断言**（象限 B `35%`：`B1~B4`；象限 C `40%`：`C1~C4` 含去噪 `C4_AOPCC_TRUE_RECOVERY` + 120s 下一跳验真；象限 A `15%`：`A1_TRANSITIONAL_TOKEN_ROI` `<5%` 标 `SUNSET`；底盘 `10%`：`R1` `Miss` 扣 `-10.0`），叠加 **Layer 0 反指标护栏**（`G1~G3`，触发即封顶 `"degraded"` 并插入 `P0 FIX_DEBT`）与 **4 类战略演进决策队列**（`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET`）；旧版快照标为 `v1_claims`，跨模型差分置 `model_changed: true` 附 `comparison_note` 抑制误报回归。后台每 6 小时落盘趋势快照（`agent-body body evolution` / `GET /api/v1/body/evolution` / **6 项 Prometheus Gauge**）；`backfill_multimodal_assets` 同步升级为 SQLite path-only 快路径以避免 `feedback reconcile` 误加载大体积文本列。升级前 `v1_claims` 基线（2026-12-27）曾第一时间照出真实短板（当时口径下 `hook_post_recovery` 恢复率 **`35.2%`** 含 `70` 起 `edit_file` 匹配失败、记忆复用 **`8.3%`** 冲突 **`22.2%`**、接力胶囊 `superseded` **`40.0%`**、`ab_shadow` 仅 `9` 样本标 `insufficient_data`），促使我们完成 `v2_endgame` 去噪与护栏升级。
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1463 项全工作区自动化测试基线**（36 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1516 项全工作区自动化测试基线**（41 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 

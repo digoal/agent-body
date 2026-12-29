@@ -491,6 +491,27 @@ pub(crate) fn enforce_http_policy_with_policy(
                     .map(|s| s.into_owned())
                     .unwrap_or_else(|_| mem_id.to_string());
                 actions.push(("memory_demote", Some(decoded)));
+            } else if let Some(role_id) =
+                extract_single_segment(path, "/api/v1/body/roles/", "/switch")
+            {
+                let decoded = urlencoding::decode(role_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| role_id.to_string());
+                actions.push(("role_switch", Some(decoded)));
+            } else if let Some(role_id) =
+                extract_single_segment(path, "/api/v1/body/roles/", "/recall-xray")
+            {
+                let decoded = urlencoding::decode(role_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| role_id.to_string());
+                actions.push(("role_recall_xray", Some(decoded)));
+            } else if let Some(role_id) =
+                extract_single_segment(path, "/api/v1/body/roles/", "/graph")
+            {
+                let decoded = urlencoding::decode(role_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| role_id.to_string());
+                actions.push(("role_graph_curate", Some(decoded)));
             } else if let Some(mem_id) =
                 extract_single_segment(path, "/api/v1/memories/", "/restore")
             {

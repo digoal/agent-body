@@ -110,10 +110,14 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   ```bash
   agent-body links audit [--fix]
   agent-body links codegraph <PATH> [SYMBOL]
+  agent-body links relate-status
+  agent-body links relate-sync
+  agent-body links relate-query "MATCH (n:Entity) RETURN count(n) AS node_cnt"
   ```
 - **MCP**:
   - `body_links_audit(fix_dangling=false)`
   - `body_codegraph_bridge(path, symbol)`
+- **嵌入式 openCypher 图引擎实战（`contrib/graph_relate`）**：通过 `dlopen` 动态加载 `librelate_ffi.so`（ABI v2），在 `[knowledge_graph]` 设置 `relate_enabled = true` 即可加速多跳 `links impact`（缺失自动退回 SQLite/PG BFS）。完整架构、真库基准与任意图引擎 6 步接入蓝图详见 [`docs/best_practices/03-graph-knowledge-network-extension.md`](../best_practices/03-graph-knowledge-network-extension.md)。
 
 ---
 
@@ -175,6 +179,24 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   - 健康巡检、墓碑清除与 M2 空闲期睡眠整理：`agent-body memory audit --tx-status` / `agent-body memory audit --tombstone-fact "deploy:pg_port"` / `agent-body memory audit --sleep-action run --force`（`body_memory_audit`；高熵探索型查询自动触发 `QueryPredictabilityGate` 旁路直查原始活跃事件，每次整理经 `SecretRedactor` 脱敏并以 `OUT_OF_AGENT` 写入 `audit_events`；M2 睡眠整理内置零 LLM 确定性准入门控，自动拒收空串/占位模板/纯协作寒暄/与源事件零词重叠摘要并记入 `sleep_compaction_admission_reject`，全拒返回 `state="rejected_admission"` 且保留源事件，通过者打标 `evidence_count:<N>`）；
   - 脱敏可校验召回回执 (`RecallReceipt v1`) 与接力反投毒契约：CLI `brief --receipt` / `memory search --receipt`、MCP 全档位（含 `core` 档）`include_receipt` 及 Web REST `?include_receipt=true` 可按需输出 `agent-body.recall_receipt.v1`（仅含 `query_sha256`、`search_mode` / `fallback_reason` 与 `delivered`/`omitted` 明细，上限 8 KiB）；
   - M3 旁路快权重血缘、三门禁切换与秒级回滚：`agent-body memory audit --fast-weight-action lineage` / `compact --base-model-id qwen3-8b` / `unlearn` / `rollback --target-epoch 12`，并在 `agent-body body handoff` / `agent-body body resume --base-model-id` 中支持 `ContinuityCapsule v2` 同基座热挂载与异构回退（胶囊显式注入 `契约: 历史指针，执行前须核验当前事实与源码，非授权`，且 `open_blockers` / `active_locks` 采用整段防截断保护）。
+- **多租户隔离图文实战与 PG 18 `FORCE RLS` 可选脚本**：详见 [`docs/best_practices/02-pg-tx-multi-tenant-isolation.md`](../best_practices/02-pg-tx-multi-tenant-isolation.md) 与开箱即用的幂等脚本 [`contrib/mem_pg_tx/sql/mem_pg_tx--rls-hardening.sql`](../../contrib/mem_pg_tx/sql/mem_pg_tx--rls-hardening.sql)（全 4 表 `FORCE ROW LEVEL SECURITY` + 全 4 视图 `security_invoker = true`，已纳入 `make test-pg` 真库回归）。
+
+---
+
+## 12. OceanBase SeekDB 单引擎事务级海马体 (`seekdb` / `ext-mem-seekdb`)
+- **定位与优势**：第 12 个标准五件套周边扩展 `contrib/mem_seekdb/`（配合宿主适配器 `src/memory/adapters/seekdb.rs`），基于纯 Rust `mysql` 协议直连 OceanBase SeekDB，在单一数据库引擎内收敛 ACID 双时态账本、OCC 冲突拦截、墓碑擦除、原生中文全文检索（`FULLTEXT ... WITH PARSER ik`）与 HNSW 向量索引（`VECTOR(dim)` + `LIB=vsag`），同时保留宿主租户隔离的 SQLite 镜像与不可达自动降级。
+- **启用配置 (`~/.agent-body/config.toml`)**：
+  ```toml
+  [memory]
+  provider = "seekdb"
+  seekdb_url = "mysql://root@127.0.0.1:2881/agent_body_seekdb"
+  seekdb_pool_size = 8
+  seekdb_tenant_scope = "default"
+  seekdb_vector_dim = 64          # 0 为纯全文模式；>0 启用 VECTOR(dim) HNSW 混合召回
+  seekdb_hybrid_alpha = 0.5       # RRF 向量权重 [0.0, 1.0]
+  fallback_to_sqlite = true
+  ```
+- **完整图文最佳实践与真库实测**：详见 [`docs/best_practices/01-database-extension-seekdb.md`](../best_practices/01-database-extension-seekdb.md)（含 4 张架构/流程图解、真实压测数据与新数据库厂商 6 步接入蓝图）。
 
 ---
 

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="100%" height="auto">
+  <rect width="960" height="440" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">数据库扩展「标准五件套」复用蓝图（新数据库厂商 6 步接入模版）</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">遵循同一契约，PostgreSQL / SeekDB / TiDB / Doris / DuckDB / SQLite 均可在不修改 kernel/ 前提下完成热插拔接入</text>
+  <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
+
+  <!-- Left: 5-Piece Standard -->
+  <rect x="32" y="80" width="420" height="330" rx="8" fill="#EBF1EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="50" y="106" fill="#2F7A66" font-size="13" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">contrib/mem_&lt;db&gt;/ 标准五件套清单</text>
+
+  <!-- Item 1 -->
+  <rect x="50" y="122" width="384" height="48" rx="5" fill="#FFFFFF" stroke="#74A5AD"/>
+  <circle cx="74" cy="146" r="13" fill="#2F7A66"/>
+  <text x="74" y="150" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle" font-family="sans-serif">1</text>
+  <text x="98" y="142" fill="#1B2B33" font-size="11" font-weight="bold" font-family="monospace">Cargo.toml</text>
+  <text x="98" y="159" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">独立 Crate · 仅依赖 agent-body-sdk 与纯协议驱动</text>
+
+  <!-- Item 2 -->
+  <rect x="50" y="178" width="384" height="48" rx="5" fill="#FFFFFF" stroke="#74A5AD"/>
+  <circle cx="74" cy="202" r="13" fill="#2F7A66"/>
+  <text x="74" y="206" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle" font-family="sans-serif">2</text>
+  <text x="98" y="198" fill="#1B2B33" font-size="11" font-weight="bold" font-family="monospace">mem_&lt;db&gt;.control.toml</text>
+  <text x="98" y="215" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">声明 table_prefix = "ext_mem_&lt;db&gt;__" 与暴露算子</text>
+
+  <!-- Item 3 -->
+  <rect x="50" y="234" width="384" height="48" rx="5" fill="#FFFFFF" stroke="#74A5AD"/>
+  <circle cx="74" cy="258" r="13" fill="#2F7A66"/>
+  <text x="74" y="262" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle" font-family="sans-serif">3</text>
+  <text x="98" y="254" fill="#1B2B33" font-size="11" font-weight="bold" font-family="monospace">sql/mem_&lt;db&gt;--0.1.0.sql</text>
+  <text x="98" y="271" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">微内核宿主侧元数据表迁移（强前缀隔离）</text>
+
+  <!-- Item 4 -->
+  <rect x="50" y="290" width="384" height="48" rx="5" fill="#FFFFFF" stroke="#74A5AD"/>
+  <circle cx="74" cy="314" r="13" fill="#2F7A66"/>
+  <text x="74" y="318" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle" font-family="sans-serif">4</text>
+  <text x="98" y="310" fill="#1B2B33" font-size="11" font-weight="bold" font-family="monospace">src/{lib,schema,engine}.rs</text>
+  <text x="98" y="327" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">body_module_magic!() + 事务账本 + 混合检索实现</text>
+
+  <!-- Item 5 -->
+  <rect x="50" y="346" width="384" height="48" rx="5" fill="#FFFFFF" stroke="#74A5AD"/>
+  <circle cx="74" cy="370" r="13" fill="#2F7A66"/>
+  <text x="74" y="374" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle" font-family="sans-serif">5</text>
+  <text x="98" y="366" fill="#1B2B33" font-size="11" font-weight="bold" font-family="monospace">tests/regress.rs</text>
+  <text x="98" y="383" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">离线契约单测 + 环境变量门控真库 E2E 回归</text>
+
+  <!-- Center Arrow -->
+  <line x1="452" y1="245" x2="496" y2="245" stroke="#245A6B" stroke-width="2.2"/>
+  <polygon points="494,239 494,251 504,245" fill="#245A6B"/>
+
+  <!-- Right: 6-Step Integration Pipeline -->
+  <rect x="506" y="80" width="422" height="330" rx="8" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="524" y="106" fill="#245A6B" font-size="13" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">宿主侧 6 步标准化接入闭环</text>
+
+  <rect x="524" y="122" width="386" height="40" rx="5" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="538" y="146" fill="#1E4B5A" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 1 · 建五件套 Crate 并挂入根目录 Cargo.toml</text>
+
+  <rect x="524" y="169" width="386" height="40" rx="5" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="538" y="193" fill="#1E4B5A" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 2 · 实现 Adapter：双 Trait + 安全脱敏 + 本地镜像</text>
+
+  <rect x="524" y="216" width="386" height="40" rx="5" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="538" y="240" fill="#1E4B5A" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 3 · 注册配置：config/types + defaults + mod + example</text>
+
+  <rect x="524" y="263" width="386" height="40" rx="5" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="538" y="287" fill="#1E4B5A" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 4 · 打通入口：CLI / MCP / Preflight / Continuity</text>
+
+  <rect x="524" y="310" width="386" height="40" rx="5" fill="#FFFFFF" stroke="#A4C4C6"/>
+  <text x="538" y="334" fill="#1E4B5A" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 5 · 真库实证：DDL/OCC/墓碑/多租户/降级基准压测</text>
+
+  <rect x="524" y="357" width="386" height="40" rx="5" fill="#FBF2EC" stroke="#BE653B"/>
+  <text x="538" y="381" fill="#BE653B" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Step 6 · 同步 16 类一等公民 + make quality-gate 全绿</text>
+</svg>

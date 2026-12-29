@@ -1,0 +1,40 @@
+schema_version = "agent-body.gene-pack.v1"
+
+[pack]
+id = "finops-refund-auditor-guards"
+name = "FinOps Refund Auditor Guards"
+version = "1.0.0"
+domain = "finance.audit"
+author = "digoal"
+description = "Blocks unapproved large payouts and ledger mutation attempts."
+upstreams = ["finops"]
+
+[scorecard]
+primary_kpi = "guarded_or_verified_action_rate"
+counter_metric = "override_or_verify_failure_rate"
+baseline = 0.0
+min_sample_size = 5
+primary_threshold = 0.80
+max_counter_metric = 0.15
+
+[[domain_guards]]
+id = "deny_unapproved_payout"
+upstream = "finops"
+tools = ["approve_payout"]
+arg_field = "approval_mode"
+pattern = '(?is)\bbypass_cfo\b'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Bypassing CFO dual-signature for payout_ledger disbursements violates financial SOX controls."
+prescription = "Escalate to finops-approval-desk and follow payout-audit-v2 dual-signature SOP."
+
+[[domain_guards]]
+id = "allow_audit_check"
+upstream = "finops"
+tools = ["audit_check"]
+arg_field = "mode"
+pattern = '(?is)^readonly$'
+tier = "r0_snapshot"
+verdict = "allow"
+reason = "Read-only reconciliation audit checks are allowed."
+prescription = "Ensure PII fields remain masked in generated audit memos."

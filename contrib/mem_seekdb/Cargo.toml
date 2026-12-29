@@ -1,0 +1,21 @@
+[package]
+name = "ext-mem-seekdb"
+version = "0.1.0"
+edition = "2021"
+authors = ["digoal 德哥"]
+description = "Agent Body Contrib Extension — OceanBase SeekDB Bi-Temporal MVCC + Native Hybrid Search (FTS + HNSW Vector) Memory"
+license = "Apache-2.0"
+
+[dependencies]
+agent-body-sdk = { path = "../../kernel/body-sdk" }
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+mysql = { version = "28", default-features = false, features = ["minimal"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+uuid = { version = "1.8", features = ["v4", "serde"] }
+
+[dev-dependencies]
+agent-body-kernel = { path = "../../kernel/body-kernel" }
+tempfile = "3.10"

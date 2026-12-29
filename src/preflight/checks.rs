@@ -473,13 +473,15 @@ impl PreflightChecker {
         let provider = mem_cfg.provider.trim();
         if provider.eq_ignore_ascii_case("pg_tx") {
             Self::check_pg_tx_memory_probe(report, config);
+        } else if provider.eq_ignore_ascii_case("seekdb") {
+            Self::check_seekdb_memory_probe(report, config);
         } else {
             report.add(CheckItem {
                 name: "长期记忆后端 (Memory Backend)".to_string(),
                 category: CheckCategory::Informational,
                 status: CheckStatus::Pass,
                 message: format!(
-                    "provider='{}'（本地 SQLite / 外部适配器模式，未启用独立 pg_tx 事务引擎）",
+                    "provider='{}'（本地 SQLite / 外部适配器模式，未启用独立事务引擎）",
                     provider
                 ),
                 remedy: None,
@@ -488,6 +490,84 @@ impl PreflightChecker {
 
         if mem_cfg.fast_weight_enabled || !mem_cfg.fast_weight_runtime_url.trim().is_empty() {
             Self::check_fast_weight_runtime(report, mem_cfg);
+        }
+    }
+
+    /// 探活 `seekdb` 单引擎事务记忆与 `ext_mem_seekdb__*` 状态（连接错误全程脱敏）
+    fn check_seekdb_memory_probe(report: &mut PreflightReport, config: &crate::config::Config) {
+        let mem_cfg = &config.memory;
+        let category = if mem_cfg.fallback_to_sqlite {
+            CheckCategory::Optional
+        } else {
+            CheckCategory::Required
+        };
+        let degraded_status = if mem_cfg.fallback_to_sqlite {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Fail
+        };
+        let resolved_url = mem_cfg
+            .seekdb_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("AGENT_BODY_MEMORY_SEEKDB_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_default();
+
+        if resolved_url.is_empty() {
+            report.add(CheckItem {
+                name: "SeekDB 事务记忆后端 (mem_seekdb)".to_string(),
+                category,
+                status: degraded_status,
+                message: "未配置 memory.seekdb_url 或 AGENT_BODY_MEMORY_SEEKDB_URL".to_string(),
+                remedy: Some(
+                    "请在 config.toml [memory] 中设置 seekdb_url = \"mysql://root@127.0.0.1:2881/agent_body_seekdb\""
+                        .to_string(),
+                ),
+            });
+            return;
+        }
+
+        let mut cfg = ext_mem_seekdb::SeekDbConfig::new(resolved_url);
+        cfg.pool_size = mem_cfg.seekdb_pool_size.clamp(1, 64);
+        cfg.tenant_scope = mem_cfg.seekdb_tenant_scope.clone();
+        cfg.vector_dim = mem_cfg.seekdb_vector_dim;
+        cfg.hybrid_alpha = mem_cfg.seekdb_hybrid_alpha;
+
+        match ext_mem_seekdb::SeekDbTxEngine::connect(cfg).and_then(|e| e.status()) {
+            Ok(st) => {
+                report.add(CheckItem {
+                    name: "SeekDB 事务记忆后端 (mem_seekdb)".to_string(),
+                    category,
+                    status: CheckStatus::Pass,
+                    message: format!(
+                        "在线 (version={}, fts={}, vec={}, epoch={}, active_events={}, active_segments={})",
+                        st.server_version.as_deref().unwrap_or("unknown"),
+                        st.fts_backend,
+                        st.vector_backend,
+                        st.current_epoch,
+                        st.active_events,
+                        st.active_segments
+                    ),
+                    remedy: None,
+                });
+            }
+            Err(err) => {
+                let safe_err =
+                    crate::scanner::metadata::SecretRedactor::redact_single_line(&err.to_string());
+                report.add(CheckItem {
+                    name: "SeekDB 事务记忆后端 (mem_seekdb)".to_string(),
+                    category,
+                    status: degraded_status,
+                    message: format!("SeekDB 探活失败: {}", safe_err),
+                    remedy: Some(
+                        "检查 SeekDB 服务是否监听目标端口、账号权限与 memory.seekdb_url".to_string(),
+                    ),
+                });
+            }
         }
     }
 

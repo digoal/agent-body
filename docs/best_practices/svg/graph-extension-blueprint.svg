@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-bp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="430" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">任意图数据库接入 Agent Body 的 6 步标准化蓝图</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">适用于 Kuzu / Neo4j / Apache AGE / DuckPGQ / NebulaGraph / Memgraph 等图引擎，照抄即可对齐微内核规约</text>
+
+  <!-- Step 1 -->
+  <rect x="44" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="72" cy="134" r="14" fill="#245A6B"/>
+  <text x="72" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="96" y="139" font-size="14" font-weight="700" fill="#1E4B5A">创建标准五件套</text>
+  <text x="64" y="166" font-size="11.8" fill="#46585F">contrib/graph_&lt;engine&gt;/</text>
+  <text x="64" y="186" font-size="11.5" fill="#1B2B33">Cargo.toml · *.control.toml · sql/</text>
+  <text x="64" y="206" font-size="11.5" fill="#1B2B33">src/lib.rs (body_module_magic!) · regress.rs</text>
+
+  <!-- Step 2 -->
+  <rect x="400" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="428" cy="134" r="14" fill="#245A6B"/>
+  <text x="428" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="452" y="139" font-size="14" font-weight="700" fill="#1E4B5A">驱动解耦与优雅降级</text>
+  <text x="420" y="166" font-size="11.8" fill="#46585F">嵌入式优先 dlopen + ABI 版本探测</text>
+  <text x="420" y="186" font-size="11.5" fill="#1B2B33">远程服务用 Bolt / HTTP / PG 驱动</text>
+  <text x="420" y="206" font-size="11.5" fill="#2F7A66">不可达时自动回退 SQLite/PG BFS</text>
+
+  <!-- Step 3 -->
+  <rect x="756" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="784" cy="134" r="14" fill="#245A6B"/>
+  <text x="784" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="808" y="139" font-size="14" font-weight="700" fill="#1E4B5A">对齐统一图模型与证据</text>
+  <text x="776" y="166" font-size="11.8" fill="#46585F">Entity 节点 + RELATES 有向加权边</text>
+  <text x="776" y="186" font-size="11.5" fill="#1B2B33">映射 L1_EXPLICIT / L2_STRUCTURAL / L3</text>
+  <text x="776" y="206" font-size="11.5" fill="#8C3E1B">同步前跳过 quarantined 隔离边</text>
+
+  <!-- Step 4 -->
+  <rect x="756" y="264" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <circle cx="784" cy="290" r="14" fill="#2F7A66"/>
+  <text x="784" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">4</text>
+  <text x="808" y="295" font-size="14" font-weight="700" fill="#1F5647">实现 IndexAmRoutine</text>
+  <text x="776" y="322" font-size="11.8" fill="#46585F">注册 idx:graph_&lt;engine&gt;</text>
+  <text x="776" y="342" font-size="11.5" fill="#1B2B33">支持 OpStrategy::GraphHop (1..2 跳)</text>
+  <text x="776" y="362" font-size="11.5" fill="#1B2B33">实现 amcostestimate / aminsert / amvacuum</text>
+
+  <!-- Step 5 -->
+  <rect x="400" y="264" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <circle cx="428" cy="290" r="14" fill="#2F7A66"/>
+  <text x="428" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">5</text>
+  <text x="452" y="295" font-size="14" font-weight="700" fill="#1F5647">只读护栏与 3 个 Proc</text>
+  <text x="420" y="322" font-size="11.8" fill="#46585F">status / query / impact (L0Observe)</text>
+  <text x="420" y="342" font-size="11.5" fill="#1B2B33">词法级只读拦截 + statement_timeout</text>
+  <text x="420" y="362" font-size="11.5" fill="#8C3E1B">拒绝调用方覆写 db_path / lib_path / url</text>
+
+  <!-- Step 6 -->
+  <rect x="44" y="264" width="320" height="118" rx="10" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.8"/>
+  <circle cx="72" cy="290" r="14" fill="#2F7A66"/>
+  <text x="72" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">6</text>
+  <text x="96" y="295" font-size="14" font-weight="700" fill="#1F5647">真库回归与门禁收口</text>
+  <text x="64" y="322" font-size="11.8" fill="#46585F">tests/regress.rs 覆盖全生命周期</text>
+  <text x="64" y="342" font-size="11.5" fill="#1B2B33">更新 EVOLUTION_GUIDE / 文档 / 测试数</text>
+  <text x="64" y="362" font-size="11.5" fill="#1F5647" font-weight="700">通过 make quality-gate 全部 7 项门禁</text>
+
+  <!-- Connectors -->
+  <line x1="364" y1="167" x2="396" y2="167" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp)"/>
+  <line x1="720" y1="167" x2="752" y2="167" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp)"/>
+  <line x1="916" y1="226" x2="916" y2="260" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp)"/>
+  <line x1="756" y1="323" x2="724" y2="323" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp)"/>
+  <line x1="400" y1="323" x2="368" y2="323" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp)"/>
+</svg>

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arr-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F7A66"/>
+    </marker>
+    <marker id="arr-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#BE653B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="520" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">多跳爆炸半径推演、安全护栏与优雅降级链路</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">默认仅计 L1/L2 强依赖并按 0.8^(hop-1) 衰减 · 词法级只读 Cypher 护栏防注释绕过 · 任意一环不可用自动无缝回退 BFS</text>
+
+  <!-- Start -->
+  <rect x="44" y="138" width="166" height="72" rx="10" fill="#245A6B"/>
+  <text x="127" y="169" text-anchor="middle" font-size="13.5" font-weight="700" fill="#FFFFFF">变更前风险评估</text>
+  <text x="127" y="191" text-anchor="middle" font-size="11.5" fill="#DCE9EE">analyze_impact_weighted</text>
+
+  <!-- Gate -->
+  <rect x="246" y="124" width="212" height="100" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.8"/>
+  <text x="352" y="151" text-anchor="middle" font-size="13" font-weight="700" fill="#1E4B5A">三重就绪判定</text>
+  <text x="352" y="173" text-anchor="middle" font-size="11.5" fill="#46585F">1. relate_enabled == true</text>
+  <text x="352" y="191" text-anchor="middle" font-size="11.5" fill="#46585F">2. graph.rl 文件已存在</text>
+  <text x="352" y="209" text-anchor="middle" font-size="11.5" fill="#46585F">3. dlopen ABI v2 成功</text>
+
+  <!-- Fast Path: Relate -->
+  <rect x="506" y="106" width="320" height="136" rx="10" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.8"/>
+  <text x="666" y="131" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1F5647">快路径：Relate openCypher 多跳推演</text>
+  <text x="524" y="155" font-size="11.8" fill="#1B2B33">• 变长路径逆向遍历 (depth 1..max_depth)</text>
+  <text x="524" y="176" font-size="11.8" fill="#1B2B33">• 默认 min_weight=0.50 (仅 L1_EXPLICIT + L2)</text>
+  <text x="524" y="197" font-size="11.8" fill="#1B2B33">• 可选 include_semantic=true 纳入 L3 隐式边</text>
+  <text x="524" y="218" font-size="11.8" fill="#1F5647" font-weight="700">• 衰减打分: Π(weight) × 0.8^(hop-1)</text>
+
+  <!-- Result -->
+  <rect x="868" y="128" width="208" height="92" rx="10" fill="#2F7A66"/>
+  <text x="972" y="156" text-anchor="middle" font-size="13.5" font-weight="700" fill="#FFFFFF">风险评级与建议</text>
+  <text x="972" y="179" text-anchor="middle" font-size="11.5" fill="#E3F2EC">UNKNOWN / LOW / MEDIUM</text>
+  <text x="972" y="199" text-anchor="middle" font-size="11.5" fill="#E3F2EC">HIGH / CRITICAL + CodeGraph</text>
+
+  <!-- Fallback Path -->
+  <rect x="506" y="268" width="320" height="76" rx="10" fill="#FDF3EE" stroke="#BE653B" stroke-width="1.6"/>
+  <text x="666" y="294" text-anchor="middle" font-size="13" font-weight="700" fill="#8C3E1B">兜底路径：SQLite / PG 原生 BFS</text>
+  <text x="666" y="317" text-anchor="middle" font-size="11.5" fill="#46585F">读取 links + fact_edges（过滤 quarantined）</text>
+  <text x="666" y="334" text-anchor="middle" font-size="11.2" fill="#8C3E1B">无 .so 或命中数为 0 时透明回退，业务零报错</text>
+
+  <!-- Guardrails panel -->
+  <rect x="44" y="378" width="1032" height="106" rx="12" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.5"/>
+  <rect x="44" y="378" width="1032" height="34" rx="12" fill="#1E4B5A"/>
+  <rect x="44" y="398" width="1032" height="14" fill="#1E4B5A"/>
+  <text x="64" y="400" font-size="13" font-weight="700" fill="#FFFFFF">双通道运行时安全与熔断护栏（query_readonly / ProcRoutine）</text>
+
+  <rect x="64" y="424" width="318" height="46" rx="7" fill="#EEF4F6" stroke="#B7CDD4"/>
+  <text x="80" y="444" font-size="12" font-weight="700" fill="#1E4B5A">① 词法级只读 Cypher 护栏</text>
+  <text x="80" y="461" font-size="11" fill="#46585F">剥离注释与字符串字面量，精准拦截 7 类写/DDL 子句</text>
+
+  <rect x="401" y="424" width="318" height="46" rx="7" fill="#EFF7F4" stroke="#A9D1C3"/>
+  <text x="417" y="444" font-size="12" font-weight="700" fill="#1F5647">② statement_timeout 超时熔断自愈</text>
+  <text x="417" y="461" font-size="11" fill="#46585F">大笛卡尔积 1.68ms 中止，紧接查询 0.19ms 恢复</text>
+
+  <rect x="738" y="424" width="318" height="46" rx="7" fill="#FDF3EE" stroke="#E4B8A2"/>
+  <text x="754" y="444" font-size="12" font-weight="700" fill="#8C3E1B">③ 宿主机路径防覆盖</text>
+  <text x="754" y="461" font-size="11" fill="#46585F">ProcRoutine 拒绝调用方传入 db_path / lib_path</text>
+
+  <!-- Arrows -->
+  <line x1="210" y1="174" x2="242" y2="174" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-t)"/>
+  <line x1="458" y1="174" x2="502" y2="174" stroke="#2F7A66" stroke-width="2.2" marker-end="url(#arr-e)"/>
+  <text x="480" y="164" text-anchor="middle" font-size="11" font-weight="700" fill="#1F5647">是</text>
+
+  <path d="M 352 224 L 352 306 L 502 306" fill="none" stroke="#BE653B" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arr-r)"/>
+  <text x="424" y="297" text-anchor="middle" font-size="11" font-weight="700" fill="#8C3E1B">否 / 不可达 / 0命中</text>
+
+  <line x1="826" y1="174" x2="864" y2="174" stroke="#2F7A66" stroke-width="2.2" marker-end="url(#arr-e)"/>
+  <path d="M 826 306 L 972 306 L 972 224" fill="none" stroke="#BE653B" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arr-r)"/>
+</svg>

@@ -637,6 +637,26 @@ def run_browser_checks(
         )
         print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 + 失效原因分类徽标/快捷筛选 + context_window + Token 门控裁剪正常")
 
+        # [14/14] RFC 31 M2/M3: FDE Onboarding Studio + Gaps Flywheel inside #view-body
+        page.click('button.nav-btn[data-view="body"]')
+        page.wait_for_selector("#fde-roles-studio-card", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-roles-list", state="visible", timeout=10000)
+        page.wait_for_selector("#btn-fde-xray-run", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-gaps-box", state="visible", timeout=10000)
+        roles_api_ok = page.evaluate(
+            """async () => {
+                const d = await apiGet('/api/v1/body/roles');
+                const g = await apiGet('/api/v1/body/roles/pg-dba-fde/gaps?limit=5');
+                return Boolean(
+                    d && typeof d.total_roles === 'number' && Array.isArray(d.roles)
+                    && g && g.role_id === 'pg-dba-fde' && typeof g.total_signals === 'number'
+                );
+            }"""
+        )
+        if not roles_api_ok:
+            errors.append("GET /api/v1/body/roles 或 /gaps 响应契约异常")
+        print("  ✅ [14/14] FDE 岗位交付台 + 盲区飞轮面板（#fde-roles-list / #fde-gaps-box）与 REST 契约 200 OK 正常")
+
         browser.close()
 
     if console_errors:

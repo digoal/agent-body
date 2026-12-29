@@ -886,6 +886,18 @@ agent-body skill gene-validate examples/gene_packs/pg-dba/gene_pack.toml --json
 agent-body skill gene-install examples/gene_packs/pg-dba/gene_pack.toml --enable-gateway --json
 agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --window 7d --json
 agent-body skill gene-crystallize examples/gene_packs/pg-dba/gene_pack.toml --source prod-cluster --out /tmp/pg-dba.crystallized.toml
+
+# 13) RFC 31 FDE 岗位数字员工包（M1 核心闭环 + M2 多角色热切换与验收报告 + M3 盲区飞轮与去敏结晶导出）
+agent-body body role init ./my-role-pack --role my-role --name "企业岗位数字员工" [--force] [--json]
+agent-body body role ingest ./my-role-pack [--dry-run] [--allow-untrusted-text] [--json]
+agent-body body role exam ./my-role-pack [--mode shadow] [--out-report report.json] [--record] [--json]
+agent-body body role promote ./my-role-pack [--ticket FDE-001] [--approver lead] [--mount-config config.toml] [--enable-gateway] [--json]
+agent-body body role recall <ROLE_ID> "<QUERY>" [--limit 5] [--include-superseded] [--json]
+agent-body body role list [--json]
+agent-body body role switch <ROLE_ID> [--reason "班次切换"] [--switched-by ops] [--mount-config config.toml] [--enable-gateway] [--json]
+agent-body body role report <ROLE_ID> [--format json|markdown|html] [--out ./acceptance.html]
+agent-body body role gaps <ROLE_ID> [--since <RFC3339>] [--limit 10] [--json]
+agent-body body role export <DIR> --out <OUT_DIR> --sanitize [--force] [--json]
 ```
 
 

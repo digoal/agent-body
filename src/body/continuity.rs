@@ -157,7 +157,7 @@ impl ContinuityManager {
 
     fn resolve_active_tx_epoch(storage: &Storage) -> i64 {
         let cfg = crate::config::Config::load_effective_or_default();
-        if !cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
+        if !cfg.memory.is_tx_provider() {
             return 0;
         }
         cfg.build_tx_memory_provider(storage.clone())

@@ -229,7 +229,7 @@ impl FreshnessReconciler {
         let mut drifted_paths: HashSet<String> = HashSet::new();
         let cfg = crate::config::Config::load_effective_or_default();
         let default_owner = cfg.effective_default_owner();
-        let pg_tx_opt = if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
+        let pg_tx_opt = if cfg.memory.is_tx_provider() {
             cfg.build_tx_memory_provider(storage.clone()).ok()
         } else {
             None

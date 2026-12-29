@@ -437,6 +437,22 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         attribution_mode: AttributionMode::DeterministicVerified,
         data_sources: &["kernel_event_log(stream=task_claim)", "hook_telemetry(kind=delegation_contract)"],
     },
+    FeatureKpiContract {
+        id: "fde_role_pack",
+        owner_module: "ecosystem/role_pack",
+        primary_kpi: "FDE岗位召回命中/旧规过滤与考卷通过率>=90%",
+        counter_metric: "考卷红线击穿或零命中盲区率<=10%",
+        min_sample_size: 10,
+        baseline: 0.70,
+        target: 0.90,
+        counter_redline: 0.10,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 0,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["kernel_event_log(stream=fde_gap_signal)", "hook_telemetry(kind=fde_role_pack)"],
+    },
 ];
 
 /// 单个特征的评估记分卡
@@ -828,8 +844,9 @@ mod tests {
             "change_window_guard",
             "saga_lifecycle",
             "delegation_contract",
+            "fde_role_pack",
         ];
-        assert_eq!(FEATURE_CATALOG.len(), 22);
+        assert_eq!(FEATURE_CATALOG.len(), 23);
         let mut seen = BTreeSet::new();
         for (c, exp_id) in FEATURE_CATALOG.iter().zip(expected.iter()) {
             assert_eq!(c.id, *exp_id);

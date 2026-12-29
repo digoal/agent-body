@@ -46,7 +46,7 @@ pub use salience::{
     SalienceBreakdown, SalienceInput, SalienceRescoreReport, SalienceScore, SalienceScorer,
     SalienceTier,
 };
-pub use schema::PG_TX_SCHEMA_SQL;
+pub use schema::{PG_TX_RLS_HARDENING_SQL, PG_TX_SCHEMA_SQL};
 pub use sleep_compactor::{
     compact_episodic_texts, derive_cluster_topic, estimate_tokens_deterministic,
     CompactionClusterSummary, CompactionJobRecord, SleepCompactionConfig, SleepCompactionReport,

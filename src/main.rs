@@ -6,6 +6,7 @@ use agent_body::storage::Storage;
 mod cli_args;
 mod cli_fact_subcommands;
 mod cli_memory_args;
+mod cli_role_args;
 mod cli_subcommands;
 mod cli_wave4_args;
 mod cli_wave5_args;

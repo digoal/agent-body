@@ -14,6 +14,7 @@ pub static JS_ACTIVE_SESSIONS: &str = include_str!("js/06_active_sessions.js");
 pub static JS_FACT_MANUAL: &str = include_str!("js/07_fact_manual.js");
 pub static JS_MEMORY_OVERRIDE: &str = include_str!("js/08_memory_override.js");
 pub static JS_MEMORY_GOVERNANCE: &str = include_str!("js/09_memory_governance.js");
+pub static JS_FDE_ROLES: &str = include_str!("js/10_fde_roles.js");
 
 pub fn app_js() -> &'static str {
     static JS_BUNDLE: OnceLock<String> = OnceLock::new();
@@ -28,6 +29,7 @@ pub fn app_js() -> &'static str {
             JS_FACT_MANUAL,
             JS_MEMORY_OVERRIDE,
             JS_MEMORY_GOVERNANCE,
+            JS_FDE_ROLES,
         ]
         .join("\n")
     })

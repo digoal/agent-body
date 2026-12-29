@@ -46,6 +46,7 @@ pub mod memory_endpoints;
 pub mod memory_governance_endpoints;
 pub mod memory_override_endpoints;
 pub mod ops_endpoints;
+pub mod role_endpoints;
 pub mod scan_policy_endpoints;
 pub mod session_resource_endpoints;
 pub mod skill_vault_endpoints;
@@ -63,6 +64,7 @@ pub use memory_endpoints::*;
 pub use memory_governance_endpoints::*;
 pub use memory_override_endpoints::*;
 pub use ops_endpoints::*;
+pub use role_endpoints::*;
 pub use scan_policy_endpoints::*;
 pub use session_resource_endpoints::*;
 pub use skill_vault_endpoints::*;
@@ -97,6 +99,9 @@ pub fn try_route_prefixed(
     }
     if path == "/api/v1/body/evolution/collect" || path == "/api/v1/body/evolution/export" {
         return try_route_evolution_collect(req, storage, auth_token);
+    }
+    if path == "/api/v1/body/roles" || path.starts_with("/api/v1/body/roles/") {
+        return try_route_body_roles(req, storage, auth_token);
     }
     if path.starts_with("/api/v1/feedback/anti-entropy") {
         return try_route_anti_entropy(req, storage, auth_token);

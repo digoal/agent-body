@@ -199,7 +199,16 @@ impl BriefAssembler {
             rem = rem.saturating_sub(estimate_tokens(&capsule_section));
         }
 
-        // ── 1.5 开工乐观直通租约签发 (Phase 42 AOPCC，先计算并预扣预算) ──────
+        // ── 1.5 开工乐观直通租约签发 + 可选 FDE 数字员工上岗工牌 (<= 500 tok) ──
+        let role_badge_cap = (rem * 20 / 100).min(crate::ecosystem::role_pack::MAX_ROLE_BRIEF_TOKENS);
+        let role_badge_section = crate::ecosystem::role_pack_ops::render_active_role_brief_badge(
+            &self.storage,
+            role_badge_cap,
+        )
+        .unwrap_or_default();
+        if !role_badge_section.is_empty() {
+            rem = rem.saturating_sub(estimate_tokens(&role_badge_section));
+        }
         let lease_report = OptimisticLeaseEngine::issue_leases(&self.storage, &req.query);
         let lease_section = if budget > 350 && rem >= 220 && !lease_report.markdown_section.is_empty() {
             let lease_cap = (rem * 15 / 100).min(120);
@@ -270,6 +279,7 @@ impl BriefAssembler {
         let mut body_markdown = format!(
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
              **本体**: {body_id}\n\n\
+             {role_badge_section}\
              {fact_section}\n\
              {pref_section}\n\
              {lease_section}\
@@ -277,6 +287,7 @@ impl BriefAssembler {
              {mem_section}\
              {eco_section}",
             body_id = body_id,
+            role_badge_section = role_badge_section,
             fact_section = fact_section,
             pref_section = pref_section,
             lease_section = lease_section,

@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F7A66"/>
+    </marker>
+    <marker id="arrow-terra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#BE653B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="560" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">ext-graph-relate 双轨架构全景：真相源在关系库，加速在嵌入式图引擎</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">零编译期 C 依赖 · dlopen 动态加载 librelate_ffi.so (ABI v2) · 微内核零侵入 · 缺失时自动无损回退 SQLite / PG</text>
+
+  <!-- Layer 1: Truth Source -->
+  <rect x="44" y="108" width="220" height="330" rx="12" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.5"/>
+  <rect x="44" y="108" width="220" height="40" rx="12" fill="#245A6B"/>
+  <rect x="44" y="132" width="220" height="16" fill="#245A6B"/>
+  <text x="154" y="133" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">1. 宿主真相源 (Storage)</text>
+
+  <rect x="64" y="168" width="180" height="50" rx="8" fill="#EEF4F6" stroke="#B7CDD4"/>
+  <text x="154" y="190" text-anchor="middle" font-size="13" font-weight="700" fill="#1E4B5A">assets</text>
+  <text x="154" y="208" text-anchor="middle" font-size="11.5" fill="#46585F">仅同步 status = 'active' 资产</text>
+
+  <rect x="64" y="232" width="180" height="50" rx="8" fill="#EEF4F6" stroke="#B7CDD4"/>
+  <text x="154" y="254" text-anchor="middle" font-size="13" font-weight="700" fill="#1E4B5A">links</text>
+  <text x="154" y="272" text-anchor="middle" font-size="11.5" fill="#46585F">显式依赖边 (L1_EXPLICIT)</text>
+
+  <rect x="64" y="296" width="180" height="50" rx="8" fill="#EEF4F6" stroke="#B7CDD4"/>
+  <text x="154" y="318" text-anchor="middle" font-size="13" font-weight="700" fill="#1E4B5A">fact_nodes / fact_edges</text>
+  <text x="154" y="336" text-anchor="middle" font-size="11.5" fill="#46585F">L1 / L2 / L3 三层证据权重</text>
+
+  <rect x="64" y="362" width="180" height="56" rx="8" fill="#FDF3EE" stroke="#E4B8A2"/>
+  <text x="154" y="385" text-anchor="middle" font-size="12.5" font-weight="700" fill="#8C3E1B">隔离过滤门禁</text>
+  <text x="154" y="405" text-anchor="middle" font-size="11.2" fill="#8C3E1B">is_quarantined() 自动跳过</text>
+
+  <!-- Bridge -->
+  <rect x="304" y="198" width="150" height="150" rx="12" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.8"/>
+  <text x="379" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1F5647">RelateGraphBridge</text>
+  <text x="379" y="253" text-anchor="middle" font-size="11.5" fill="#46585F">sync_from_storage()</text>
+  <line x1="324" y1="268" x2="434" y2="268" stroke="#D9D5CB"/>
+  <text x="379" y="290" text-anchor="middle" font-size="11.5" fill="#1B2B33">Entity 节点去重</text>
+  <text x="379" y="310" text-anchor="middle" font-size="11.5" fill="#1B2B33">RELATES 有向加权边</text>
+  <text x="379" y="330" text-anchor="middle" font-size="11" fill="#2F7A66">事务提交返回 bookmark</text>
+
+  <!-- Layer 2: contrib/graph_relate -->
+  <rect x="494" y="108" width="320" height="330" rx="12" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.8"/>
+  <rect x="494" y="108" width="320" height="40" rx="12" fill="#1E4B5A"/>
+  <rect x="494" y="132" width="320" height="16" fill="#1E4B5A"/>
+  <text x="654" y="133" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">2. contrib/graph_relate 五件套</text>
+
+  <rect x="514" y="166" width="280" height="62" rx="8" fill="#EFF7F4" stroke="#A9D1C3"/>
+  <text x="654" y="189" text-anchor="middle" font-size="13" font-weight="700" fill="#1F5647">IndexAmRoutine: idx:graph_relate</text>
+  <text x="654" y="209" text-anchor="middle" font-size="11.5" fill="#46585F">OpStrategy::GraphHop (1..2 跳 openCypher) + aminsert/vacuum</text>
+
+  <rect x="514" y="242" width="280" height="84" rx="8" fill="#EEF4F6" stroke="#B7CDD4"/>
+  <text x="654" y="264" text-anchor="middle" font-size="13" font-weight="700" fill="#1E4B5A">3 个只读 ProcRoutine (L0Observe)</text>
+  <text x="528" y="286" font-size="11.5" fill="#1B2B33">• ext_graph_relate_status (库探测/节点边数)</text>
+  <text x="528" y="304" font-size="11.5" fill="#1B2B33">• ext_graph_relate_query  (只读护栏 Cypher)</text>
+  <text x="528" y="320" font-size="11.5" fill="#1B2B33">• ext_graph_relate_impact (多跳爆炸半径)</text>
+
+  <rect x="514" y="340" width="280" height="80" rx="8" fill="#FDF3EE" stroke="#E4B8A2"/>
+  <text x="654" y="363" text-anchor="middle" font-size="12.5" font-weight="700" fill="#8C3E1B">动态 FFI 边界 (dlopen + dlsym)</text>
+  <text x="654" y="384" text-anchor="middle" font-size="11.5" fill="#46585F">候选探测: 显式 → RELATE_LIB → /usr/local/lib</text>
+  <text x="654" y="403" text-anchor="middle" font-size="11.5" fill="#8C3E1B">禁止调用方覆写 db_path / lib_path (P0-01)</text>
+
+  <!-- Layer 3: Consumers -->
+  <rect x="854" y="108" width="222" height="330" rx="12" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.5"/>
+  <rect x="854" y="108" width="222" height="40" rx="12" fill="#2F7A66"/>
+  <rect x="854" y="132" width="222" height="16" fill="#2F7A66"/>
+  <text x="965" y="133" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">3. 三端消费与微观下钻</text>
+
+  <rect x="874" y="168" width="182" height="58" rx="8" fill="#F2F6F7" stroke="#CBD8DC"/>
+  <text x="965" y="191" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1B2B33">CLI</text>
+  <text x="965" y="211" text-anchor="middle" font-size="11" fill="#46585F">links relate-status / sync / query</text>
+
+  <rect x="874" y="240" width="182" height="58" rx="8" fill="#F2F6F7" stroke="#CBD8DC"/>
+  <text x="965" y="263" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1B2B33">REST / Parity 路由</text>
+  <text x="965" y="283" text-anchor="middle" font-size="11" fill="#46585F">/api/v1/graph/relate/*</text>
+
+  <rect x="874" y="312" width="182" height="54" rx="8" fill="#F2F6F7" stroke="#CBD8DC"/>
+  <text x="965" y="335" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1B2B33">ImpactAnalyzer</text>
+  <text x="965" y="353" text-anchor="middle" font-size="11" fill="#46585F">优先 Relate，不可用回退 BFS</text>
+
+  <rect x="874" y="378" width="182" height="44" rx="8" fill="#EFF7F4" stroke="#A9D1C3"/>
+  <text x="965" y="398" text-anchor="middle" font-size="12" font-weight="700" fill="#1F5647">CodeGraph 联动下钻</text>
+  <text x="965" y="414" text-anchor="middle" font-size="10.8" fill="#46585F">.codegraph/codegraph.db 符号级</text>
+
+  <!-- Arrows -->
+  <line x1="264" y1="273" x2="300" y2="273" stroke="#2F7A66" stroke-width="2.2" marker-end="url(#arrow-emerald)"/>
+  <line x1="454" y1="273" x2="490" y2="273" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+  <line x1="814" y1="205" x2="850" y2="205" stroke="#245A6B" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <line x1="814" y1="275" x2="850" y2="275" stroke="#245A6B" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <line x1="814" y1="340" x2="850" y2="340" stroke="#2F7A66" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+
+  <!-- Footer bar -->
+  <rect x="44" y="468" width="1032" height="58" rx="10" fill="#FFFFFF" stroke="#D9D5CB"/>
+  <text x="68" y="493" font-size="12.5" font-weight="700" fill="#1E4B5A">设计底线：</text>
+  <text x="142" y="493" font-size="12.5" fill="#46585F">① 微内核 kernel/ 0 业务词污染，不静态链接任何外部图库； ② 关系库始终是唯一真相源，graph.rl 可随时由 relate-sync 重建；</text>
+  <text x="142" y="513" font-size="12.5" fill="#46585F">③ librelate_ffi.so (ABI v2) 缺失、图库未初始化或超时异常时，业务调用零中断自动退回 SQLite / PG。</text>
+</svg>

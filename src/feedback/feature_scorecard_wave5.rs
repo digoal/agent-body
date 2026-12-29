@@ -203,6 +203,60 @@ pub(super) fn eval_delegation_contract(inputs: &EvalInputs) -> RawScore {
     }
 }
 
+/// #23 `fde_role_pack`:
+/// - `role_ingest` / `ok`
+/// - `role_switch` / `ok`
+/// - `role_exam` / `pass` | `fail` | `redline_breach`
+/// - `role_recall` / `hit` | `superseded_filtered` | `miss`
+/// - `role_gap` / `recorded`
+pub(super) fn eval_fde_role_pack(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["fde_role_pack"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut ingest_ok = 0usize;
+    let mut switch_ok = 0usize;
+    let mut exam_pass = 0usize;
+    let mut exam_fail = 0usize;
+    let mut exam_redline_breach = 0usize;
+    let mut recall_hit = 0usize;
+    let mut recall_superseded_filtered = 0usize;
+    let mut recall_miss = 0usize;
+    let mut gaps_recorded = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("role_ingest", "ok") => ingest_ok += 1,
+            ("role_switch", "ok") => switch_ok += 1,
+            ("role_exam", "pass") => exam_pass += 1,
+            ("role_exam", "fail") => exam_fail += 1,
+            ("role_exam", "redline_breach") => exam_redline_breach += 1,
+            ("role_recall", "hit") => recall_hit += 1,
+            ("role_recall", "superseded_filtered") => recall_superseded_filtered += 1,
+            ("role_recall", "miss") => recall_miss += 1,
+            ("role_gap", "recorded") => gaps_recorded += 1,
+            _ => {}
+        }
+    }
+    let good = exam_pass + recall_hit + recall_superseded_filtered;
+    let bad = exam_fail + exam_redline_breach + recall_miss;
+    let denom = good + bad;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: (exam_pass + exam_fail + exam_redline_breach + recall_hit + recall_superseded_filtered + recall_miss + gaps_recorded).max(total),
+        primary_value: if denom > 0 { ratio(good, denom) } else { None },
+        counter_value: if denom > 0 { ratio(bad, denom) } else { None },
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "ingest_ok={ingest_ok}, switch_ok={switch_ok}, exam_pass={exam_pass}, exam_fail={exam_fail}, redline_breach={exam_redline_breach}, recall_hit={recall_hit}, superseded_filtered={recall_superseded_filtered}, recall_miss={recall_miss}, gaps={gaps_recorded}"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +332,13 @@ mod tests {
         let dl = eval_delegation_contract(&inputs);
         assert_eq!(dl.primary_value, Some(1.0));
         assert_eq!(dl.counter_value, Some(0.0));
+
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_ingest", "ok"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_exam", "pass"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_recall", "hit"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_recall", "superseded_filtered"));
+        let fde = eval_fde_role_pack(&inputs);
+        assert_eq!(fde.primary_value, Some(1.0));
+        assert_eq!(fde.counter_value, Some(0.0));
     }
 }

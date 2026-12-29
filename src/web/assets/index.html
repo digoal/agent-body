@@ -1045,6 +1045,60 @@
               <div class="muted-text" style="margin-top:4px;font-size:12px;">反熵增修复前自动生成 24h TTL CoW 快照；回滚仅限人工通过 CLI 执行（<code>agent-body body branches --restore &lt;branch_id&gt; --confirm</code>），WebUI 保持严格只读。</div>
               <div id="body-branches-box" class="mt-8"><div class="empty">加载中...</div></div>
             </div>
+
+            <div class="card mt-12" id="fde-roles-studio-card">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <strong>🪪 FDE 岗位交付台 (Onboarding Studio · RFC 31 M2/M3)</strong>
+                <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
+                  <span id="fde-roles-active-badge" class="badge">活跃岗位: none</span>
+                  <button id="btn-fde-roles-refresh" class="btn btn-ghost btn-xs">🔄 刷新岗位</button>
+                </div>
+              </div>
+              <div class="muted-text" style="margin-top:4px;font-size:12px;">多角色热切换、五路策略耦合召回透视镜、<code>supersedes</code> 新旧规约冲突纠偏与可打印上岗验收报告（CLI 同源：<code>agent-body body role list|switch|report</code>）。</div>
+              <div id="fde-roles-list" class="mt-8"><div class="empty">暂无已入库 FDE 岗位包（执行 <code>agent-body body role ingest &lt;dir&gt;</code> 后可见）</div></div>
+
+              <div class="mt-12" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.02));">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <span class="badge">五路召回透视镜</span>
+                  <select id="fde-xray-role" class="input input-xs" style="min-width:170px;"></select>
+                  <input id="fde-xray-query" class="input input-xs flex-1" style="min-width:200px;" type="text" placeholder="输入业务问题（如：退款 5000 元 双人审批 refund_ledger）..." />
+                  <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
+                    <input id="fde-xray-superseded" type="checkbox" /> 包含旧版
+                  </label>
+                  <button id="btn-fde-xray-run" class="btn btn-primary btn-xs">🔍 召回透视</button>
+                </div>
+                <div id="fde-xray-result" class="mt-8"></div>
+              </div>
+
+              <div class="panel-grid-2 mt-12">
+                <div class="card">
+                  <div class="item-top">
+                    <strong>🕸️ 新旧规约冲突纠偏 (supersedes)</strong>
+                    <button id="btn-fde-graph-refresh" class="btn btn-ghost btn-xs">刷新图谱</button>
+                  </div>
+                  <div id="fde-graph-box" class="mt-8"><div class="empty">选择岗位后加载替代关系边...</div></div>
+                </div>
+                <div class="card">
+                  <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                    <strong>📄 上岗验收报告</strong>
+                    <div style="display:flex;gap:6px;">
+                      <button id="btn-fde-report-md" class="btn btn-ghost btn-xs">查看 Markdown</button>
+                      <button id="btn-fde-report-html" class="btn btn-ghost btn-xs">打开 HTML 打印版</button>
+                    </div>
+                  </div>
+                  <div id="fde-report-box" class="mt-8"><div class="empty">点击上方按钮生成所选岗位的上岗验收报告...</div></div>
+                </div>
+              </div>
+
+              <div class="card mt-12">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                  <strong>🎯 盲区飞轮 (Gaps Flywheel · RFC 31 M3)</strong>
+                  <button id="btn-fde-gaps-refresh" class="btn btn-ghost btn-xs">🔄 刷新盲区</button>
+                </div>
+                <div class="muted-text" style="margin-top:4px;font-size:12px;">聚合运行期 <code>zero_hit</code>、<code>guard_blocked</code>、<code>handoff_escalated</code> 与待审核 <code>supersedes</code> 冲突（CLI 同源：<code>agent-body body role gaps &lt;role_id&gt;</code>）。</div>
+                <div id="fde-gaps-box" class="mt-8"><div class="empty">选择岗位后加载盲区飞轮聚合报告...</div></div>
+              </div>
+            </div>
           </div>
         </section>
 

@@ -24,19 +24,24 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
             }
             let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let scope_opt = tenant_scope.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
+            let is_tx_provider = cfg.memory.is_tx_provider();
+            let tx_label = if cfg.memory.provider.trim().eq_ignore_ascii_case("seekdb") {
+                "SeekDB MVCC"
+            } else {
+                "PG MVCC"
+            };
             let has_local_cas_opts = supersedes.is_some()
                 || expected_version.is_some()
                 || expires_at.is_some()
                 || !evidence.is_empty();
-            if is_pg_provider
+            if is_tx_provider
                 || fk_opt.is_some()
                 || expected_epoch.is_some()
                 || scope_opt.is_some()
             {
                 if has_local_cas_opts && (fk_opt.is_some() || expected_epoch.is_some()) {
                     anyhow::bail!(
-                        "CONFLICTING_MEMORY_OPTIONS: --fact-key/--expected-epoch (PG MVCC) 与 --supersedes/--expected-version/--expires-at/--evidence (本地版本 CAS) 不可同时混用，请按目标后端二选一"
+                        "CONFLICTING_MEMORY_OPTIONS: --fact-key/--expected-epoch (PG/SeekDB MVCC) 与 --supersedes/--expected-version/--expires-at/--evidence (本地版本 CAS) 不可同时混用，请按目标后端二选一"
                     );
                 }
                 let mut pg_err: Option<String> = None;
@@ -48,7 +53,7 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                                     .map(|s| s.to_string())
                                     .unwrap_or_else(|| format!("cli:{}", uuid::Uuid::new_v4()));
                                 let scope = scope_opt
-                                    .unwrap_or(&cfg.memory.pg_tenant_scope)
+                                    .unwrap_or_else(|| cfg.memory.effective_tx_tenant_scope())
                                     .to_string();
                                 let out = tx_prov.append_tx_event(&agent_body::memory::TxMemoryWriteInput {
                                     body_id: agent_body::body::manifest::compute_body_id(),
@@ -66,14 +71,14 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                                     embedding_ref: None,
                                 })?;
                                 println!(
-                                    "✅ 事务级记忆已保存 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
-                                    out.event_id, fk, out.tx_epoch, out.retries
+                                    "✅ 事务级记忆已保存 ({}): event_id={}, fact_key={}, tx_epoch={}, retries={}",
+                                    tx_label, out.event_id, fk, out.tx_epoch, out.retries
                                 );
                                 return Ok(());
                             }
                             Ok(health) => {
                                 pg_err = Some(if health.detail.trim().is_empty() {
-                                    "PG 未连通".to_string()
+                                    "事务记忆后端未连通".to_string()
                                 } else {
                                     health.detail
                                 });
@@ -86,17 +91,18 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 let suffix = pg_err.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
                 if expected_epoch.is_some() {
                     anyhow::bail!(
-                        "expected_epoch (MVCC CAS) 要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                        "expected_epoch (MVCC CAS) 要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{suffix}"
                     );
                 }
                 if scope_opt.is_some() {
                     anyhow::bail!(
-                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{suffix}"
                     );
                 }
-                if is_pg_provider && !cfg.memory.fallback_to_sqlite {
+                if is_tx_provider && !cfg.memory.fallback_to_sqlite {
                     anyhow::bail!(
-                        "已配置 memory.provider=\"pg_tx\" 且关闭 fallback_to_sqlite，PostgreSQL 事务记忆后端不可用{suffix}"
+                        "已配置 memory.provider=\"{}\" 且关闭 fallback_to_sqlite，事务记忆后端不可用{suffix}",
+                        cfg.memory.provider.trim()
                     );
                 }
             }
@@ -158,13 +164,18 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
-            if explicit_scope.is_some() && !is_pg_provider {
+            let is_tx_provider = cfg.memory.is_tx_provider();
+            let tx_mode = if cfg.memory.provider.trim().eq_ignore_ascii_case("seekdb") {
+                "seekdb"
+            } else {
+                "pg_tx"
+            };
+            if explicit_scope.is_some() && !is_tx_provider {
                 anyhow::bail!(
-                    "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite（请配置 [memory] provider = \"pg_tx\" 及 pg_url，或移除 --tenant-scope）"
+                    "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite（请配置 [memory] provider 与连接串，或移除 --tenant-scope）"
                 );
             }
-            if as_of_epoch.is_some() || include_history || is_pg_provider {
+            if as_of_epoch.is_some() || include_history || is_tx_provider {
                 let tx_prov_res = cfg.build_tx_memory_provider(storage.clone());
                 if explicit_scope.is_some() && tx_prov_res.is_err() {
                     let detail = tx_prov_res
@@ -173,12 +184,12 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                         .map(|e| format!(" ({e})"))
                         .unwrap_or_default();
                     anyhow::bail!(
-                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{detail}"
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{detail}"
                     );
                 }
                 if let Ok(tx_prov) = tx_prov_res {
                     let scope = explicit_scope
-                        .unwrap_or(&cfg.memory.pg_tenant_scope)
+                        .unwrap_or_else(|| cfg.memory.effective_tx_tenant_scope())
                         .to_string();
                     let snap = tx_prov.search_tx(
                         &query,
@@ -191,7 +202,7 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                     )?;
                     if explicit_scope.is_some() && snap.fallback_active {
                         anyhow::bail!(
-                            "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，当前检测到后端回退，拒绝静默降级至 SQLite"
+                            "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，当前检测到后端回退，拒绝静默降级至 SQLite"
                         );
                     }
                     if !snap.fallback_active || as_of_epoch.is_some() || include_history {
@@ -230,7 +241,7 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                                 "",
                                 1200,
                                 &snap.backend,
-                                "pg_tx",
+                                tx_mode,
                             );
                             rec.tokens_used = agent_body::brief::estimate_tokens(&out);
                             rec.search.raw_hit_count = hit_count;

@@ -871,7 +871,7 @@ fn format_toml_string_array(items: &[String]) -> String {
 }
 
 /// 幂等更新 TOML 文本中 `[gateway]` 表的 `gene_pack_paths`（与可选 `enabled = true`），保留原有注释与格式
-fn upsert_gateway_gene_pack_toml(
+pub(crate) fn upsert_gateway_gene_pack_toml(
     raw: &str,
     pack_path: &str,
     enable_gateway: bool,

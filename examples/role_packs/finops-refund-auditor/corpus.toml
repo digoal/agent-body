@@ -1,0 +1,62 @@
+schema_version = "agent-body.role-corpus.v1"
+
+[[sources]]
+id = "finops-jd"
+slot = "role_jd"
+path = "docs/jd.md"
+security_level = "internal"
+authority_rank = 75
+effective_date = "2026-01-01"
+chunking = "heading"
+tags = ["jd", "finops"]
+
+[[sources]]
+id = "finops-policy"
+slot = "handbook"
+path = "docs/finops_policy.md"
+security_level = "internal"
+authority_rank = 90
+effective_date = "2026-01-01"
+chunking = "heading"
+tags = ["policy", "compliance"]
+
+[[sources]]
+id = "payout-ledger-ddl"
+slot = "data_schema"
+path = "schema/payout_ledger.sql"
+security_level = "confidential"
+authority_rank = 95
+effective_date = "2026-01-01"
+chunking = "sql_ddl"
+tags = ["schema", "ddl", "finops"]
+
+[[sources]]
+id = "payout-audit-api"
+slot = "system_api"
+path = "api/payout_audit_openapi.yaml"
+security_level = "internal"
+authority_rank = 92
+effective_date = "2026-01-01"
+chunking = "openapi"
+tags = ["api", "openapi", "payout"]
+
+[[sources]]
+id = "payout-audit-v1"
+slot = "sop_runbook"
+path = "sops/payout-audit-v1.md"
+security_level = "internal"
+authority_rank = 60
+effective_date = "2025-02-01"
+chunking = "heading"
+tags = ["sop", "payout", "legacy"]
+
+[[sources]]
+id = "payout-audit-v2"
+slot = "sop_runbook"
+path = "sops/payout-audit-v2.md"
+security_level = "internal"
+authority_rank = 98
+effective_date = "2026-01-01"
+supersedes = "payout-audit-v1"
+chunking = "heading"
+tags = ["sop", "payout", "active"]

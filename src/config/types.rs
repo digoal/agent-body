@@ -60,6 +60,26 @@ pub struct MemoryConfig {
     #[serde(default = "default_true_flag")]
     pub fallback_to_sqlite: bool,
 
+    /// OceanBase SeekDB 连接串 (`mysql://user:pass@host:2881/db`，留空回退 `AGENT_BODY_MEMORY_SEEKDB_URL`)
+    #[serde(default)]
+    pub seekdb_url: Option<String>,
+
+    /// OceanBase SeekDB 连接池大小 (1..=64，默认 8)
+    #[serde(default = "default_memory_pg_pool_size")]
+    pub seekdb_pool_size: usize,
+
+    /// OceanBase SeekDB 租户/项目隔离域 (默认 "default")
+    #[serde(default = "default_memory_tenant_scope")]
+    pub seekdb_tenant_scope: String,
+
+    /// OceanBase SeekDB 原生 `VECTOR(dim)` 维度（`0` 表示仅全文检索；推荐 64/384/768/1024）
+    #[serde(default)]
+    pub seekdb_vector_dim: usize,
+
+    /// OceanBase SeekDB Hybrid Search 向量路权重 (`0.0..=1.0`，默认 `0.5`)
+    #[serde(default = "default_memory_seekdb_hybrid_alpha")]
+    pub seekdb_hybrid_alpha: f32,
+
     /// Phase 77: 是否在 L1_AUTONOMIC 空闲窗口期启用睡眠整理 (`SleepTimeCompactor`)
     #[serde(default = "default_true_flag")]
     pub sleep_compaction_enabled: bool,
@@ -124,17 +144,70 @@ pub struct MemoryConfig {
 }
 
 impl MemoryConfig {
+    /// 当前是否配置了具备多租户与双时态 MVCC 能力的外部事务记忆后端 (`pg_tx` 或 `seekdb`)
+    pub fn is_tx_provider(&self) -> bool {
+        let p = self.provider.trim();
+        p.eq_ignore_ascii_case("pg_tx") || p.eq_ignore_ascii_case("seekdb")
+    }
+
+    /// 返回当前活跃事务后端对应的默认租户作用域
+    pub fn effective_tx_tenant_scope(&self) -> &str {
+        if self.provider.trim().eq_ignore_ascii_case("seekdb") {
+            self.seekdb_tenant_scope.as_str()
+        } else {
+            self.pg_tenant_scope.as_str()
+        }
+    }
+
     /// 校验长期记忆引擎、空闲睡眠整理与 Phase 78 快权重门禁配置参数
     pub fn validate(&self, storage_pg_url: Option<&str>) -> anyhow::Result<()> {
         match self.provider.trim() {
-            "builtin" | "pg_tx" | "powercontext" | "mem0" | "letta" => {}
+            "builtin" | "pg_tx" | "seekdb" | "powercontext" | "mem0" | "letta" => {}
             other => anyhow::bail!(
-                "未知 memory.provider: '{}'，仅支持 'builtin' / 'pg_tx' / 'powercontext' / 'mem0' / 'letta'",
+                "未知 memory.provider: '{}'，仅支持 'builtin' / 'pg_tx' / 'seekdb' / 'powercontext' / 'mem0' / 'letta'",
                 other
             ),
         }
         if self.pg_pool_size == 0 || self.pg_pool_size > 64 {
             anyhow::bail!("memory.pg_pool_size ({}) 必须位于 1..=64 之间", self.pg_pool_size);
+        }
+        if self.seekdb_pool_size == 0 || self.seekdb_pool_size > 64 {
+            anyhow::bail!(
+                "memory.seekdb_pool_size ({}) 必须位于 1..=64 之间",
+                self.seekdb_pool_size
+            );
+        }
+        if self.seekdb_vector_dim > 4096 {
+            anyhow::bail!(
+                "memory.seekdb_vector_dim ({}) 不能超过 4096",
+                self.seekdb_vector_dim
+            );
+        }
+        if !self.seekdb_hybrid_alpha.is_finite()
+            || !(0.0..=1.0).contains(&self.seekdb_hybrid_alpha)
+        {
+            anyhow::bail!(
+                "memory.seekdb_hybrid_alpha ({}) 必须位于 0.0..=1.0 之间",
+                self.seekdb_hybrid_alpha
+            );
+        }
+        if self.provider.trim() == "seekdb"
+            && !self.fallback_to_sqlite
+            && self
+                .seekdb_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+            && std::env::var("AGENT_BODY_MEMORY_SEEKDB_URL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .is_none()
+        {
+            anyhow::bail!(
+                "当 memory.provider='seekdb' 且关闭 fallback_to_sqlite 时，必须配置 memory.seekdb_url 或 AGENT_BODY_MEMORY_SEEKDB_URL"
+            );
         }
         match self.vector_backend.trim().to_ascii_lowercase().as_str() {
             "none" | "pgvector" | "pg_vectorsearch" | "external_lsm" => {}
@@ -779,195 +852,4 @@ pub struct PlacementConfig {
 
     #[serde(default = "default_security_level")]
     pub default_security_level: String,
-}
-
-/// MCP Gateway 单个上游第三方 MCP 服务配置 (`[[gateway.upstreams]]`, RFC 24 / v1.4 B2)
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GatewayUpstreamConfig {
-    pub name: String,
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub trusted_sha256: String,
-    #[serde(default)]
-    pub env: std::collections::BTreeMap<String, String>,
-}
-
-/// MCP Gateway 边界秘密绑定配置 (`[[gateway.secret_bindings]]`，零明文：仅绑定环境变量名与允许域名/请求头)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct GatewaySecretBindingConfig {
-    pub key: String,
-    pub env_var: String,
-    #[serde(default)]
-    pub allowed_domains: Vec<String>,
-    #[serde(default)]
-    pub allowed_headers: Vec<String>,
-}
-
-/// MCP Gateway 聚合代理配置 (`[gateway]`, RFC 24 / v1.4 B2)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GatewayConfig {
-    #[serde(default)]
-    pub enabled: bool,
-
-    #[serde(default = "default_gateway_profile")]
-    pub profile: String,
-
-    #[serde(default = "default_gateway_pin_policy")]
-    pub pin_policy: String,
-
-    #[serde(default = "default_gateway_timeout_ms")]
-    pub timeout_ms: u64,
-
-    #[serde(default = "default_gateway_distill_max_lines")]
-    pub distill_max_lines: usize,
-
-    #[serde(default = "default_gateway_distill_max_bytes")]
-    pub distill_max_bytes: usize,
-
-    #[serde(default)]
-    pub upstreams: Vec<GatewayUpstreamConfig>,
-
-    #[serde(default)]
-    pub secret_bindings: Vec<GatewaySecretBindingConfig>,
-
-    /// 挂载的零编译四槽位领域基因包路径列表 (`gene_pack.toml` · RFC 27)
-    #[serde(default)]
-    pub gene_pack_paths: Vec<String>,
-}
-
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            profile: default_gateway_profile(),
-            pin_policy: default_gateway_pin_policy(),
-            timeout_ms: default_gateway_timeout_ms(),
-            distill_max_lines: default_gateway_distill_max_lines(),
-            distill_max_bytes: default_gateway_distill_max_bytes(),
-            upstreams: Vec::new(),
-            secret_bindings: Vec::new(),
-            gene_pack_paths: Vec::new(),
-        }
-    }
-}
-
-impl GatewayConfig {
-    /// 校验 MCP Gateway 档位、钉扎策略、超时与上游命名空间配置
-    pub fn validate(&self) -> anyhow::Result<()> {
-        match self.profile.trim().to_ascii_lowercase().as_str() {
-            "minimal" | "core" | "full" | "all" => {}
-            other => anyhow::bail!(
-                "未知 gateway.profile: '{}'，仅支持 'minimal' / 'core' / 'full' / 'all'",
-                other
-            ),
-        }
-        match self.pin_policy.trim().to_ascii_lowercase().as_str() {
-            "fail_closed" | "warn" => {}
-            other => anyhow::bail!(
-                "未知 gateway.pin_policy: '{}'，仅支持 'fail_closed' / 'warn'",
-                other
-            ),
-        }
-        if self.timeout_ms < 100 || self.timeout_ms > 120_000 {
-            anyhow::bail!(
-                "gateway.timeout_ms ({}) 必须位于 100..=120000 之间",
-                self.timeout_ms
-            );
-        }
-        if self.distill_max_lines < 12 || self.distill_max_lines > 5000 {
-            anyhow::bail!(
-                "gateway.distill_max_lines ({}) 必须位于 12..=5000 之间",
-                self.distill_max_lines
-            );
-        }
-        if self.distill_max_bytes < 512 || self.distill_max_bytes > 1_048_576 {
-            anyhow::bail!(
-                "gateway.distill_max_bytes ({}) 必须位于 512..=1048576 之间",
-                self.distill_max_bytes
-            );
-        }
-        let mut seen_names = std::collections::BTreeSet::new();
-        for upstream in &self.upstreams {
-            let name = upstream.name.trim();
-            if name.is_empty() {
-                anyhow::bail!("gateway.upstreams[].name 不能为空");
-            }
-            if name.contains("__") {
-                anyhow::bail!(
-                    "gateway.upstreams[].name '{}' 不能包含命名空间分隔符 '__'",
-                    name
-                );
-            }
-            if !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            {
-                anyhow::bail!(
-                    "gateway.upstreams[].name '{}' 仅允许 ASCII 字母、数字、'_' 与 '-'",
-                    name
-                );
-            }
-            if !seen_names.insert(name.to_string()) {
-                anyhow::bail!("gateway.upstreams[].name '{}' 存在重复定义", name);
-            }
-            if upstream.command.trim().is_empty() {
-                anyhow::bail!(
-                    "gateway.upstreams['{}'].command 不能为空",
-                    name
-                );
-            }
-            let pin = upstream.trusted_sha256.trim();
-            if !pin.is_empty() && (pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit())) {
-                anyhow::bail!(
-                    "gateway.upstreams['{}'].trusted_sha256 必须为空或 64 位十六进制 SHA-256 摘要",
-                    name
-                );
-            }
-        }
-        let mut seen_secret_keys = std::collections::BTreeSet::new();
-        let mut check_vault = crate::body::ifc_vault::BoundarySecretVault::new();
-        for binding in &self.secret_bindings {
-            let key = binding.key.trim();
-            if !seen_secret_keys.insert(key.to_string()) {
-                anyhow::bail!("gateway.secret_bindings[].key '{}' 存在重复定义", key);
-            }
-            let env_var = binding.env_var.trim();
-            let valid_env_name = !env_var.is_empty()
-                && env_var
-                    .bytes()
-                    .next()
-                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-                && env_var
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if !valid_env_name {
-                anyhow::bail!(
-                    "gateway.secret_bindings['{}'].env_var '{}' 必须是合法的环境变量名（禁止填入明文密钥）",
-                    key,
-                    env_var
-                );
-            }
-            check_vault
-                .register(crate::body::ifc_vault::SecretBinding::from_env(
-                    key,
-                    binding.allowed_domains.clone(),
-                    binding.allowed_headers.clone(),
-                    env_var,
-                ))
-                .map_err(|e| anyhow::anyhow!("gateway.secret_bindings['{}'] 校验失败: {}", key, e))?;
-        }
-        let mut seen_pack_paths = std::collections::BTreeSet::new();
-        for raw_path in &self.gene_pack_paths {
-            let trimmed = raw_path.trim();
-            if trimmed.is_empty() {
-                anyhow::bail!("gateway.gene_pack_paths[] 不能为空字符串");
-            }
-            if !seen_pack_paths.insert(trimmed.to_string()) {
-                anyhow::bail!("gateway.gene_pack_paths[] '{}' 存在重复配置", trimmed);
-            }
-        }
-        Ok(())
-    }
 }

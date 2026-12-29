@@ -21,11 +21,13 @@ pub mod letta;
 pub mod mem0;
 pub mod pg_tx;
 pub mod powercontext;
+pub mod seekdb;
 
 pub use letta::LettaAdapter;
 pub use mem0::Mem0Adapter;
 pub use pg_tx::{PgTxAdapterConfig, PgTxMemoryAdapter};
 pub use powercontext::PowerContextAdapter;
+pub use seekdb::{SeekDbAdapterConfig, SeekDbMemoryAdapter};
 
 use anyhow::{anyhow, Result};
 use std::sync::Arc;
@@ -43,6 +45,12 @@ pub struct AdapterConfig {
     pub pg_tenant_scope: String,
     pub vector_backend: String,
     pub fallback_to_sqlite: bool,
+    // OceanBase SeekDB 事务 + 单引擎混合检索记忆 (contrib/mem_seekdb)
+    pub seekdb_url: String,
+    pub seekdb_pool_size: usize,
+    pub seekdb_tenant_scope: String,
+    pub seekdb_vector_dim: usize,
+    pub seekdb_hybrid_alpha: f32,
     // PowerContext
     pub powercontext_url: String,
     pub powercontext_scope_id: String,
@@ -67,6 +75,15 @@ impl AdapterConfig {
         }
         if self.vector_backend.is_empty() {
             self.vector_backend = "none".to_string();
+        }
+        if self.seekdb_pool_size == 0 {
+            self.seekdb_pool_size = 8;
+        }
+        if self.seekdb_tenant_scope.is_empty() {
+            self.seekdb_tenant_scope = "default".to_string();
+        }
+        if !self.seekdb_hybrid_alpha.is_finite() || self.seekdb_hybrid_alpha <= 0.0 {
+            self.seekdb_hybrid_alpha = 0.5;
         }
         if self.powercontext_url.is_empty() {
             self.powercontext_url = "http://127.0.0.1:8000".to_string();
@@ -93,12 +110,28 @@ impl AdapterConfig {
 pub struct MemoryFactory;
 
 impl MemoryFactory {
-    /// 构建支持双时态 MVCC 事务契约的 `TxMemoryProvider`（用于 `pg_tx` 模式及双时态查询）
-    pub fn create_tx(
+    /// 根据 provider 构建支持双时态 MVCC 事务契约的 `TxMemoryProvider`（支持 `pg_tx` / `seekdb`）
+    pub fn create_tx_for(
+        provider: &str,
         config: &AdapterConfig,
         storage: Storage,
     ) -> Result<Arc<dyn TxMemoryProvider>> {
         let cfg = config.clone().with_defaults();
+        if provider.trim().eq_ignore_ascii_case("seekdb") {
+            let adapter = SeekDbMemoryAdapter::connect_or_fallback(
+                SeekDbAdapterConfig {
+                    seekdb_url: cfg.seekdb_url,
+                    pool_size: cfg.seekdb_pool_size,
+                    tenant_scope: cfg.seekdb_tenant_scope,
+                    vector_dim: cfg.seekdb_vector_dim,
+                    hybrid_alpha: cfg.seekdb_hybrid_alpha,
+                    fallback_to_sqlite: cfg.fallback_to_sqlite,
+                    mirror_writes_to_sqlite: true,
+                },
+                storage,
+            )?;
+            return Ok(Arc::new(adapter));
+        }
         let adapter = PgTxMemoryAdapter::connect_or_fallback(
             PgTxAdapterConfig {
                 pg_url: cfg.pg_url,
@@ -113,9 +146,17 @@ impl MemoryFactory {
         Ok(Arc::new(adapter))
     }
 
+    /// 构建支持双时态 MVCC 事务契约的 `TxMemoryProvider`（用于 `pg_tx` 模式及双时态查询）
+    pub fn create_tx(
+        config: &AdapterConfig,
+        storage: Storage,
+    ) -> Result<Arc<dyn TxMemoryProvider>> {
+        Self::create_tx_for("pg_tx", config, storage)
+    }
+
     /// 根据 provider 名称与配置创建适配器
     ///
-    /// - `provider`: "builtin" | "pg_tx" | "powercontext" | "mem0" | "letta"
+    /// - `provider`: "builtin" | "pg_tx" | "seekdb" | "powercontext" | "mem0" | "letta"
     /// - `config`: 适配器配置（从 config.toml 解析）
     /// - `storage`: 内置引擎所需的 Storage 实例（供降级使用）
     pub fn create(
@@ -137,6 +178,21 @@ impl MemoryFactory {
                         pool_size: cfg.pg_pool_size,
                         tenant_scope: cfg.pg_tenant_scope,
                         vector_backend: cfg.vector_backend,
+                        fallback_to_sqlite: cfg.fallback_to_sqlite,
+                        mirror_writes_to_sqlite: true,
+                    },
+                    storage,
+                )?;
+                Ok(Arc::new(adapter))
+            }
+            "seekdb" => {
+                let adapter = SeekDbMemoryAdapter::connect_or_fallback(
+                    SeekDbAdapterConfig {
+                        seekdb_url: cfg.seekdb_url,
+                        pool_size: cfg.seekdb_pool_size,
+                        tenant_scope: cfg.seekdb_tenant_scope,
+                        vector_dim: cfg.seekdb_vector_dim,
+                        hybrid_alpha: cfg.seekdb_hybrid_alpha,
                         fallback_to_sqlite: cfg.fallback_to_sqlite,
                         mirror_writes_to_sqlite: true,
                     },
@@ -182,7 +238,7 @@ impl MemoryFactory {
                 }
             }
             unknown => Err(anyhow!(
-                "未知的记忆提供者: '{}'. 支持: builtin | pg_tx | powercontext | mem0 | letta",
+                "未知的记忆提供者: '{}'. 支持: builtin | pg_tx | seekdb | powercontext | mem0 | letta",
                 unknown
             )),
         }
