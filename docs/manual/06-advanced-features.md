@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.4.3`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）、**M0–M4 终局控制面与记忆品质治理**，以及 **RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）**。
+> **章节目标**: 详细介绍 Agent Body (`v1.5.1`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）、**M0–M4 终局控制面与记忆品质治理**，以及 **RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）**。
 
 ---
 
@@ -169,7 +169,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   fast_weight_enabled = false
   fast_weight_runtime_url = ""    # 外部 In-Place TTT / Atlas / SCoL JSON-RPC 服务地址
   ```
-- **三端一致操作（43 工具零膨胀）**：
+- **三端一致操作（47 工具，RFC 28 领域拆分后零额外膨胀）**：
   - 写入双时态逻辑键与 CAS 校验：`agent-body memory add -c "主库迁移至 5433" --fact-key "deploy:pg_port" --evidence-tier L1_EXPLICIT --expected-epoch 12`（`body_memory_add`）；零新表轻量修订链与 CAS 写保护：`--supersedes <ID> --expected-version <N> --evidence <REF>`（写入 `rev:v<N>` 与 `evidence:<ref>` 标签及 `supersedes`/`references` 边，旧版本置 `outdated` 且不误触发自矛盾），配合 `memory audit --history-id <ID>` 与 `--retire-id <ID> --expected-version <N>`（`outdated` 与冷归档 `archived` 严格区分）；
   - 双时态时间旅行检索：`agent-body memory search "5432" --as-of-epoch 12 --include-history`（`body_memory_search`）；
   - 健康巡检、墓碑清除与 M2 空闲期睡眠整理：`agent-body memory audit --tx-status` / `agent-body memory audit --tombstone-fact "deploy:pg_port"` / `agent-body memory audit --sleep-action run --force`（`body_memory_audit`；高熵探索型查询自动触发 `QueryPredictabilityGate` 旁路直查原始活跃事件，每次整理经 `SecretRedactor` 脱敏并以 `OUT_OF_AGENT` 写入 `audit_events`；M2 睡眠整理内置零 LLM 确定性准入门控，自动拒收空串/占位模板/纯协作寒暄/与源事件零词重叠摘要并记入 `sleep_compaction_admission_reject`，全拒返回 `state="rejected_admission"` 且保留源事件，通过者打标 `evidence_count:<N>`）；
@@ -298,7 +298,7 @@ flowchart LR
 | `AGENT_BODY_DISTILL` | 枚举 `0`/`off`/`false`/`no` | 启用 | 关闭 Token 守卫中的命令输出蒸馏（`src/hooks/token_guard.rs`） |
 | `AGENT_BODY_DISTILL_BIN` | 非空字符串路径 | 当前 `agent-body` 可执行文件 | 指定命令蒸馏调用的二进制路径（`src/hooks/distill.rs`） |
 | `AGENT_BODY_FAST_WEIGHT_TOKEN` | 可选字符串 | 无（未设置则不附带鉴权头） | 外部快权重 JSON-RPC 运行时鉴权 Token（`src/memory/fast_weight.rs`） |
-| `AGENT_BODY_HOME` | 非空字符串路径 | 回退 `$HOME/.locks` | 子代理协作锁目录基准路径（拼接 `.locks`）（`src/coordination/subagent.rs`） |
+| `AGENT_BODY_HOME` | 非空字符串路径 | 回退 `~/.agent-body`（数据目录） / `$HOME/.locks`（子代理锁） | 默认数据目录回退链：`AGENT_BODY_DATA_DIR` > `AGENT_BODY_HOME` > `~/.agent-body`（`v1.5.1`，`src/config/defaults.rs`）；同时作为子代理协作锁目录基准路径（拼接 `.locks`）（`src/coordination/subagent.rs`） |
 | `AGENT_BODY_LOCALE` | 前缀 `zh*` 判断 | 中立（尊重宿主机/仓库语言） | 仅当显式设为 `zh*` 时附加北京时间与中文倾向（`src/placement/conventions.rs`） |
 | `AGENT_BODY_LOG_FORMAT` | 枚举 `json`/`jsonl`（忽略大小写） | 人类可读文本 | 切换运行期日志为结构化 JSONL 输出（`src/body/obs_log.rs`） |
 | `AGENT_BODY_MCP_PROFILE` | `core`/`minimal`/`dev`/`ops`/`full` | 读取 `[runtime].mcp_profile`（默认 `core`） | 覆盖生效的 MCP 工具暴露档位（`src/config/mod.rs`、`src/body/runtime_ab.rs`） |

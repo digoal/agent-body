@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=47 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=1416 -->
+<!-- MANIFEST: modules=27 mcp_tools=47 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=1463 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1416 tests + verify-webui/decks)"]
+        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1463 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -34,7 +34,7 @@ flowchart LR
     E4 ==>|"固化新探针/Schema/Benchmark v4.1"| R1
 ```
 
-> **终局罗盘 v2 · 产品自进化可观测性支线（`evolution_obs` / `v2_endgame`）**：在零新增 SQLite 表（`33`）、零新增 SPI（`66` 核心）、零新增 MCP 工具（`43`）约束下，复用 `kernel_event_log`（stream `"hook_telemetry"` 与 `"evolution_obs"`）建成 `src/hooks/telemetry_sink.rs` + `src/feedback/product_evolution{,_moats,_ops}.rs`——采用 **`v2_endgame`** 评分模型（旧快照标记 **`v1_claims`**，跨模型差分置 `model_changed: true` 并附 `comparison_note` 抑制误报回归）：**4 大加权支柱**（象限 B `35%`：`B1~B4`；象限 C `40%`：`C1~C4`，含剔除编译/测试退出的去噪 `C4_AOPCC_TRUE_RECOVERY` 与 120s 下一跳验证；象限 A `15%`：`A1_TRANSITIONAL_TOKEN_ROI` 边际 `<5%` 标 `SUNSET`；底盘门槛 `10%`：`R1_BENCHMARK_AND_RUNTIME_FLOOR` `Miss` 扣 `-10.0`）+ **Layer 0 反指标护栏**（`G1_KV_CACHE_WRITE_SPIKE` / `G2_OVER_DISTILL_FALLBACK` / `G3_FALSE_BLOCK_OVERRIDE`，触发即封顶 `"degraded"` 并插入 `P0 FIX_DEBT`）+ **4 类决策队列**（`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET`）。后台巡检步骤 `7.8` 每 `6h` 自动快照，暴露 1:1:1 接口（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `/api/v1/body/evolution`）及 **6 项 Prometheus 指标**；同时 `backfill_multimodal_assets` 已升级为 SQLite path-only 快路径（避免 `feedback reconcile` 误加载大体积 `content_text` + `desc_kv`）。
+> **终局罗盘 v2 · 产品自进化可观测性支线（`evolution_obs` / `v2_endgame`）**：在零新增 SQLite 表（`33`）、零新增 SPI（`66` 核心）、零新增 MCP 工具（历史基线 `43`，当前 `v1.5.1` 含 RFC 28 四领域拆分共 `47`）约束下，复用 `kernel_event_log`（stream `"hook_telemetry"` 与 `"evolution_obs"`）建成 `src/hooks/telemetry_sink.rs` + `src/feedback/product_evolution{,_moats,_ops}.rs`——采用 **`v2_endgame`** 评分模型（旧快照标记 **`v1_claims`**，跨模型差分置 `model_changed: true` 并附 `comparison_note` 抑制误报回归）：**4 大加权支柱**（象限 B `35%`：`B1~B4`；象限 C `40%`：`C1~C4`，含剔除编译/测试退出的去噪 `C4_AOPCC_TRUE_RECOVERY` 与 120s 下一跳验证；象限 A `15%`：`A1_TRANSITIONAL_TOKEN_ROI` 边际 `<5%` 标 `SUNSET`；底盘门槛 `10%`：`R1_BENCHMARK_AND_RUNTIME_FLOOR` `Miss` 扣 `-10.0`）+ **Layer 0 反指标护栏**（`G1_KV_CACHE_WRITE_SPIKE` / `G2_OVER_DISTILL_FALLBACK` / `G3_FALSE_BLOCK_OVERRIDE`，触发即封顶 `"degraded"` 并插入 `P0 FIX_DEBT`）+ **4 类决策队列**（`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET`）。后台巡检步骤 `7.8` 每 `6h` 自动快照，暴露 1:1:1 接口（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `/api/v1/body/evolution`）及 **6 项 Prometheus 指标**；同时 `backfill_multimodal_assets` 已升级为 SQLite path-only 快路径（避免 `feedback reconcile` 误加载大体积 `content_text` + `desc_kv`）。
 
 ---
 
@@ -164,7 +164,7 @@ flowchart LR
 | **周边 `contrib/` (11 五件套)** | 主仓活跃：`mem_pg_tx` · `graph_relate`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
 
-### 4.3 36 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1416`：`1410 passed / 0 failed / 6 ignored` 基线，含 Wave 4 与 RFC 27 集成套件）
+### 4.3 36 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1463`：`1457 passed / 0 failed / 6 ignored` 基线，含 Wave 4 与 RFC 27 集成套件）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
@@ -288,7 +288,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1416 项测试
+# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1463 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E

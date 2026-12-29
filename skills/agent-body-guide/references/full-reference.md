@@ -97,7 +97,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ## 三、47 个原生 MCP 工具全景矩阵
 
-默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，较 `full` `63,196 B` 立省 `94.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (21) / `ops` (23) / `full` (47)。`v1.5.0` 新增 4 个高内聚领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，详见 `src/api/mcp_schemas_domains.rs`，紧凑 JSON 均 `<= 3,966 B`），在 `dev` / `ops` 中替代 `body_state` 暴露并保留 Thin Facade 兼容调用；支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
+默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，较 `full` `63,013 B` pure / `63,811 B` wire 立省 `94.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (21) / `ops` (23) / `full` (47)。`v1.5.0~v1.5.1` 新增 4 个高内聚领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，详见 `src/api/mcp_schemas_domains.rs`，纯 Schema `<= 4,014 B` / wire 含 `defer_loading:true` `<= 4,035 B <= 4,096 B`），在 `dev` / `ops` 中替代 `body_state` 暴露并保留 Thin Facade 兼容调用（`full` 档位中 `body_state` 亦标记 `defer_loading: true`）；支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
@@ -143,7 +143,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | | `body_skill_route` | 按任务意图与 Token 预算路由 Top-K SKILL（防止 Context 被打爆） |
 | | `body_service_contact` | 管理外部可用服务通讯录与轻量健康探活（严禁存明文密钥） |
 | **多机联邦 Mesh** | `body_mesh_query` | `MeshEnvelope v1.0` HMAC 防重放联邦协同：ping/facts/locks/port/acquire/跨机图谱/脱敏对话/`<=10MB` 沙盒投递 |
-| **路演与对齐** | `body_demo_scenario` | Web/黑屏同源 7 大路演剧目真引擎实跑、ROI 核算、43/43 Parity 对齐与沙盒复位 |
+| **路演与对齐** | `body_demo_scenario` | Web/黑屏同源 7 大路演剧目真引擎实跑、ROI 核算、47/47 Parity 对齐与沙盒复位 |
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |

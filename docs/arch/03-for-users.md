@@ -18,7 +18,7 @@
 ```mermaid
 graph LR
     User["人类主理人"] -->|下达任务| Brain["瞬态大脑 LLM (Antigravity / Claude Code / Cursor)"]
-    Brain <-->|"MCP 43 工具 / Hooks / 接力胶囊"| Body["Agent 本体 (agent-body 宿主机具身底座)"]
+    Brain <-->|"MCP 47 工具 / Hooks / 接力胶囊"| Body["Agent 本体 (agent-body 宿主机具身底座)"]
     Body <-->|"零幻觉物理感知 & L0~L3 稳态代谢"| Host["物理宿主机 (进程/端口/资产/Systemd)"]
 ```
 

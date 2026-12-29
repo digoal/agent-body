@@ -1,7 +1,7 @@
 # 06 — 接口规范（API Spec）
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.4.0`** 全部 **43 个原生 MCP 工具**（含 `core`［别名 `minimal`］10 / `dev` 18 / `ops` 20 / `full` 43 档位、`agent-body mcp --gateway [--gateway-profile <minimal|full>]` 聚合适配［上游配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`］、`defer_loading` / `input_examples` ≤5 与 `body_state` **66 个 action**）、**34** 组 CLI 命令（含 `shim install|status|uninstall`）、Web REST API（含 `/api/v1/memories/{detail,quality,boost,downweight,govern}`、`GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md)、[24-brain-body-bus-and-connectors-spec.md](24-brain-body-bus-and-connectors-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.5.1`** 全部 **47 个原生 MCP 工具**（含 `core`［别名 `minimal`］10 / `dev` 21 / `ops` 23 / `full` 47 档位、`agent-body mcp --gateway [--gateway-profile <minimal|full>]` 聚合适配［上游配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`］、`defer_loading` / `input_examples` ≤5 与 `body_state` **81 个 action**）、**34** 组 CLI 命令（含 `shim install|status|uninstall`）、Web REST API（含 `/api/v1/memories/{detail,quality,boost,downweight,govern}`、`GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md)、[24-brain-body-bus-and-connectors-spec.md](24-brain-body-bus-and-connectors-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
 
 > Agent Body 产品设计 · 交付件 6/7
 > 版本: v2.0 · 更新: 2026-11-15 (新增端口防撞、混合检索、爆炸半径推演、会话完工结清工具)
@@ -895,7 +895,7 @@ url = "http://localhost:8080/notify"
 
 ### 7.4 Phase 80 原生 PreToolUse Token 守卫契约 (`body_hook_pre` / `hooks bridge`)
 
-1. **`PreHookResult` 扩展 `overwrite` 字段**（保持 43 MCP 工具零膨胀）：
+1. **`PreHookResult` 扩展 `overwrite` 字段**（保持 MCP 工具数零额外膨胀）：
    - 当 `read_file` / `view_file` 未指定切片且命中文末噪音目录（`node_modules`、`__pycache__`、`dist`、`build`、Rust `target`、锁文件、`*.min.*`）或单行压缩超长文本（`>16KB` 且前 `8KB` 换行 `<5`）时，返回 `allowed: false`（`concurrency_mode: "TOKEN_GUARD"`），并放行显式 `StartLine/EndLine`（`<=200` 行）逃生口；
    - 当普通文本文件超出 `token_guard_max_full_read_bytes`（`36864`）或 `token_guard_max_full_read_lines`（`600`）时，返回 `allowed: true` + `overwrite: {"StartLine": 1, "EndLine": 250}`；
    - 当独立 `rg` / 递归 `grep` / 独立 `find` 未配置目录排除或输出上限时，返回 `overwrite: {"CommandLine": "..."}` 注入 `.ripgreprc` / `--exclude-dir=...` 与 `awk` 180 行截断；
@@ -906,9 +906,9 @@ url = "http://localhost:8080/notify"
 
 ---
 
-### 7.5 全部 43 个原生 MCP 工具完整索引（v1.4.0 对齐）
+### 7.5 全部 47 个原生 MCP 工具完整索引（`v1.5.1` 对齐）
 
-以下列出当前 `src/api/mcp_schemas.rs` 与 `src/api/mcp_schemas_ops.rs` 注册的全部 **43 个原生 MCP 工具**（完整参数 Schema 见 [04-mcp-integration.md](../manual/04-mcp-integration.md)）：
+以下列出当前 `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` 与 `src/api/mcp_schemas_domains.rs` 注册的全部 **47 个原生 MCP 工具**（43 个历史工具 + RFC 28 拆分的 `body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state` 4 个领域工具；完整参数 Schema 见 [04-mcp-integration.md](../manual/04-mcp-integration.md)）：
 
 | 分组 | 工具名 | 核心职责 |
 |------|--------|----------|

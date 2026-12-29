@@ -1,8 +1,8 @@
 # Agent Body (Rust 版) — 本地编译、开发与测试指南
 
-> **版本**: v1.4.0 (Rust Edition)
-> **更新时间**: 2026-12-21
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **36 套集成测试套件**（MANIFEST `verified_tests=1416` 基线，含 Wave 4 与 RFC 27 集成套件）
+> **版本**: v1.5.1 (Rust Edition)
+> **更新时间**: 2026-12-29
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **36 套集成测试套件**（MANIFEST `verified_tests=1463` 基线，含 Wave 4 与 RFC 27 集成套件）
 
 ---
 
@@ -44,7 +44,7 @@ agent-body/
 ├── config.example.toml      # 完整注释的配置模板（含 [workspace]、[memory].pg_tx 与三态/Token Guard [runtime]）
 ├── EVOLUTION_GUIDE.md       # Tier-0 零重扫演进活地图与 10 大场景变更触点矩阵
 ├── INSTALL.md               # 生产部署与依赖全景排障手册
-├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.4.0)
+├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.5.1)
 ├── docs/src_doc/            # 研发指南、边界治理、进度总表、活跃路线图与 archive/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
@@ -61,7 +61,7 @@ agent-body/
 │   ├── pg_tx_memory_integration.rs    # PostgreSQL 18.6 16线程MVCC压测、写穿无僵尸召回、SQLite降级与老库tx_epoch迁移测试
 │   ├── sleep_compaction_integration.rs # M2 空闲睡眠整理、QueryPredictabilityGate 旁路与 OUT_OF_AGENT 审计测试
 │   ├── fast_weight_m3_integration.rs  # M3 旁路快权重三门禁/定向遗忘/epoch回滚/Continuity v2/PG 18 100万事件流实测
-│   ├── mcp_all_tools_e2e.rs           # 43/43 原生 MCP 工具全矩阵调用与必填参数校验 E2E
+│   ├── mcp_all_tools_e2e.rs           # 47/47 原生 MCP 工具全矩阵调用与必填参数校验 E2E
 │   ├── web_full_e2e.rs                # Web 写鉴权、Benchmark 报错透传、Mesh 路由与记忆类型归一 E2E
 │   ├── test_web_dashboard.rs          # Web UI 2.0 端点与 SSE 推流测试
 │   ├── cli_e2e.rs                     # CLI 全链路端到端集成测试

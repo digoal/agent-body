@@ -227,10 +227,13 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                 ROOT / "docs/arch/03-for-users.md",
                 ROOT / "docs/src_doc/development.md",
                 ROOT / "docs/manual/README.md",
+                ROOT / "docs/manual/01-getting-started.md",
                 ROOT / "docs/manual/03-cli-reference.md",
                 ROOT / "docs/manual/04-mcp-integration.md",
+                ROOT / "docs/manual/05-daemon-and-watcher.md",
                 ROOT / "docs/manual/06-advanced-features.md",
                 ROOT / "docs/manual/08-web-dashboard.md",
+                ROOT / "docs/manual/09-hooks-integration.md",
                 ROOT / "docs/manual/10-benchmark-and-roi.md",
                 ROOT / "docs/design_doc/05-architecture.md",
                 ROOT / "docs/design_doc/06-api-spec.md",
@@ -251,6 +254,8 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             )
         )
     )
+    obsolete_mcp_counts = [str(n) for n in range(39, mcp_cnt)]
+    obsolete_mcp_pat = "|".join(obsolete_mcp_counts) if obsolete_mcp_counts else "39|40|41|42"
     obsolete_spi_counts = [
         str(count) for count in (55, 61, 65, 74, 78, 81, 82, 87) if count != spi_cnt
     ]
@@ -258,8 +263,24 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     obsolete_cli_pat = "|".join(obsolete_cli_counts) if obsolete_cli_counts else "27|28|29"
     stale_checks = [
         (
-            re.compile(r"(?<!第\s)(?<!第)\b(39|40|41|42)\s*(?:个)?\s*(?:原生)?\s*(?:MCP\s*)?(?:工具|Tools?)"),
+            re.compile(
+                r"(?<!第\s)(?<!第)\b("
+                + obsolete_mcp_pat
+                + r")\s*(?:个)?\s*(?:原生)?\s*(?:MCP\s*)?(?:工具|Tools?)"
+            ),
             f"MCP 工具数 (源码实测 {mcp_cnt})",
+        ),
+        (
+            re.compile(r"\b(" + obsolete_mcp_pat + r")\s*MCP\b"),
+            f"MCP 工具数 (源码实测 {mcp_cnt})",
+        ),
+        (
+            re.compile(r"\b(" + obsolete_mcp_pat + r")/\1\b(?!\s*(?:对抗|拦截|ASR|通过))"),
+            f"MCP Parity 计数 (源码实测 {mcp_cnt}/{mcp_cnt})",
+        ),
+        (
+            re.compile(r"dev\s*\(18\)|ops\s*\(20\)|full\s*\(43\)|`dev`\s*18\s*/\s*`ops`\s*20\s*/\s*`full`\s*43"),
+            f"MCP 档位工具数 (源码实测 dev 21 / ops 23 / full {mcp_cnt})",
         ),
         (
             re.compile(
@@ -288,7 +309,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             for m in pat.finditer(text):
                 # 允许历史变更或早期基线描述
                 ctx = text[max(0, m.start() - 24) : min(len(text), m.end() + 24)]
-                if any(tok in ctx for tok in ("→", "Phase ", "早期", "历史", "v0.3", "v1.1.0", "v2.0", "第 ")):
+                if any(tok in ctx for tok in ("→", "Phase ", "早期", "历史", "v0.3", "v1.1.0", "v1.4", "v2.0", "第 ", "43 历史", "对抗", "ASR", "拦截")):
                     continue
                 errors.append(
                     f"{doc.relative_to(ROOT)} 存在过期{desc}: '{m.group(0)}'"

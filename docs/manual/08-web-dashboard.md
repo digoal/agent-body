@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.4.3 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24 · Agent 本体中枢版)  
+> 版本: v1.5.1 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图（14 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -20,9 +20,9 @@
    - 浏览已纳管的 MCP Server、120+ SKILL 目录与脱敏后的外部服务通讯录；
    - 内置交互式 **Context Budget Router 演练沙盒**，输入任务意图与 Token 预算即可实时预览 Top-K 召回清单与节省 Token 百分比。
 5. **📐 规约 · 记忆 · 变更审计与 Mesh (Governance & Mesh)**：
-   - 集中展示 `body_brief` 自适应简报组装（含 AOPCC 乐观直通租约与可选 `include_receipt` 脱敏召回回执抽屉）、8 大放置规则推导与自演化、跨会话记忆（写入/RRF 混合检索/`include_receipt` 开关/衰减与矛盾审计）、DuckDB 变更热力图/趋势/导出、宿主 GC/会话结清 `dry-run` 预览、`MeshEnvelope v1.0` 联邦图谱/对话/沙盒收件箱与 **`43/43`** 黑白屏同步矩阵。
+   - 集中展示 `body_brief` 自适应简报组装（含 AOPCC 乐观直通租约与可选 `include_receipt` 脱敏召回回执抽屉）、8 大放置规则推导与自演化、跨会话记忆（写入/RRF 混合检索/`include_receipt` 开关/衰减与矛盾审计）、DuckDB 变更热力图/趋势/导出、宿主 GC/会话结清 `dry-run` 预览、`MeshEnvelope v1.0` 联邦图谱/对话/沙盒收件箱与 **`47/47`** 黑白屏同步矩阵。
 6. **🎬 路演演示剧场 (Roadshow Live Demo Theater · Phase 22 / Phase 25 / Phase 45 升级)**：
-   - 顶部提供「脑体分离 · Agent 本体 —— 比较优势的终极工程形态」导览与宿主机商业价值 ROI 实时账单（Context Token 节省率、工具/资产/图谱规模、`43/43` 对齐认证）；
+   - 顶部提供「脑体分离 · Agent 本体 —— 比较优势的终极工程形态」导览与宿主机商业价值 ROI 实时账单（Context Token 节省率、工具/资产/图谱规模、`47/47` 对齐认证）；
    - 采用 **三层渐进式故事舞台**：第 1 层展示每幕「💡 一句话生活比喻 (`analogy`)」「🎯 核心用意 (`intent_summary`)」、3 张核心收益数字卡 (`hero_metrics`) 与演讲者 30 秒提词卡；第 2 层左右分屏对比「盲人 Agent 三步翻车故事线」vs「7 套真引擎驱动的专属可视化组件」（含第 7 幕「换脑不失忆 · 跨大脑 1ms 本体接力」）；第 3 层提供默认收起的 `<details>` 技术专家原始 JSON 核验抽屉；
    - 支持 8 秒/幕自动巡航（`Space` 暂停 / `←→` 切幕）、演讲者大屏模式与一键无痕重置 `demo:*` 沙盒；
    - 左侧内置 `/deck`（[presentation/agent-body-deck.html](../../presentation/agent-body-deck.html)，31 页深度技术交流版）与 `/presentation`（[presentation/presentation.html](../../presentation/presentation.html)，22 页对外路演版）离线 PPT 直达入口（Decks-as-Code 生成，全套 6 讲 30 分钟专题见 [presentation/index.html](../../presentation/index.html)），页脚内置全局「⌨️ 黑屏命令镜像器」实时回显等价 CLI 与 MCP JSON-RPC。
@@ -125,7 +125,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/mesh/status` / `/api/v1/mesh/query` | 本机跨平台探针、Peer Mesh 状态与联邦动作查询 | 开放 |
 | `GET` | `/api/v1/mesh/ping` / `facts` / `locks` / `graph` / `body_manifest` | 节点间图谱、事实与本体名片联邦端点（带 `MeshEnvelope` 校验） | Token / HMAC |
 | `POST` | `/api/v1/mesh/dialogue` / `transfer` | `MeshEnvelope v1.0` HMAC 签名防重放对话与 `<=10MB` 沙盒投递 | HMAC-SHA256 |
-| `GET` | `/api/v1/parity/matrix` | 黑白屏 43 工具 100% 映射对齐自检矩阵 | 开放 |
+| `GET` | `/api/v1/parity/matrix` | 黑白屏 47 工具 100% 映射对齐自检矩阵 | 开放 |
 | `GET` | `/api/v1/audit/events` / `summary` / `trace/:id` / `olap` | 双域审计流水查询、时间窗统计、因果链钻取与 DuckDB OLAP 聚合 | 开放 |
 | `POST` | `/api/v1/audit/evolve` / `export` | 手动触发审计驱动自进化飞轮与 Parquet/CSV 安全导出 | Bearer Token |
 | `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
@@ -256,7 +256,7 @@ agent-body body tool-stats --window-secs 7200 --top-n 5 --buckets 12 --json
 | `buckets` | integer | 8 | 趋势时间桶数 |
 | `sort_by` | string | `"p95"` | 排序字段 |
 
-> [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、MCP 工具数仍为 43。
+> [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、历史基线为 43 工具（当前 `v1.5.1` 为 **47**）。
 
 ## Phase 89：会话维度 Top-N 排行 + 实时洞察诊断
 
@@ -343,7 +343,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `limit` | integer | 50 | 纳入统计的会话上限 |
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
-> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前全库为 **33 张**：`27` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前全库为 **33 张**：`27` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、当前全量 **47** 个原生 MCP 工具；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
 
 ---
 

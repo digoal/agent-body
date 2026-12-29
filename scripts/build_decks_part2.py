@@ -1200,7 +1200,7 @@ def build_talk_06() -> None:
                     (f"轨道 A · {WL_CNT} 负载 + {MICRO_CNT} 微基准 + {DQ_CNT} DQ", f"W1~W{WL_CNT} A/B 真跑 · M1~M{MICRO_CNT} 微秒 SLA · DQ1~DQ{DQ_CNT} 质量与血缘门禁", "#CFE0DC", C_INK),
                     (f"轨道 B · PR-01~{PR_CNT} 生产效能账本", "每一次真实 MCP/CLI/Web/Hook/睡眠/快权重 调用自动记账", C_TEAL_D, C_PAPER),
                     ("轨道 C · COMP-C1~C4 热门竞品同跑", "对标 Mem0 / OpenViking / AgentFS / CLI 组合同机实测", C_TEAL_2, C_PAPER),
-                    ("零漂移工程纪律 · Zero-Rescan", "EVOLUTION_GUIDE · evolution_manifest.py · lint-panic · 43/43 Parity", C_TEAL_3, C_PAPER),
+                    ("零漂移工程纪律 · Zero-Rescan", f"EVOLUTION_GUIDE · evolution_manifest.py · lint-panic · {TOOL_CNT}/{TOOL_CNT} Parity", C_TEAL_3, C_PAPER),
                     ("一键复现 · 2 分钟本地独立验真", "make check / test / evolution-check / bench run --suite full", "#A4C4C6", C_INK),
                 ],
                 right_tag="第 6 讲 · 30 分钟压轴终章 · 地层剖面规范",

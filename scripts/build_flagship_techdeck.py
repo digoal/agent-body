@@ -151,7 +151,7 @@ def build_tech_deck() -> None:
             "lead": "client_templates.rs 硬 Hook 拦截 + <b>ContextBudgetRouter 4 因子排序</b>",
             "svg": vis_agent_usage_mcp_hook_skill(animated=True),
             "anim_caps": [
-                "Step 1/4：SessionStart(brief) / Active MCP(43工具) / PreToolUse(门禁) / PostToolUse(AutoSync+<2ms处方)",
+                f"Step 1/4：SessionStart(brief) / Active MCP({TOOL_CNT}工具) / PreToolUse(门禁) / PostToolUse(AutoSync+<2ms处方)",
                 "Step 2/4：先 skill audit 量化常驻税，再 vault-park 迁入 skill_vault 冷库（不删源技能）",
                 "Step 3/4：body_skill_route 先跑 skills_catalog_fts MATCH，再 rank_skills(+60/+25/+20/+15) + 预算裁剪",
                 "Step 4/4：返回 Top-3 摘要与绝对路径，大脑按需 read_file 加载，609k → 358 tok (-99.9%)",
@@ -995,7 +995,7 @@ def build_tech_deck() -> None:
         {
             "eyebrow": f"25.10 · v{APP_VER} · BRAIN-BODY BUS × MCP GATEWAY × SHELL SHIM",
             "title": "RFC 24 脑体神经总线：四原语总线、L1 聚合网关与 L0 边界垫片",
-            "lead": "零新增外部依赖，维持 43 MCP / 33 表，CLI 升至 34 组，34 套 / {0} 项全工作区测试全绿。".format(TEST_CNT),
+            "lead": "零新增外部依赖，维持 {1} MCP / 33 表，CLI 升至 34 组，36 套 / {0} 项全工作区测试全绿。".format(TEST_CNT, TOOL_CNT),
             "svg": svg_columns(
                 [
                     {

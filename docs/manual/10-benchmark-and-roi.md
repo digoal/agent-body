@@ -63,7 +63,7 @@ agent-body bench reset
 }
 ```
 
-支持 `action`: `"workloads" | "run" | "report" | "ledger" | "compare" | "export" | "reset" | "competitors"`，与 CLI 和 Web UI「📊 实证基准与账本」工作台保持 **43/43 (100%)** 双向同步。
+支持 `action`: `"workloads" | "run" | "report" | "ledger" | "compare" | "export" | "reset" | "competitors"`，与 CLI 和 Web UI「📊 实证基准与账本」工作台保持 **47/47 (100%)** 双向同步。
 
 ---
 

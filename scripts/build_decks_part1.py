@@ -56,7 +56,7 @@ def build_talk_01() -> None:
                 spec_line=f"{MOD_CNT} 模块 · {TOOL_CNT} 原生工具 · {SPI_CNT} SPI · 6 大生理器官 · Apache-2.0",
                 strata=[
                     ("可插拔大脑 (Transient Brain)", "Claude Code · Antigravity · Codex · Cursor · Cron", "#EBF1EE", C_INK),
-                    ("统一神经接口 (43/43 Parity)", "MCP stdio · CLI · Web 2.0 · Pre/Post Hooks", "#CFE0DC", C_INK),
+                    (f"统一神经接口 ({TOOL_CNT}/{TOOL_CNT} Parity)", "MCP stdio · CLI · Web 2.0 · Pre/Post Hooks", "#CFE0DC", C_INK),
                     ("感觉神经 · 宿主机事实图谱", "Host Reality Graph · /proc · $PATH · systemd · CodeGraph", C_TEAL_D, C_PAPER),
                     ("小脑反射 · 规约脊柱 · 自治包络", "AOPCC 乐观直通 · Pre-Hook 红线 · L0~L3 权限矩阵", C_TEAL_2, C_PAPER),
                     ("海马体记忆 · 跨大脑接力胶囊", "Memory SPI · 新鲜度写穿 · body_checkpoints <=300 tok", C_TEAL_3, C_PAPER),
@@ -67,7 +67,7 @@ def build_talk_01() -> None:
             "script": (
                 "大家好，我是德哥。这是 Agent Body 体系化 30 分钟系列演讲的第 1 讲。\n"
                 "今天整整 30 分钟，我们只打穿一个最底层、也最容易被误解的哲学与架构问题：什么是「脑体分离」，为什么我们把项目明确定义为「Agent 本体（Agent Embodiment Substrate）」，而不是外挂调度框架或个人工具。\n"
-                "在写一行代码之前，先把定位想透，后面 27 个模块、43 个工具的边界才不会长歪。"
+                f"在写一行代码之前，先把定位想透，后面 {MOD_CNT} 个模块、{TOOL_CNT} 个工具的边界才不会长歪。"
             ),
         },
         {
@@ -117,7 +117,7 @@ def build_talk_01() -> None:
             "svg": vis_brain_body_anatomy(animated=True),
             "anim_caps": [
                 "Step 1/3：顶部 Claude / Antigravity / Cursor / Cron 均是可随时热插拔的无状态大脑",
-                "Step 2/3：统一神经总线将 43 MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
+                f"Step 2/3：统一神经总线将 {TOOL_CNT} MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
                 "Step 3/3：永驻宿主机的六大生理器官：感官、小脑、海马体、脊柱、免疫与联邦",
             ],
             "next": "这具身体内部不是一锅大杂烩，而是严格分工的六大生理器官。",
@@ -192,7 +192,7 @@ def build_talk_01() -> None:
                 tiers=[
                     ("TIER 1 · 品牌叙事层", "全面升维为 Agent 本体", "README / 演讲 / Web 顶栏 · evolution_manifest 守卫", C_TEAL),
                     ("TIER 2 · 接口描述层", "器官映射 + 兼容释义", "CLI --help / MCP 描述 / 3 套 SKILL 全量同步", C_TEAL_2),
-                    ("TIER 3 · 协议基座红线", "100% 稳定零破坏兼容", "agent-body · body_* 43 工具 · ~/.agent-body/ 纹丝不动", C_GREEN),
+                    ("TIER 3 · 协议基座红线", "100% 稳定零破坏兼容", f"agent-body · body_* {TOOL_CNT} 工具 · ~/.agent-body/ 纹丝不动", C_GREEN),
                 ],
                 footer="向上重塑心智，向下零破坏迁移——成熟基础软件演进的标配纪律 (docs/design_doc/17)",
                 animated=True,
@@ -200,12 +200,12 @@ def build_talk_01() -> None:
             "anim_caps": [
                 "Step 1/3：Tier 1 顶层品牌全面升维为「脑体分离 · Agent 本体」",
                 "Step 2/3：Tier 2 接口描述与三套 SKILL 统一器官语义",
-                "Step 3/3：Tier 3 二进制、43 MCP 工具与数据目录 100% 稳定零破坏",
+                f"Step 3/3：Tier 3 二进制、{TOOL_CNT} MCP 工具与数据目录 100% 稳定零破坏",
             ],
             "next": "理念讲透了，现在我们直接钻进代码，看 Phase 44 新建的第 27 模块 src/body/ 到底长什么样。",
             "script": (
                 "工程上最忌讳拍脑袋打破兼容。我们通过分层演进策略把所有旧工程形态平滑统一为 `agent-body` 与 `body_*` 工具族，让老用户的 `hooks.json`、MCP 配置、后台服务平滑过渡不出错。\n"
-                "所以我们立了三层契约：第一层品牌与文档全面升维；第二层 CLI 帮助、MCP 描述与三套 SKILL 同步切换心智；第三层二进制名、MCP 工具前缀、`~/.agent-body/` 目录纹丝不动，直接原生提供 `43` 个全齐备工具（含第 43 工具 `body_state`）。"
+                f"所以我们立了三层契约：第一层品牌与文档全面升维；第二层 CLI 帮助、MCP 描述与三套 SKILL 同步切换心智；第三层二进制名、MCP 工具前缀、`~/.agent-body/` 目录纹丝不动，直接原生提供 `{TOOL_CNT}` 个全齐备工具（含聚合工具 `body_state`）。"
             ),
         },
         {
@@ -330,12 +330,12 @@ def build_talk_01() -> None:
         },
         {
             "eyebrow": "05 · 三端同构",
-            "title": "43/43 黑白屏 1:1:1 同构：第 43 原生工具全景落地",
+            "title": f"{TOOL_CNT}/{TOOL_CNT} 黑白屏 1:1:1 同构：全量原生工具全景落地",
             "lead": "MCP / CLI / Web 共享同一 Rust 内核 · <b>Parity 门禁锁死 100% 对齐</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧黑屏神经接口——43 MCP 工具、34 CLI 命令、7 大 Hook 与 3 套 SKILL",
-                "Step 2/3：中央 43/43 Parity 自动化校验锁死三端 100% 零漂移同步",
+                f"Step 1/3：左侧黑屏神经接口——{TOOL_CNT} MCP 工具、34 CLI 命令、7 大 Hook 与 3 套 SKILL",
+                f"Step 2/3：中央 {TOOL_CNT}/{TOOL_CNT} Parity 自动化校验锁死三端 100% 零漂移同步",
                 "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
             ],
             "next": f"光说架构好没用，我们拉出实机 Benchmark v{BENCH_VER} 账单，看「脑体分离」到底带来了什么量化收益。",

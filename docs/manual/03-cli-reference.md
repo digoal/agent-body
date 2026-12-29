@@ -21,7 +21,7 @@ agent-body [OPTIONS] <COMMAND>
 | `asset` | 资产分级扫描录入、手动注册、内容/多模态切片 (`segments`) 与全文/语义检索 | 资产盘点与检索 |
 | `env` | 硬件规格、活跃动态任务进程、网络端口防撞检测 | 运维排障、资源防撞 |
 | `memory` | 跨会话长期记忆写入、混合 RRF 检索、分级降级熔断 (`demote`/`restore`/`demoted`) 与冲突权威覆盖 (`conflicts`/`override`) | 知识与决策沉淀 |
-| `mcp` | 启动标准 JSON-RPC 2.0 stdio MCP 服务端（默认 `core` 10 工具，支持 `dev` 18 / `ops` 20 / `full` 43 工具） | 供 Agent 客户端挂载 |
+| `mcp` | 启动标准 JSON-RPC 2.0 stdio MCP 服务端（默认 `core` 10 工具，支持 `dev` 21 / `ops` 23 / `full` 47 工具） | 供 Agent 客户端挂载 |
 | `daemon` | 启动常驻后台守护主循环 (实时文件监听 + 60s 进程轮询 + 1800s 深度巡检) | 系统服务守护 |
 | `links` | 查询 `L1/L2/L3` 分层加权拓扑、导出 Mermaid、推演爆炸半径、断链修复与 CodeGraph 联动 | 改动代码前影响分析 |
 | `changes` | 查看自某个时间点以来的宿主环境变更历史 | 开工前了解环境变动 |
@@ -41,7 +41,7 @@ agent-body [OPTIONS] <COMMAND>
 | `service` | 管理外部可用服务通讯录与轻量健康探活 | 外部服务目录治理 |
 | `mesh` | 轻量多机联邦 `MeshEnvelope v1.0`：跨机图谱、HMAC 签名对话与沙盒文件投递 | 多机集群联动 |
 | `platform` | 跨平台原生探针查看本机硬件、端口与自动化任务 | Linux/macOS/Windows 探测 |
-| `demo` | 真引擎路演场景演示、ROI 核算与 43 工具黑白屏对齐自检 | 产品路演与一致性验证 |
+| `demo` | 真引擎路演场景演示、ROI 核算与 47 工具黑白屏对齐自检 | 产品路演与一致性验证 |
 | `bench` | 运行 `v4.1` 实证 Benchmark（`W1~W22` / `M1~M6` / `DQ1~DQ12` / `COMP-C1~C4`）与 `PR-01~16` 账本 | 实证效能评测与回归对比 |
 | `feedback` | `user_feedback.md` 双向管理、`reconcile` 对账、`P1~P5` 探针与 `anti-entropy` 6D 反熵增巡检修复 | 反馈闭环与自进化体检 |
 | `audit` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、DuckDB OLAP 与自进化 | 行为溯源与数据驱动进化 |
@@ -62,7 +62,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║      Agent Body (Rust 版) — 系统状态          ║
   ╚═══════════════════════════════════════════════════════╝
-  版本:           v1.4.3 (<git-commit>, linux/x86_64)
+  版本:           v1.5.1 (<git-commit>, linux/x86_64)
   数据目录:       "<user_home>/.agent-body"
   数据库文件:     "<user_home>/.agent-body/body.db"
   已纳管资产数:   26091
@@ -246,7 +246,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.6 `links` — 关联依赖、分层图谱与爆炸半径
-提供 `query`, `graph`, `impact`, `audit`, `repair`, `codegraph` 六大子命令，支持 **`L1_EXPLICIT` / `L2_STRUCTURAL` / `L3_SEMANTIC`** 多维证据分层有向加权图谱。
+提供 `query`, `graph`, `impact`, `audit`, `repair`, `codegraph`, `relate-status`, `relate-sync`, `relate-query` 九大子命令，支持 **`L1_EXPLICIT` / `L2_STRUCTURAL` / `L3_SEMANTIC`** 多维证据分层有向加权图谱与可选 Relate FFI 嵌入式图库。
 
 #### (1) `links query <ID>`（分层属性图查询）
 - **参数**:
@@ -581,7 +581,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.21 `demo` — 路演场景演示与黑白屏同步自检引擎 (Phase 22)
-- `agent-body demo <list|run <scenario_id>|roi|parity|reset>`: 列出或用真实宿主机引擎执行 7 大黄金路演剧目（`scene-1`~`scene-7`）、核算实时商业价值 ROI、检查 43 工具黑白屏同步矩阵，或一键清理 `demo:*` 沙盒锁（对应 `body_demo_scenario`）。
+- `agent-body demo <list|run <scenario_id>|roi|parity|reset>`: 列出或用真实宿主机引擎执行 7 大黄金路演剧目（`scene-1`~`scene-7`）、核算实时商业价值 ROI、检查 47 工具黑白屏同步矩阵，或一键清理 `demo:*` 沙盒锁（对应 `body_demo_scenario`）。
 
 ---
 
@@ -633,7 +633,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.4.3`
+  - **版本 / Commit**: `v1.5.1`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS

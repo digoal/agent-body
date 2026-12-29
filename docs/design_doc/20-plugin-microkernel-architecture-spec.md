@@ -714,8 +714,8 @@ sequenceDiagram
 | 阶段 | 核心任务与工程动作 | 严格禁止事项（红线） | 阶段里程碑验收标准 |
 |---|---|---|---|
 | **Phase K1：纯微内核骨架与 `body-sdk` 定型** | 1. 建立 Workspace：`kernel/body-sdk`、`kernel/body-protocol`、`kernel/body-kernel`；<br>2. 落地 8 张 `body_cat_*` 系统目录表 DDL 与 5 张通用基表（含 `kernel_event_log.epoch_seq` 与 `kernel_checkpoints` 会话水位/游标）；<br>3. 定义 6 大 Routine Trait 与 7 大 Hook 插槽（含 `EpochDeltaNotice` 顺风车契约）及调用顺序。 | **严禁在此阶段把任何业务/运维新 GAP（如 Java 探针、RHEL cron、政务脱敏）写进 `kernel/`** | `cargo check` 通过且 `kernel/` 零外部重依赖；`arch_boundary_check` 验证 `kernel` 可无外部周边独立编译 |
-| **Phase K2：SPI 瘦身、四端派生与轨 B 沙盒代理** | 1. 落地 `TableAmRoutine`（~18 原语）+ `ScopedSqlExecutor` 前缀隔离 + `LegacyStorageBridge`；<br>2. 实现 `body_cat_proc` 单点声明自动派生 MCP/CLI/Web/Parity；<br>3. 实现轨 B `.control.toml` 解析与 `stdio`/UDS JSON-RPC 沙盒调度器。 | 严禁在此阶段直接删除既有 43 工具外部契约或破坏 `~/.agent-body/body.db` 兼容 | 单点注册测试算子后，MCP/CLI/Web/Parity 自动出现且通过 1:1:1 校验；轨 B 超时/异常插件被强杀且内核零波动 |
-| **Phase K3：存量 14 个周边模块迁入 `contrib/`** | 1. 创建顶层 `contrib/` 目录与各包五件套（`.control.toml`、`sql/`、`regress`）；<br>2. 按第六节 6.1 矩阵将 `duckdb`、`ollama`、`placement`、`mesh`、`web`、`demo`、`benchmark` 等逐批剥离出 `kernel/`（`probe_host_basic` 补齐 `$PATH` `mtime` 与 `.git/HEAD` O(1) 指纹短路游标）；<br>3. 组装 `kernel-minimal` 与 `personal-flagship` 两个发行版。 | 严禁以任何理由把 `duckdb`/`ollama`/`placement` 代码残留在 `kernel/` 内 | `kernel-minimal` 零 `contrib` 通过核心测试；`personal-flagship` 100% 通过 347+ 自动化测试、43 工具契约与 Benchmark `v3.9` 无退化 |
+| **Phase K2：SPI 瘦身、四端派生与轨 B 沙盒代理** | 1. 落地 `TableAmRoutine`（~18 原语）+ `ScopedSqlExecutor` 前缀隔离 + `LegacyStorageBridge`；<br>2. 实现 `body_cat_proc` 单点声明自动派生 MCP/CLI/Web/Parity；<br>3. 实现轨 B `.control.toml` 解析与 `stdio`/UDS JSON-RPC 沙盒调度器。 | 严禁在此阶段直接删除既有 47 工具外部契约或破坏 `~/.agent-body/body.db` 兼容 | 单点注册测试算子后，MCP/CLI/Web/Parity 自动出现且通过 1:1:1 校验；轨 B 超时/异常插件被强杀且内核零波动 |
+| **Phase K3：存量 14 个周边模块迁入 `contrib/`** | 1. 创建顶层 `contrib/` 目录与各包五件套（`.control.toml`、`sql/`、`regress`）；<br>2. 按第六节 6.1 矩阵将 `duckdb`、`ollama`、`placement`、`mesh`、`web`、`demo`、`benchmark` 等逐批剥离出 `kernel/`（`probe_host_basic` 补齐 `$PATH` `mtime` 与 `.git/HEAD` O(1) 指纹短路游标）；<br>3. 组装 `kernel-minimal` 与 `personal-flagship` 两个发行版。 | 严禁以任何理由把 `duckdb`/`ollama`/`placement` 代码残留在 `kernel/` 内 | `kernel-minimal` 零 `contrib` 通过核心测试；`personal-flagship` 100% 通过 347+ 自动化测试、47 工具契约与 Benchmark `v3.9` 无退化 |
 | **Phase K4：在 `contrib/` 全新落地运维/政务云 GAP 模块** | 1. 在 `contrib/` 下开发 `probe_linux_ops`（含 `/proc` + socket inode 集合 O(1) 漂移指纹）、`probe_jvm_middleware`、`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket`（以及 `probe_db_engines`）；<br>2. 组装 `aiops-probe` 与 `dba-sentinel` 发行版并补齐 ARM64/x86_64 构建脚本、外部异动顺风车回归用例与文档索引。 | **整个 Phase K4 期间 `kernel/` 业务代码改动目标 = 0 行**（若发现原语不足，仅允许补充通用机制接口） | `aiops-probe` 静态二进制 `<12MB`、RSS `<20MB`、零 `libstdc++6`；模拟双进程变慢、外部切分支与端口冲突取证 `<100ms`，只读未授权 100% 拦截，脱敏漏检率 `0%` |
 
 ---
@@ -738,4 +738,4 @@ sequenceDiagram
 | **常驻内存 RSS / 体积** | `< 10 MB` / `< 6 MB` | `< 90 MB` / `~45 MB` | **`< 20 MB` / `< 12 MB`** |
 | **C++ / 外部推理依赖** | `0` | 可选 `duckdb` + `ollama` | **严格为 `0`（`ldd` 无 `libstdc++6`）** |
 | **安全与审计合规** | Hook 槽位就绪 | 回环默认 + 写鉴权 | **默认全读/写强制 mTLS+RBAC 鉴权 + 全量脱敏 + 100% 只读审计** |
-| **向后兼容与门禁** | 内核全绿 | **43 MCP / 1114 项全工作区测试 / Bench v4.1 全绿** | 轨 B 故障/超时强杀零波及主进程 |
+| **向后兼容与门禁** | 内核全绿 | **47 MCP / 1463 项全工作区测试 / Bench v4.1 全绿** | 轨 B 故障/超时强杀零波及主进程 |

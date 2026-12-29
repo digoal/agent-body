@@ -149,7 +149,7 @@ def build_roadshow_deck() -> None:
             "svg": vis_brain_body_anatomy(animated=True),
             "anim_caps": [
                 "Step 1/3：顶部 Claude / Antigravity / Cursor / Cron 均是可随时热插拔的无状态大脑",
-                "Step 2/3：统一神经总线将 43 MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
+                f"Step 2/3：统一神经总线将 {TOOL_CNT} MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
                 "Step 3/3：永驻宿主机的六大生理器官：感官、小脑、海马体、脊柱、免疫与联邦",
             ],
             "next": "接上身体后，一次真实任务里 Agent 怎么经 MCP 和硬 Hook 使用它？删掉自带 skills 目录还能找对技能吗？",
@@ -166,7 +166,7 @@ def build_roadshow_deck() -> None:
             "lead": "用 <b>skill audit → vault-park → wake</b> 瘦身常驻描述税 · <b>FTS5 + 4 因子打分返回 Top-K</b>",
             "svg": vis_agent_usage_mcp_hook_skill(animated=True),
             "anim_caps": [
-                "Step 1/4：硬 Hook（开工 brief / 写前防撞 / 写后建档与自愈）× 43 个 MCP 按需调用双轨协同",
+                f"Step 1/4：硬 Hook（开工 brief / 写前防撞 / 写后建档与自愈）× {TOOL_CNT} 个 MCP 按需调用双轨协同",
                 "Step 2/4：先 skill audit 量化常驻税，再 vault-park 迁入 skill_vault 冷库（不删源技能）",
                 "Step 3/4：运行任务时调 body_skill_route，经 FTS5 BM25 粗召回 + rank_skills 打分 + 预算裁剪",
                 "Step 4/4：按需 Inject 或带 TTL 临时 Stage 唤醒 Top-K，SessionEnd 自动 unstage 省税",
@@ -486,20 +486,20 @@ def build_roadshow_deck() -> None:
                 "同时态度极度开放：Mem0、Letta、PowerContext 通过 SPI 一行配置兼容拥抱。"
             ),
         },
-        # 13 产品形态 · 43/43 黑白屏双屏同源与 7 幕剧场
+        # 13 产品形态 · {TOOL_CNT}/{TOOL_CNT} 黑白屏双屏同源与 7 幕剧场
         {
-            "eyebrow": "14 · PRODUCT EXPERIENCE · 43/43 PARITY",
-            "title": "产品形态：43/43 黑白屏双向镜像 × 7 幕真引擎路演剧场",
+            "eyebrow": f"14 · PRODUCT EXPERIENCE · {TOOL_CNT}/{TOOL_CNT} PARITY",
+            "title": f"产品形态：{TOOL_CNT}/{TOOL_CNT} 黑白屏双向镜像 × 7 幕真引擎路演剧场",
             "lead": "黑屏给大脑极速调用 · <b>白屏 Web 指挥舱实时治理与一键路演</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧黑屏接口——43 MCP 工具、34 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
-                "Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 43/43 1:1:1 零漂移同源",
+                f"Step 1/3：左侧黑屏接口——{TOOL_CNT} MCP 工具、34 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
+                f"Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 {TOOL_CNT}/{TOOL_CNT} 1:1:1 零漂移同源",
                 "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                f"看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 {ACTION_CNT} 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger`、终局罗盘 v2 `evolution_obs` / `evolution_snapshot`，以及写前微快照撤回 `undo_list`/`undo_rollback`、复合编辑前哨 `preflight_edit` 与 CaMeL 会话污点状态 `taint_status`）。\n"
+                f"看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 {TOOL_CNT}/{TOOL_CNT} 完全同源（其中 `body_state` 扩展至 {ACTION_CNT} 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger`、终局罗盘 v2 `evolution_obs` / `evolution_snapshot`，以及写前微快照撤回 `undo_list`/`undo_rollback`、复合编辑前哨 `preflight_edit` 与 CaMeL 会话污点状态 `taint_status`）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -673,7 +673,7 @@ def build_roadshow_deck() -> None:
         {
             "eyebrow": f"17.10 · v{APP_VER} · 脑体神经总线：MCP Gateway × Shell Shim",
             "title": "四原语总线 × 聚合代理 × 零残留边界垫片",
-            "lead": "零新增外部依赖 · <b>43 MCP / 34 CLI / {0} 项全工作区测试全绿</b>".format(TEST_CNT),
+            "lead": "零新增外部依赖 · <b>{1} MCP / 34 CLI / {0} 项全工作区测试全绿</b>".format(TEST_CNT, TOOL_CNT),
             "svg": svg_columns(
                 [
                     {

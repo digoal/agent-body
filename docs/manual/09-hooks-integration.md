@@ -1,6 +1,6 @@
 # docs/manual/09-hooks-integration.md — Agent Body HOOK 机制与自动化接入指南
 
-> **版本**: v1.4.3 (Phase 14 ~ 100 + M0–M4 + RFC 24 脑体神经总线 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge` + `mcp --gateway` + opt-in `shim`)  
+> **版本**: v1.5.1 (Phase 14 ~ 100 + M0–M4 + RFC 24/28/29 脑体神经总线 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge` + `mcp --gateway` + opt-in `shim`)  
 > **适用对象**: 所有接入 Agent Body 的智能体框架、定时脚本与宿主运维体系
 
 ---
@@ -127,10 +127,11 @@ agent-body hooks generate --client claude --out-dir .
 - 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`（支持 AGY `toolCall.args`/`toolCall.arguments` + `toolResponse`/`tool_response`/`toolResult` 与 Claude/Cursor/Codex/Hermes 标准格式；`tool_response` 支持纯文本或对象，失败判定识别 `isError`/`is_error: true` 或非零 `exitCode`/`exit_code`，错误文本提取顺序为 `stderr` / `error` / `content` / `output` / `stdout`）；`session_start`/`stop` 优先按 stdin 中的 `cwd`/`workspace_roots` 匹配所属项目胶囊与跨会话记忆，若 stdin 省略则自动回退到当前进程工作目录 (`current_dir`)；
 - 自动遵循 `[runtime].mode` 与 `AGENT_BODY_MODE` 环境变量覆盖：`bypass` 模式下直接零阻塞透传放行；`shadow_ab` 模式下同步采集对比样本并落库 `audit_events` (`category="ab_shadow"`)；`body_only`（默认）执行完整 AOPCC 前/后置检查、`<2ms` 碰壁自愈处方注入（注：Claude/Cursor/Codex/Hermes 在 `post_tool` 当场返回自愈上下文；AGY 由 `post_tool` 缓存处方并返回 `{}`，随后在紧邻的 `pre_invocation` 通过 `injectSteps` 注入）与 **Phase 80 原生 Token 守卫**。
 - **`PreToolUse` 破坏性命令拦截范围（`Bash`，实测清单；仅列这些，其余一律放行）**：
-  - 拦截（`deny`）：`curl|wget … | sh/bash/sudo bash`（含 `bash -c "…|sh"`）、对根目录/`~`/`$HOME`/`/*` 的递归强制删除（`rm -rf`/`rm -fr`）、`git push -f`/`--force`、`chmod -R 777 /`、`mkfs*`、Fork 炸弹。
-  - **不拦截**：`git reset --hard`、`git clean -fdx`、SQL `DROP DATABASE/TABLE`、`rm -rf ./build` 等项目内删除、先下载再执行（`curl -o f && sh f`）。这些默认由客户端自身的权限确认或 L2 `approval_token` 兜底，请勿误以为已被 `PreToolUse` 全部防住；若希望在进程边界强制拦截 `git reset --hard`、`git clean -f`、`git branch -D` 及 `psql` 的 `DROP DATABASE/SCHEMA/TABLE`、`TRUNCATE`、`ALTER SYSTEM` 等破坏性命令，可按需启用下文 `v1.4.0` opt-in `agent-body shim install`。
+  - 拦截（`deny`）：`curl|wget … | sh/bash/sudo bash`（含 `bash -c "…|sh"`）、对根目录/`~`/`$HOME`/`/*` 的递归强制删除（`rm -rf`/`rm -fr`）、`git push -f`/`--force`、`chmod -R 777 /`、`mkfs*`、Fork 炸弹、高危 SQL 破坏语句（`DROP DATABASE` / `DROP TABLE` / `TRUNCATE`），以及 `v1.5.1` 与 `shell_guard` 对齐的外发凭据/密钥文件命令（`egress secret` 拦截）；
+  - CaMeL 污点会话提级（`ask`）：会话被污点标记后，写入持久化敏感路径（含 `.github/workflows/`、`.github/actions/`、`.gitlab-ci.yml/.yaml`、`.circleci/`、`jenkinsfile`、macOS `LaunchAgents/LaunchDaemons`、`.claude/settings.json`、`.cursor/hooks.json`、`.gemini/settings.json` 等）或外发敏感信息时强制提级为 `ask`；
+  - **不拦截**：`rm -rf ./build` 等项目内普通删除、先下载再执行（`curl -o f && sh f`）。这些默认由客户端自身的权限确认或 L2 `approval_token` 兜底；若希望在进程边界强制拦截 `git reset --hard`、`git clean -f`、`git branch -D` 及 `psql` 的 `ALTER SYSTEM` 等破坏性命令，可按需启用下文 `v1.4.0` opt-in `agent-body shim install`。
 - **Codex 接线说明**：`agent-body init --client codex --out-dir .` 仅生成 `AGENTS.md`、`.codex/hooks/body_codex_bridge.py` 与 MCP TOML 片段，**不会**替你在 Codex 配置中注册 Hook；MCP 需手工写入 `~/.codex/config.toml`，Hook 是否被 Codex 加载取决于你的 Codex 版本，目前未做端到端验证。若需为处于 `soft_rules_only` 档位的 Codex 补齐强边界拦截，可按需启用下文 `agent-body shim install`（升级至 `enforced_via_shim`）。
-- **输入解析边界**：`pre_tool` 收到非空畸形 JSON 时按 Fail-Closed 返回阻断（`decision: "deny"`）；收到完全为空的 stdin（如空 EOF 探测）时按无操作返回 `{}`。
+- **输入解析边界**：`pre_tool` 收到非空畸形 JSON **或完全为空的 stdin** 时（非 `bypass` 模式）统一按 Fail-Closed 返回阻断（`decision: "deny"`），详见下文第 4 条边界说明。
 - **Phase 80 原生 Token 守卫与 AGY 开箱套件**：
   - `body_hook_pre` / `hooks pre` / `hooks bridge pre_tool` 内置 `TokenGuardEngine`：阻断 `node_modules`/`__pycache__`/`dist`/`build`/Rust `target`（`target/debug`、`target/release` 或同级含 `Cargo.toml`）/锁文件/单行压缩文件的无切片整读（保留 `StartLine`/`EndLine <= 200` 行逃生口），对 `>36KB` 或 `>600` 行大文件返回 `overwrite: {"StartLine": 1, "EndLine": 250}`，为 `rg` / 递归 `grep` / 独立 `find` 自动注入忽略规则与 `180` 行截断上限，并将拦截与改写记录至 `audit_events` (`category="hook_pre_token_guard"`)；支持 `AGENT_BODY_TOKEN_GUARD=0` 一键旁路；
   - `hooks generate --client agy`（及 `body_hook_generate`）同步生成 `.gemini/config/hooks.json`（`"agent-body"` 节直连内置 `TokenGuardEngine` 的原生 `agent-body hooks bridge <event> --client agy`）、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`。

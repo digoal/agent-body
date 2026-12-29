@@ -53,12 +53,12 @@
 
 | 新工具名 | 覆盖 `action` 范围（示例） | `dev` 字节 / action / props | `ops` & `full` 字节 / action / props |
 |---|---|---:|---:|
-| `body_handoff` | `handoff_save`、`handoff_resume`、`locks`、`task_claim`、`task_release`、`task_list`、`session_resources`、`session_register_resource`、`session_reclaim` | `2,544 B` / 9a / 34p | `2,544 B` / 9a / 34p |
-| `body_governance` | `memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`、`memory_trust_update`、`audit_pending_intents`、`undo_list`、`undo_rollback`、`preflight_edit`、`taint_status`、`taint_clear`、`work_receipt_*`、`idempotency_list` | `3,268 B` / 18a / 31p | `3,595 B` / 22a / 34p |
-| `body_fact_write` | `fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`、`asset_segments` | `3,936 B` / 11a / 40p | `3,966 B` / 11a / 41p |
-| `body_ops_state` | `manifest`、`vitals`、`envelope`、`heal`、`peers`、`runtime_mode`、`runtime_status`、`ab_report`、`ab_compare`、`perf_*`、`metrics`、`sessions`、`tool_stats`、`statements`、`dashboard`、`skill_*`、`artifacts_*`、`artifact_*`、`anti_entropy_*`、`evolution_*`、`sovereign_ledger`、`feature_scorecard` | `2,774 B` / 22a / 32p | `3,916 B` / 39a / 48p |
+| `body_handoff` | `handoff_save`、`handoff_resume`、`locks`、`task_claim`、`task_release`、`task_list`、`session_resources`、`session_register_resource`、`session_reclaim` | `2,474 B` / 9a / 34p | `2,474 B` / 9a / 34p |
+| `body_governance` | `memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`、`memory_trust_update`、`audit_pending_intents`、`undo_list`、`undo_rollback`、`preflight_edit`、`taint_status`、`taint_clear`、`work_receipt_*`、`idempotency_list` | `3,165 B` / 18a / 31p | `3,492 B` / 22a / 34p |
+| `body_fact_write` | `fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`、`asset_segments` | `3,929 B` / 11a / 43p | `4,014 B` pure (`4,035 B` wire) / 11a / 45p |
+| `body_ops_state` | `manifest`、`vitals`、`envelope`、`heal`、`peers`、`runtime_mode`、`runtime_status`、`ab_report`、`ab_compare`、`perf_*`、`metrics`、`sessions`、`tool_stats`、`statements`、`dashboard`、`skill_*`、`artifacts_*`、`artifact_*`、`anti_entropy_*`、`evolution_*`、`sovereign_ledger`、`feature_scorecard` | `2,687 B` / 22a / 32p | `3,858 B` / 39a / 48p |
 
-> 诚实说明：按“零丢字段、全部 81 个 action 互斥完备覆盖”原则，4 个领域工具均已控制在 `<= 4,096 B` 以内；`body_fact_write`（11 个写操作共用字段）和 `ops` 下的 `body_ops_state`（39 个运维动作）的字段数为 `41p` / `48p`，后续如进一步细分可继续收敛至 `<= 35p`。
+> 诚实说明：按“零丢字段、全部 81 个 action 互斥完备覆盖”原则，`v1.5.1` 补齐 `body_fact_write` 缺失的 `label`/`name`/`description`/`fencing_token` 4 个字段后，4 个领域工具在纯 Schema 与 stdio wire（含 `defer_loading:true` `+21 B/tool`）双口径下均严格控制在 `<= 4,035 B <= 4,096 B` 以内；当前 `properties` 在零丢字段约束下为 `31p~48p`（后续如进一步细分可继续收敛至 `<= 35p`）。
 
 **向后兼容与废弃窗口**：
 - `v1.5.x` 期间保留 `body_state` 作为 **Thin Facade**（隐藏在 `tools/list` 之外或仅在 `legacy` 开关下暴露），并在 `tools/call` 入口按 `action` 零拷贝转发到上述 4 个新工具，同时在响应头/注解追加 deprecation 提示。
@@ -76,5 +76,5 @@
    - `tests/m3_conformance_kit.rs` 与 `tests/ecosystem_integration.rs`。
 4. **量化验收阈值**：
    - `core` 档位 `tools/list` 紧凑 JSON 严格 `< 4,096 B`。
-   - 拆分后任意单工具 `properties` 数 `≤ 35`，单工具紧凑 JSON `≤ 4,096 B`。
+   - 单工具紧凑 JSON 严格 `≤ 4,096 B`（`v1.5.1` 含 wire `defer_loading:true` 最大 `4,035 B`）；`properties` 以 `≤ 35p` 为目标，当前在零丢字段约束下为 `31p~48p`。
    - `dev` / `ops` 档位下 LLM 传参校验失败率（`invalid argument` / unknown field）较拆分前下降。
