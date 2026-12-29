@@ -302,4 +302,14 @@ budget_max_consecutive_failures = 8
 - **O(1) 失败分类器（`src/hooks/failure_taxonomy.rs`）**：在零额外 LLM Token 前提下将运行失败归类，聚合输出于 `failure_taxonomy_summary`（同步接入 `body evolution --features` 与 `/api/v1/body/feature-scorecard`）；
 - **Emitter-Evaluator Parity 与校准**：修复 `shell_guard` / `aopcc_recovery` / `procedural_playbook` / `task_claim` 4 条缺失遥测埋点，校准 `undo_checkpoint`、`read_ledger`、`handoff_verify`、`preflight_edit`、`session_taint`、`budget_guard` 评分口径，并将 `read_ledger_cross.rs` 收敛为不截断新会话中小文件（`<500L && <32KB`）或显式有界切片读取（`<=400L`）。
 
+---
+
+## Wave 5 企业级执行治理与反虚胖止血 (`v1.5.1`)
+
+Wave 5（[RFC 30](../design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)）在 **0 新表（33）/ 0 新顶层模块（27）/ 0 新核心 SPI（66）/ 0 新顶层 MCP（47，`core=10` 冻结）** 约束下继续强化执行治理：
+
+- **Layer 0 止血事实校准**：收敛 `aopcc_recovery`、`budget_guard` 与 `failure_taxonomy` 信号，为 `work_receipt` 增加会话作用域隔离、RFC 2104 `hmac_sha256` 签名校验以及可选的 `runtime.work_receipt_auto_on_close` 自动签发开关；
+- **时序与变更冻结窗口守卫**：`runtime.temporal_policy_enabled` 开启单调最小权限时序守卫，`runtime.change_freeze_windows`（如 `["Mon-Fri 09:00-17:00 UTC:block"]`）在 MCP Gateway 与治理接口上按窗阻断/告警高危变更；
+- **租约续期、委派与补偿闭环**：通过 `task_claim_default_ttl_secs`（默认 `300s`）结合 `task-renew` / `task-delegate`、`approval-{request,pending,decide}` 与 `saga-{list,compensate}` 构成完整的跨会话执行契约，并在 `FEATURE_CATALOG`（`18 → 22`）中以 `#19 temporal_policy_guard`、`#20 change_window_guard`、`#21 saga_lifecycle`、`#22 delegation_contract` 接受零 Token 记分卡验真。
+
 

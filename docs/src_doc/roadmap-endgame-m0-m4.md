@@ -348,3 +348,17 @@ python3 scripts/real_task_eval.py --tasks 20 --models 2 --clients 2 --repeat 3
 | **R27-2 事务引擎** | 四槽位解析、指纹与 `R0~R3` 现实事务守卫 | `src/ecosystem/gene_pack.rs` + `src/ecosystem/gene_pack_tx.rs`：`R1` 预演存证（`reality_stage`）、`R2` 确定性逆命令 Saga 计划（`reality_saga`）、`R3` 会话污点熔断 + `canonical_payload_sha256` 载荷绑定审批消费、`OutcomeVerifier` + `WorkOrderReceipt` 回执锚定 | ✅ **已完成** |
 | **R27-3 投影与记分卡** | `Reality FDW` 因果图谱投影与达尔文 6 态记分卡 | `src/ecosystem/graph_projector.rs` + `src/feedback/gene_pack_scorecard.rs`；打通 `McpGatewayServer`（`[gateway].gene_pack_paths`）与 `agent-body skill gene-{validate,scorecard,crystallize}`（支持未初始化零写盘离线校验） | ✅ **已完成** |
 | **R27-4 标杆自举** | `pg-dba` 标杆基因包与全工作区回归 | 交付 `examples/gene_packs/pg-dba/` 与 `tests/gene_pack_reality_algebra_integration.rs`（`AC-1~AC-6` 全通），全工作区 **36 套集成套件 / 1416 项测试（`1410 passed / 0 failed / 6 ignored`）** 全绿 | ✅ **已完成** |
+
+---
+
+## 十一、Wave 5（RFC 30）：企业级执行治理与反虚胖止血（`2026-12-29` 立项 · Stage 1 规格定锚）
+
+> 规格全文：[`30-digital-employee-wave5-enterprise-execution-spec.md`](../design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)。
+> 基线：`v1.5.1`（`a067f84`）；硬约束：0 新表（33）、0 新顶层模块（27）、0 新 SPI（66 core + 13 narrow）、0 新顶层 MCP（47，`core` 10 工具 / 7 `body_state` actions / `< 4096 B` 冻结）、0 新顶层 CLI（34）、RFC 28 域工具每项 `<= 4075 B`（`body_handoff` `9→11`、`body_governance` `22→28`、`body_fact_write` `11`、`body_ops_state` `39`）、`shell_guard*.rs` +0L、生产单文件 `< 1000L`、0 `.unwrap`/`.expect`、0 `CARGO_MANIFEST_DIR`、`18/18` `WaitEventId`、`TempDir` 测试隔离。
+
+| 里程碑 | 核心目标 | 关键交付与退出门 | 状态 |
+|---|---|---|---|
+| **W5-M0 规格定锚** | 完成 RFC 30 规格与 `FEATURE_CATALOG`（`18 → 22`）契约冻结 | 锚定现网活体记分卡（`proven=7 \| harmful=3 \| insufficient_data=5 \| uninstrumented=3`），明确 Layer 0 止血与 REQ-1~REQ-5 外部借鉴重设计及 `AC-1~AC-8` | 🔄 **进行中** |
+| **W5-M1 Layer 0 止血** | 根治 3 个 `harmful` 失真并闭环 `work_receipt` | `aopcc_recovery` 时间窗对齐 + `<= 480 B` + 切断 `delta-t=0s` 自证；`budget_guard` `MAX_ASK_EMITS_PER_EPOCH=3` + `sid=<short>`；`failure_taxonomy` 补 `distill --shell 'rg'` / 测试 / `edit_file` 规则并修 `bridge_tool.rs` 顺序；`work_receipt` `hmac_sha256` + `work_receipt_auto_on_close` | ⏳ 待实施 |
+| **W5-M2 企业原语接线** | 落地 REQ-1~REQ-5 与 #19–#22 零 Token 遥测 | 接入 `temporal_policy_guard`、`change_window_guard`（HITL 审批队列）、`saga_lifecycle`（LIFO 补偿）、`delegation_contract`（`fencing_token` + TTL）与 `idempotency_guard`（`IN_PROGRESS` 在途锁回放），完成 `1:1:1` CLI/MCP/Web 对齐 | ⏳ 待实施 |
+| **W5-M3 实证与结晶** | 活体记分卡晋升与门禁全绿 | `FEATURE_CATALOG` 22 项纳入 `CC-9`；`citizen_sync` 与 `make quality-gate` `7/7` 全绿；实测收敛 `harmful=0` 并按达尔文 6 态裁决驱动模板/策略结晶 | ⏳ 待实施 |
