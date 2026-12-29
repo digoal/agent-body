@@ -154,15 +154,30 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
             let t0 = std::time::Instant::now();
             let provider_ref = storage.provider().clone();
             let mut out = String::new();
-            if as_of_epoch.is_some()
-                || include_history
-                || cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
-            {
-                if let Ok(tx_prov) = cfg.build_tx_memory_provider(storage.clone()) {
-                    let scope = tenant_scope
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
+            let explicit_scope = tenant_scope
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
+            if explicit_scope.is_some() && !is_pg_provider {
+                anyhow::bail!(
+                    "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite（请配置 [memory] provider = \"pg_tx\" 及 pg_url，或移除 --tenant-scope）"
+                );
+            }
+            if as_of_epoch.is_some() || include_history || is_pg_provider {
+                let tx_prov_res = cfg.build_tx_memory_provider(storage.clone());
+                if explicit_scope.is_some() && tx_prov_res.is_err() {
+                    let detail = tx_prov_res
+                        .as_ref()
+                        .err()
+                        .map(|e| format!(" ({e})"))
+                        .unwrap_or_default();
+                    anyhow::bail!(
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{detail}"
+                    );
+                }
+                if let Ok(tx_prov) = tx_prov_res {
+                    let scope = explicit_scope
                         .unwrap_or(&cfg.memory.pg_tenant_scope)
                         .to_string();
                     let snap = tx_prov.search_tx(
@@ -174,6 +189,11 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                             limit,
                         },
                     )?;
+                    if explicit_scope.is_some() && snap.fallback_active {
+                        anyhow::bail!(
+                            "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，当前检测到后端回退，拒绝静默降级至 SQLite"
+                        );
+                    }
                     if !snap.fallback_active || as_of_epoch.is_some() || include_history {
                         let hit_count = snap.hits.len();
                         out.push_str(&format!(

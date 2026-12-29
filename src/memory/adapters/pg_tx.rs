@@ -302,8 +302,13 @@ impl PgTxMemoryAdapter {
     ) -> Result<TxWriteOutcome> {
         let sanitized = Self::sanitize_input(input);
         let res = engine.append_event(&sanitized)?;
+        let effective_scope = if sanitized.tenant_scope.trim().is_empty() {
+            self.config.tenant_scope.as_str()
+        } else {
+            sanitized.tenant_scope.trim()
+        };
 
-        if self.config.mirror_writes_to_sqlite {
+        if self.config.mirror_writes_to_sqlite && effective_scope == self.config.tenant_scope {
             let mem_id = pgtx_mirror_memory_id(&sanitized.fact_key);
             let prev = self.storage.get_memory_by_id(&mem_id).ok().flatten();
             let preserve_quarantine = prev.as_ref().is_some_and(should_block_sync_resurrection);
@@ -598,15 +603,22 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
         } else {
             0
         };
-        // 同步归档本地 SQLite 镜像与历史命名/降级记录
-        let sanitized_key = fact_key.replace(':', "_");
-        for local_id in [
-            pgtx_mirror_memory_id(fact_key),
-            format!("pgtx-{}", sanitized_key),
-            format!("fallback-{}", sanitized_key),
-        ] {
-            if let Err(e) = self.storage.update_memory_status(&local_id, "archived") {
-                eprintln!("[PgTx][WARN] 归档 SQLite 镜像记录 '{}' 失败: {}", local_id, e);
+        let effective_scope = if tenant_scope.trim().is_empty() {
+            self.config.tenant_scope.as_str()
+        } else {
+            tenant_scope.trim()
+        };
+        if effective_scope == self.config.tenant_scope {
+            // 同步归档本地 SQLite 镜像与历史命名/降级记录
+            let sanitized_key = fact_key.replace(':', "_");
+            for local_id in [
+                pgtx_mirror_memory_id(fact_key),
+                format!("pgtx-{}", sanitized_key),
+                format!("fallback-{}", sanitized_key),
+            ] {
+                if let Err(e) = self.storage.update_memory_status(&local_id, "archived") {
+                    eprintln!("[PgTx][WARN] 归档 SQLite 镜像记录 '{}' 失败: {}", local_id, e);
+                }
             }
         }
         AuditLogger::record_best_effort(

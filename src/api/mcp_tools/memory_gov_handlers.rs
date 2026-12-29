@@ -310,22 +310,40 @@ impl McpToolRegistry {
         let include_details = arg_bool(args, "include_details", false);
 
         let cfg = crate::config::Config::load_effective_or_default();
-        if as_of_epoch.is_some()
-            || include_history
-            || cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
-        {
-            if let Ok(tx_prov) = cfg.build_tx_memory_provider(self.storage.clone()) {
+        let explicit_scope = (!tenant_scope.trim().is_empty()).then_some(tenant_scope.trim());
+        let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
+        if explicit_scope.is_some() && !is_pg_provider {
+            bail!(
+                "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite"
+            );
+        }
+        if as_of_epoch.is_some() || include_history || is_pg_provider {
+            let tx_prov_res = cfg.build_tx_memory_provider(self.storage.clone());
+            if explicit_scope.is_some() && tx_prov_res.is_err() {
+                let suffix = tx_prov_res
+                    .as_ref()
+                    .err()
+                    .map(|e| format!(" ({e})"))
+                    .unwrap_or_default();
+                bail!(
+                    "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                );
+            }
+            if let Ok(tx_prov) = tx_prov_res {
                 let opts = crate::memory::TxSearchOptions {
-                    tenant_scope: if tenant_scope.trim().is_empty() {
-                        cfg.memory.pg_tenant_scope.clone()
-                    } else {
-                        tenant_scope.trim().to_string()
-                    },
+                    tenant_scope: explicit_scope
+                        .unwrap_or(&cfg.memory.pg_tenant_scope)
+                        .to_string(),
                     as_of_epoch,
                     include_history,
                     limit,
                 };
                 let snap = tx_prov.search_tx(query, &opts)?;
+                if explicit_scope.is_some() && snap.fallback_active {
+                    bail!(
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，当前检测到后端回退，拒绝静默降级至 SQLite"
+                    );
+                }
                 if !snap.fallback_active || as_of_epoch.is_some() || include_history {
                     let hit_count = snap.hits.len();
                     let header = format!(

@@ -96,6 +96,7 @@ jobs:
 
       - name: Run required PostgreSQL integration tests
         run: |
+          RUST_TEST_THREADS=1 cargo test --locked -p ext-mem-pg-tx --test regress -- --nocapture
           RUST_TEST_THREADS=1 cargo test --locked --test pg_tx_memory_integration -- --nocapture
           RUST_TEST_THREADS=1 cargo test --locked --test storage_spi_contract test_pg_narrow_store_contracts -- --nocapture
           RUST_TEST_THREADS=1 cargo test --locked --test canonical_projection_integration -- --nocapture

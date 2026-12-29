@@ -621,3 +621,357 @@ fn mcp_43_tools_zero_bloat_and_bitemporal_memory_contract() {
         .expect("call body_memory_audit with tx_status");
     assert!(!audit_out.is_empty());
 }
+
+#[test]
+fn pg_tx_live_multi_tenant_adapter_cli_mcp_and_mirror_isolation() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let Some(temp_db) = TempPgDatabase::try_create() else {
+        return;
+    };
+
+    // Part A: Adapter + SQLite mirror 严格隔离（异租户不得污染宿主 SQLite 镜像或误归档）
+    let storage = Storage::open_in_memory().expect("open sqlite mirror");
+    let cfg = PgTxAdapterConfig {
+        pg_url: temp_db.pg_url.clone(),
+        pool_size: 8,
+        tenant_scope: "tenant_alpha".to_string(),
+        vector_backend: "none".to_string(),
+        fallback_to_sqlite: false,
+        mirror_writes_to_sqlite: true,
+    };
+    let adapter = PgTxMemoryAdapter::connect_or_fallback(cfg, storage.clone())
+        .expect("connect live PG adapter");
+    assert!(adapter.is_pg_active());
+
+    let shared_key = "shared:mirror_key";
+    adapter
+        .append_tx_event(&TxMemoryWriteInput {
+            body_id: "body-adapter-mt".to_string(),
+            tenant_scope: "tenant_alpha".to_string(),
+            fact_key: shared_key.to_string(),
+            memory_type: "fact".to_string(),
+            content: "MirrorNeedle AlphaMirrorSecret111".to_string(),
+            summary: Some("alpha mirror".to_string()),
+            tags: vec!["mirror".to_string()],
+            evidence_tier: TxEvidenceTier::L1Explicit,
+            salience_score: 0.9,
+            expected_epoch: None,
+            source_agent: Some("mt-test".to_string()),
+            source_session: None,
+            embedding_ref: None,
+        })
+        .expect("write tenant_alpha");
+    adapter
+        .append_tx_event(&TxMemoryWriteInput {
+            body_id: "body-adapter-mt".to_string(),
+            tenant_scope: "tenant_beta".to_string(),
+            fact_key: shared_key.to_string(),
+            memory_type: "fact".to_string(),
+            content: "MirrorNeedle BetaForeignSecret222".to_string(),
+            summary: Some("beta foreign".to_string()),
+            tags: vec!["mirror".to_string()],
+            evidence_tier: TxEvidenceTier::L1Explicit,
+            salience_score: 0.9,
+            expected_epoch: None,
+            source_agent: Some("mt-test".to_string()),
+            source_session: None,
+            embedding_ref: None,
+        })
+        .expect("write tenant_beta");
+
+    // PG search_tx 各自隔离
+    let alpha_pg = adapter
+        .search_tx(
+            "MirrorNeedle",
+            &TxSearchOptions {
+                tenant_scope: "tenant_alpha".to_string(),
+                limit: 10,
+                as_of_epoch: None,
+                include_history: false,
+            },
+        )
+        .expect("search alpha");
+    assert_eq!(alpha_pg.hits.len(), 1);
+    assert!(alpha_pg.hits[0].content.contains("AlphaMirrorSecret111"));
+    assert!(!alpha_pg.hits[0].content.contains("BetaForeignSecret222"));
+
+    let beta_pg = adapter
+        .search_tx(
+            "MirrorNeedle",
+            &TxSearchOptions {
+                tenant_scope: "tenant_beta".to_string(),
+                limit: 10,
+                as_of_epoch: None,
+                include_history: false,
+            },
+        )
+        .expect("search beta");
+    assert_eq!(beta_pg.hits.len(), 1);
+    assert!(beta_pg.hits[0].content.contains("BetaForeignSecret222"));
+    assert!(!beta_pg.hits[0].content.contains("AlphaMirrorSecret111"));
+
+    // 本地 SQLite 镜像只包含宿主 tenant_alpha，绝不能被 tenant_beta 覆盖
+    let mirror_id = agent_body::memory::adapters::pg_tx::pgtx_mirror_memory_id(shared_key);
+    let mirror_rec = storage
+        .get_memory_by_id(&mirror_id)
+        .expect("get mirror record")
+        .expect("alpha mirror must exist");
+    assert_eq!(mirror_rec.status, "active");
+    assert!(mirror_rec.content.contains("AlphaMirrorSecret111"));
+    assert!(
+        !mirror_rec.content.contains("BetaForeignSecret222"),
+        "异租户写入严禁污染宿主 SQLite 镜像"
+    );
+
+    // 墓碑化 tenant_beta 不得影响宿主 tenant_alpha 的 PG 或 SQLite 镜像状态
+    let tomb_beta = adapter
+        .tombstone_fact("body-adapter-mt", "tenant_beta", shared_key, "beta retired")
+        .expect("tombstone tenant_beta");
+    assert_eq!(tomb_beta, 1);
+
+    let alpha_after_beta_tomb = adapter
+        .search_tx(
+            "MirrorNeedle",
+            &TxSearchOptions {
+                tenant_scope: "tenant_alpha".to_string(),
+                limit: 10,
+                as_of_epoch: None,
+                include_history: false,
+            },
+        )
+        .expect("search alpha after beta tombstone");
+    assert_eq!(alpha_after_beta_tomb.hits.len(), 1);
+    let mirror_after = storage
+        .get_memory_by_id(&mirror_id)
+        .expect("re-read mirror record")
+        .expect("alpha mirror must remain");
+    assert_eq!(
+        mirror_after.status, "active",
+        "墓碑化异租户不得归档宿主 SQLite 镜像"
+    );
+
+    // Part B: CLI + MCP stdio 端到端多租户隔离与 fail-closed 验证
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cfg_path = tmp.path().join("config.toml");
+    let db_path = tmp.path().join("agent-body.db");
+    let cfg_toml = format!(
+        "[storage]\n\
+         db_path = {db_path:?}\n\
+         \n\
+         [memory]\n\
+         provider = \"pg_tx\"\n\
+         pg_url = {pg_url:?}\n\
+         pg_tenant_scope = \"tenant_alpha\"\n\
+         fallback_to_sqlite = false\n",
+        db_path = db_path.display().to_string(),
+        pg_url = temp_db.pg_url,
+    );
+    std::fs::write(&cfg_path, cfg_toml).expect("write config.toml");
+
+    let run_cli = |cfg: &std::path::Path, args: &[&str]| {
+        Command::new(bin)
+            .env_remove("AGENT_BODY_MEMORY_PG_URL")
+            .env("HOME", tmp.path())
+            .args(["--config", cfg.to_str().expect("utf8 cfg")])
+            .args(args)
+            .output()
+            .expect("run agent-body cli")
+    };
+
+    let init_out = run_cli(&cfg_path, &["init"]);
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    let add_a = run_cli(
+        &cfg_path,
+        &[
+            "memory",
+            "add",
+            "--type",
+            "fact",
+            "--fact-key",
+            "cli:shared",
+            "--tenant-scope",
+            "tenant_alpha",
+            "--content",
+            "CliMtNeedle ALPHA_CLI_ONLY_777",
+        ],
+    );
+    assert!(
+        add_a.status.success(),
+        "cli add alpha failed: {}",
+        String::from_utf8_lossy(&add_a.stderr)
+    );
+
+    let add_b = run_cli(
+        &cfg_path,
+        &[
+            "memory",
+            "add",
+            "--type",
+            "fact",
+            "--fact-key",
+            "cli:shared",
+            "--tenant-scope",
+            "tenant_beta",
+            "--content",
+            "CliMtNeedle BETA_CLI_ONLY_888",
+        ],
+    );
+    assert!(
+        add_b.status.success(),
+        "cli add beta failed: {}",
+        String::from_utf8_lossy(&add_b.stderr)
+    );
+
+    let search_unscoped = run_cli(
+        &cfg_path,
+        &["memory", "search", "CliMtNeedle", "--hybrid=false"],
+    );
+    assert!(search_unscoped.status.success());
+    let unscoped_stdout = String::from_utf8_lossy(&search_unscoped.stdout);
+    assert!(unscoped_stdout.contains("ALPHA_CLI_ONLY_777"), "stdout={unscoped_stdout}");
+    assert!(!unscoped_stdout.contains("BETA_CLI_ONLY_888"), "stdout={unscoped_stdout}");
+
+    let search_b = run_cli(
+        &cfg_path,
+        &[
+            "memory",
+            "search",
+            "CliMtNeedle",
+            "--tenant-scope",
+            "tenant_beta",
+            "--hybrid=false",
+        ],
+    );
+    assert!(search_b.status.success());
+    let b_stdout = String::from_utf8_lossy(&search_b.stdout);
+    assert!(b_stdout.contains("BETA_CLI_ONLY_888"), "stdout={b_stdout}");
+    assert!(!b_stdout.contains("ALPHA_CLI_ONLY_777"), "stdout={b_stdout}");
+
+    // MCP stdio: core 工具跨租户读写隔离
+    let mut mcp_child = Command::new(bin)
+        .env_remove("AGENT_BODY_MEMORY_PG_URL")
+        .env("HOME", tmp.path())
+        .args(["--config", cfg_path.to_str().expect("utf8 cfg"), "mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn mcp");
+    {
+        let stdin = mcp_child.stdin.as_mut().expect("stdin");
+        let reqs = [
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+            serde_json::json!({
+                "jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{
+                    "name":"body_memory_add",
+                    "arguments":{
+                        "content":"McpMtNeedle ALPHA_MCP_ONLY_555",
+                        "memory_type":"fact",
+                        "fact_key":"mcp:shared",
+                        "tenant_scope":"tenant_alpha"
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc":"2.0","id":3,"method":"tools/call",
+                "params":{
+                    "name":"body_memory_add",
+                    "arguments":{
+                        "content":"McpMtNeedle BETA_MCP_ONLY_666",
+                        "memory_type":"fact",
+                        "fact_key":"mcp:shared",
+                        "tenant_scope":"tenant_beta"
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc":"2.0","id":4,"method":"tools/call",
+                "params":{
+                    "name":"body_memory_search",
+                    "arguments":{
+                        "query":"McpMtNeedle",
+                        "tenant_scope":"tenant_alpha"
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc":"2.0","id":5,"method":"tools/call",
+                "params":{
+                    "name":"body_memory_search",
+                    "arguments":{
+                        "query":"McpMtNeedle",
+                        "tenant_scope":"tenant_beta"
+                    }
+                }
+            }),
+        ];
+        for r in reqs {
+            writeln!(stdin, "{}", r).expect("write jsonrpc");
+        }
+    }
+    let mcp_out = mcp_child.wait_with_output().expect("wait mcp");
+    assert!(
+        mcp_out.status.success(),
+        "mcp failed: {}",
+        String::from_utf8_lossy(&mcp_out.stderr)
+    );
+    let mcp_lines: Vec<serde_json::Value> = String::from_utf8_lossy(&mcp_out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid mcp json line"))
+        .collect();
+    let alpha_mcp = mcp_lines
+        .iter()
+        .find(|v| v["id"] == 4)
+        .expect("mcp id=4")
+        .to_string();
+    let beta_mcp = mcp_lines
+        .iter()
+        .find(|v| v["id"] == 5)
+        .expect("mcp id=5")
+        .to_string();
+    assert!(alpha_mcp.contains("ALPHA_MCP_ONLY_555"), "alpha_mcp={alpha_mcp}");
+    assert!(!alpha_mcp.contains("BETA_MCP_ONLY_666"), "alpha_mcp={alpha_mcp}");
+    assert!(beta_mcp.contains("BETA_MCP_ONLY_666"), "beta_mcp={beta_mcp}");
+    assert!(!beta_mcp.contains("ALPHA_MCP_ONLY_555"), "beta_mcp={beta_mcp}");
+
+    // 不可达 PG + fallback_to_sqlite = true + 显式 --tenant-scope → 必须 fail-closed 拒绝降级
+    let bad_cfg_path = tmp.path().join("bad_config.toml");
+    let bad_db_path = tmp.path().join("bad.db");
+    let bad_toml = format!(
+        "[storage]\n\
+         db_path = {db_path:?}\n\
+         \n\
+         [memory]\n\
+         provider = \"pg_tx\"\n\
+         pg_url = \"postgres://postgres@127.0.0.1:19991/does_not_exist\"\n\
+         pg_tenant_scope = \"tenant_alpha\"\n\
+         fallback_to_sqlite = true\n",
+        db_path = bad_db_path.display().to_string(),
+    );
+    std::fs::write(&bad_cfg_path, bad_toml).expect("write bad_config.toml");
+    let fail_closed = run_cli(
+        &bad_cfg_path,
+        &[
+            "memory",
+            "search",
+            "CliMtNeedle",
+            "--tenant-scope",
+            "tenant_beta",
+            "--hybrid=false",
+        ],
+    );
+    assert!(
+        !fail_closed.status.success(),
+        "PG 不可达时带 --tenant-scope 必须 fail-closed 返回非零退出码"
+    );
+}
