@@ -1185,7 +1185,8 @@ mod tests {
         let storage = Storage::open_in_memory().unwrap();
         let tmp = TempDir::new().unwrap();
         let (ledger, _) = test_stores(&tmp);
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
 
         let benign_rg = json!({
             "conversationId": "conv-rg-test",

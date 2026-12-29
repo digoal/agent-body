@@ -58,7 +58,7 @@ pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
     if is_test_binary() {
         return std::env::temp_dir()
             .join("agent-body-test-rx")
-            .join(format!("agy_rx_{}.txt", final_id));
+            .join(format!("agy_rx_{}_{}.txt", std::process::id(), final_id));
     }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -501,7 +501,7 @@ fn aopcc_pending_path_for_conv(conv_id: &str) -> PathBuf {
     if is_test_binary() {
         return std::env::temp_dir()
             .join("agent-body-test-rx")
-            .join(format!("aopcc_pending_{}.json", final_id));
+            .join(format!("aopcc_pending_{}_{}.json", std::process::id(), final_id));
     }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
