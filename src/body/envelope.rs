@@ -234,6 +234,9 @@ impl AutonomyEnvelope {
                 | "session_reclaim"
                 | "undo_rollback"
                 | "taint_clear"
+                | "approval_decide"
+                | "saga_compensate"
+                | "task_delegate"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

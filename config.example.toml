@@ -392,9 +392,9 @@ mode = "body_only"
 
 # MCP 工具暴露与调用档位 (亦可通过环境变量 AGENT_BODY_MCP_PROFILE 覆盖):
 #   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~92.6%，兼容别名 "minimal"）
-#   - "dev":  研发常用 18 个工具
-#   - "ops":  运维/治理常用 20 个工具
-#   - "full": 显式暴露并允许调用全部 43 个原生 MCP 工具
+#   - "dev":  研发常用 21 个工具
+#   - "ops":  运维/治理常用 23 个工具
+#   - "full": 显式暴露并允许调用全部 47 个原生 MCP 工具
 mcp_profile = "core"
 
 # shadow_ab 模式下返回给 Agent 的主结果侧 ("live" | "body")
@@ -429,6 +429,15 @@ token_guard_distill_enabled = true
 token_guard_distill_max_lines = 160
 # `agent-body distill` 蒸馏输出最大保留字节数（默认 12288 = 12KB）
 token_guard_distill_max_bytes = 12288
+
+# Wave 5 (RFC 30): 是否启用时序与单调最小权限策略守卫（默认 false，按需开启）
+temporal_policy_enabled = false
+# Wave 5 (RFC 30): 企业变更冻结窗口规则列表（如 ["Mon-Fri 09:00-17:00 UTC:block"]）
+change_freeze_windows = []
+# Wave 5 (RFC 30): task_claim 默认租约 TTL（秒，默认 300）
+task_claim_default_ttl_secs = 300
+# Wave 5 (RFC 30): 会话关闭时是否自动签发可验工单回执（默认 false）
+work_receipt_auto_on_close = false
 # Phase 82: 是否启用会话级 `Session Read Ledger`（拦截同会话未变更文件重复读取与重叠翻页）
 # 可通过环境变量 AGENT_BODY_READ_LEDGER=0 单独旁路
 token_guard_read_ledger_enabled = true
@@ -567,7 +576,7 @@ relate_fallback_to_sqlite = true
 [gateway]
 # 是否默认以聚合代理模式启动 `agent-body mcp`（等价于 `--gateway`）
 enabled = false
-# 认知面暴露档位: "minimal" (核心前门 + 上游工具 defer_loading) | "full" (43 原生全量)
+# 认知面暴露档位: "minimal" (核心前门 + 上游工具 defer_loading) | "full" (47 原生全量)
 profile = "minimal"
 # 供应链 SHA-256 钉扎策略: "fail_closed" (默认隔离未钉扎/不匹配/投毒上游) | "warn" (仅缺失钉扎时告警放行，投毒与篡改仍硬隔离)
 pin_policy = "fail_closed"

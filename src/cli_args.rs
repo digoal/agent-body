@@ -675,6 +675,22 @@ pub(crate) enum BodyCommands {
     Receipt(crate::cli_wave4_args::ReceiptArgs),
     #[command(name = "idempotency-list", about = "只读列出最近的写操作幂等去重守卫记录")]
     IdempotencyList(crate::cli_wave4_args::IdempotencyListArgs),
+    #[command(name = "approval-request", about = "创建并入队一条 HITL 待人工审批请求")]
+    ApprovalRequest(crate::cli_wave5_args::ApprovalRequestArgs),
+    #[command(name = "approval-pending", about = "列出当前待人工审批请求")]
+    ApprovalPending(crate::cli_wave5_args::ApprovalPendingArgs),
+    #[command(name = "approval-decide", about = "裁决一条 HITL 审批请求 (L2_SUPERVISED)")]
+    ApprovalDecide(crate::cli_wave5_args::ApprovalDecideArgs),
+    #[command(name = "saga-list", about = "列出已登记的现实动作 Saga 生命周期记录")]
+    SagaList(crate::cli_wave5_args::SagaListArgs),
+    #[command(name = "saga-compensate", about = "按 LIFO 逆序执行 Saga 补偿 (L2_SUPERVISED)")]
+    SagaCompensate(crate::cli_wave5_args::SagaCompensateArgs),
+    #[command(name = "task-renew", about = "按 TTL 续租已认领的多 Agent 协同任务")]
+    TaskRenew(crate::cli_wave5_args::TaskRenewArgs),
+    #[command(name = "task-delegate", about = "签发作用域单调收窄的跨 Agent 委托契约 (L2_SUPERVISED)")]
+    TaskDelegate(crate::cli_wave5_args::TaskDelegateArgs),
+    #[command(name = "change-window-status", about = "评估当前企业变更冻结窗口状态")]
+    ChangeWindowStatus(crate::cli_wave5_args::ChangeWindowStatusArgs),
 }
 
 #[derive(Subcommand)]

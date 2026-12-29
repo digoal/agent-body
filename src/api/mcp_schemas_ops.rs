@@ -549,6 +549,18 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
         props.insert("receipt_id".to_string(), serde_json::json!({ "type": "string", "description": "work_receipt_verify 目标回执 ID" }));
         props.insert("ticket_ref".to_string(), serde_json::json!({ "type": "string", "description": "work_receipt_generate 可选工单号引用" }));
         props.insert("modified_files".to_string(), serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "work_receipt_generate 需计算 SHA-256 的变更文件路径" }));
+        props.insert("request_id".to_string(), serde_json::json!({ "type": "string", "description": "approval_decide 目标审批请求 ID" }));
+        props.insert("decision".to_string(), serde_json::json!({ "type": "string", "enum": ["approved", "rejected", "revoked"], "description": "approval_decide 裁决" }));
+        props.insert("decided_by".to_string(), serde_json::json!({ "type": "string", "description": "approval_decide 裁决人" }));
+        props.insert("requested_by".to_string(), serde_json::json!({ "type": "string", "description": "approval_request 申请人" }));
+        props.insert("saga_id".to_string(), serde_json::json!({ "type": "string", "description": "saga_compensate 目标 Saga ID" }));
+        props.insert("freeze_windows".to_string(), serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "change_window_status 可选冻结窗口列表" }));
+        props.insert("payload_sha256".to_string(), serde_json::json!({ "type": "string", "description": "approval_request 载荷 SHA-256" }));
+        props.insert("parent_contract_id".to_string(), serde_json::json!({ "type": "string", "description": "task_delegate 父契约 ID" }));
+        props.insert("child_agent".to_string(), serde_json::json!({ "type": "string", "description": "task_delegate 子 Agent ID" }));
+        props.insert("allowed_tools".to_string(), serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "task_delegate 允许工具" }));
+        props.insert("allowed_paths".to_string(), serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "task_delegate 允许路径" }));
+        props.insert("acceptance_criteria".to_string(), serde_json::json!({ "type": "string", "description": "task_delegate 验收标准" }));
         // 事实层面手工录入参数（fact_* actions）
         for (k, v) in [
             ("asset_path", serde_json::json!({ "type": "string", "description": "目标资产绝对或逻辑路径" })),

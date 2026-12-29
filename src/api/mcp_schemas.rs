@@ -120,6 +120,14 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "work_receipt_verify",
     "work_receipt_list",
     "idempotency_list",
+    "task_renew",
+    "task_delegate",
+    "approval_request",
+    "approval_pending",
+    "approval_decide",
+    "saga_list",
+    "saga_compensate",
+    "change_window_status",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -205,6 +213,14 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "work_receipt_verify",
     "work_receipt_list",
     "idempotency_list",
+    "task_renew",
+    "task_delegate",
+    "approval_request",
+    "approval_pending",
+    "approval_decide",
+    "saga_list",
+    "saga_compensate",
+    "change_window_status",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -975,8 +991,8 @@ mod tests {
 
     #[test]
     fn domain_tools_form_disjoint_exact_partition_of_all_body_state_actions() {
-        assert_eq!(BODY_HANDOFF_ACTIONS.len(), 9);
-        assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 22);
+        assert_eq!(BODY_HANDOFF_ACTIONS.len(), 11);
+        assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 28);
         assert_eq!(BODY_FACT_WRITE_ACTIONS.len(), 11);
         assert_eq!(BODY_OPS_STATE_ACTIONS.len(), 39);
 
@@ -1096,7 +1112,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 81);
+        assert_eq!(full_actions.len(), 89);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -1175,7 +1191,7 @@ mod tests {
             })
             .sum();
         assert_eq!(dev_actions_count, DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions_count, 60);
+        assert_eq!(dev_actions_count, 68);
 
         let ops = tool_schemas_for_profile(McpToolProfile::Ops);
         assert_eq!(ops.len(), 23);
@@ -1213,6 +1229,21 @@ mod tests {
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, w4));
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Ops, w4));
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Full, w4));
+        }
+        for w5 in [
+            "task_renew",
+            "task_delegate",
+            "approval_request",
+            "approval_pending",
+            "approval_decide",
+            "saga_list",
+            "saga_compensate",
+            "change_window_status",
+        ] {
+            assert!(!body_state_action_allowed_in_profile(McpToolProfile::Core, w5));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, w5));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Ops, w5));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Full, w5));
         }
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);

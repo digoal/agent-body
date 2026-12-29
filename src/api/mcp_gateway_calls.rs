@@ -13,9 +13,13 @@ use crate::hooks::bus::{
     ReflexMiddleware,
 };
 use crate::hooks::connectors::{McpGatewayConnector, GATEWAY_PDP_NAMESPACE};
+use crate::hooks::change_window::{evaluate_change_window_and_record, ChangeWindowAction};
 use crate::hooks::idempotency_guard::{
-    check_or_block, is_mutating_tool, record_execution_outcome, IdempotencyCheckInput,
-    IdempotencyDecision,
+    acquire_in_flight_lock, is_mutating_tool, record_execution_outcome,
+    record_execution_outcome_with_summary_at, IdempotencyCheckInput, IdempotencyDecision,
+};
+use crate::hooks::temporal_policy::{
+    default_policy_state_dir, evaluate_and_record_temporal_policy, load_policy_state,
 };
 use crate::hooks::middleware::{
     CapabilityAuditMiddleware, DualAuditMiddleware, IfcGuardMiddleware, PdpGuardMiddleware,
@@ -133,6 +137,69 @@ impl McpGatewayServer {
         };
         let brain_client = inv.identity.client.clone();
 
+        // 2.2. Wave 5 (RFC 30 REQ-1 / REQ-2): 时序单调最小权限与变更冻结窗口守卫（默认关闭，按需启用）
+        if self.host_cfg.runtime.temporal_policy_enabled {
+            let policy_dir = default_policy_state_dir(&self.host_cfg);
+            if let Some(state) = load_policy_state(&policy_dir, &self.session_id) {
+                let cap = format!("{}:{}", managed.cfg.name, tool_name);
+                let eval = evaluate_and_record_temporal_policy(
+                    &self.storage,
+                    &state,
+                    &cap,
+                    &brain_client,
+                    chrono::Utc::now(),
+                );
+                if !eval.decision.is_allowed() {
+                    let verdict = BusVerdict::Deny {
+                        code: "TEMPORAL_POLICY_DENIED".to_string(),
+                        reason: eval.reason,
+                        recovery_hint: "Session capability scope or temporal window forbids this call.".to_string(),
+                    };
+                    return self.short_circuit_deny(
+                        &mut ctx,
+                        &inv,
+                        &connector,
+                        verdict,
+                        "temporal_policy_guard",
+                        t0,
+                    );
+                }
+            }
+        }
+        if !self.host_cfg.runtime.change_freeze_windows.is_empty()
+            && is_mutating_tool(tool_name, &arguments)
+        {
+            let qtool = format!("{}__{}", managed.cfg.name, tool_name);
+            let win_dec = evaluate_change_window_and_record(
+                &self.storage,
+                &self.host_cfg.runtime.change_freeze_windows,
+                &qtool,
+                &brain_client,
+                chrono::Utc::now(),
+            );
+            match win_dec.action {
+                ChangeWindowAction::Block => {
+                    let verdict = BusVerdict::Deny {
+                        code: "CHANGE_WINDOW_FROZEN".to_string(),
+                        reason: win_dec.reason,
+                        recovery_hint: "Retry outside the configured change freeze window or enqueue a HITL approval request.".to_string(),
+                    };
+                    return self.short_circuit_deny(
+                        &mut ctx,
+                        &inv,
+                        &connector,
+                        verdict,
+                        "change_window_guard",
+                        t0,
+                    );
+                }
+                ChangeWindowAction::Warn => {
+                    ctx.annotations.push(format!("change_window_warn={}", win_dec.reason));
+                }
+                ChangeWindowAction::Allow => {}
+            }
+        }
+
         // 2.25. RFC 27 现实与行动代数 Pre-Flight（R0 只读直通 / R1 预演证据 / R2 Saga 补偿计划 / R3 载荷绑定审批与污点熔断）
         let session_tainted =
             RealityTransactionEngine::is_session_tainted(&self.host_cfg, &self.session_id);
@@ -240,7 +307,7 @@ impl McpGatewayServer {
                 retry_after_secs,
                 fingerprint,
                 ..
-            } = check_or_block(&self.storage, &idem_in)
+            } = acquire_in_flight_lock(&self.storage, &idem_in)
             {
                 let verdict = BusVerdict::Deny {
                     code,
@@ -361,7 +428,16 @@ impl McpGatewayServer {
                 &caller_scope,
             )
             .with_brain_client(&brain_client);
-            if let Err(idem_err) = record_execution_outcome(&self.storage, &idem_in, !is_err) {
+            let summary = (!is_err)
+                .then(|| extract_mcp_result_text(&upstream_result))
+                .flatten();
+            if let Err(idem_err) = record_execution_outcome_with_summary_at(
+                &self.storage,
+                &idem_in,
+                !is_err,
+                summary.as_deref(),
+                chrono::Utc::now().timestamp(),
+            ) {
                 eprintln!("[IdempotencyGuard][WARN] 提交幂等锁状态异常: {}", idem_err);
             }
         }

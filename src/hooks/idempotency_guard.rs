@@ -29,9 +29,20 @@ const MAX_EXPLICIT_KEY_LEN: usize = 256;
 const MAX_DETAIL_BYTES: usize = 240;
 
 pub const IDEMPOTENCY_BLOCK_CODE: &str = "IDEMPOTENCY_DUPLICATE_BLOCKED";
+pub const IDEMPOTENCY_EVENT_IN_FLIGHT: &str = "idempotency.in_flight";
 pub const IDEMPOTENCY_EVENT_COMMITTED: &str = "idempotency.committed";
 pub const IDEMPOTENCY_EVENT_BLOCKED: &str = "idempotency.blocked";
 pub const TELEMETRY_KIND_IDEMPOTENCY: &str = "idempotency_guard";
+
+/// Wave 5 (RFC 30 REQ-5): 幂等状态机（区分在途并发锁与已完成回放）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdempotencyStatus {
+    InFlight,
+    #[default]
+    Completed,
+    FailedRetryable,
+}
 
 const READONLY_EXACT_NAMES: &[&str] = &[
     "ping",
@@ -190,6 +201,10 @@ pub struct IdempotencyRecord {
     pub expires_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev_event_id: Option<String>,
+    #[serde(default)]
+    pub status: IdempotencyStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_summary: Option<String>,
 }
 
 /// 对外只读查询返回的幂等记录视图
@@ -476,6 +491,8 @@ pub fn check_or_block_at(
             recorded_at: now_rfc,
             expires_at: matched_rec.expires_at.clone(),
             prev_event_id: Some(matched_event_id.clone()),
+            status: matched_rec.status,
+            response_summary: matched_rec.response_summary.clone(),
         };
         if let Err(err) = append_record(storage, IDEMPOTENCY_EVENT_BLOCKED, &block_rec) {
             eprintln!("[IdempotencyGuard][WARN] 记录重复拦截事件失败: {}", err);
@@ -567,6 +584,171 @@ pub fn record_execution_outcome_at(
         recorded_at: epoch_to_rfc3339(now_epoch),
         expires_at: epoch_to_rfc3339(expires_at_epoch),
         prev_event_id: None,
+        status: IdempotencyStatus::Completed,
+        response_summary: None,
+    };
+    append_record(storage, IDEMPOTENCY_EVENT_COMMITTED, &record)?;
+    emit_telemetry(
+        storage,
+        input.brain_client,
+        &qname,
+        "commit_lock",
+        "committed",
+        &format!("fp={} src={} ttl={ttl}", fp_prefix(&fingerprint), key_source),
+    );
+    Ok(Some(record))
+}
+
+/// Wave 5 (RFC 30 REQ-5): 获取 `IN_PROGRESS` 在途锁；若已完成则携带 `response_summary` 供重试回放。
+pub fn acquire_in_flight_lock(
+    storage: &Storage,
+    input: &IdempotencyCheckInput<'_>,
+) -> IdempotencyDecision {
+    acquire_in_flight_lock_at(storage, input, Utc::now().timestamp())
+}
+
+pub fn acquire_in_flight_lock_at(
+    storage: &Storage,
+    input: &IdempotencyCheckInput<'_>,
+    now_epoch: i64,
+) -> IdempotencyDecision {
+    if !is_mutating_tool(input.tool, input.args) {
+        return IdempotencyDecision::Exempt {
+            reason: "readonly_tool".to_string(),
+        };
+    }
+    let decision = check_or_block_at(storage, input, now_epoch);
+    if matches!(decision, IdempotencyDecision::Block { .. }) {
+        return decision;
+    }
+    let ttl = normalize_ttl(input.ttl_secs).min(120);
+    let explicit_key = extract_explicit_idempotency_key(input.args, input.header_key);
+    let (fingerprint, key_source) = compute_fingerprint(
+        input.server,
+        input.tool,
+        input.args,
+        input.caller_scope,
+        explicit_key.as_deref(),
+    );
+    // 检查是否存在未过期的 InFlight 锁
+    let since_iso = epoch_to_rfc3339(now_epoch.saturating_sub(MAX_IDEMPOTENCY_TTL_SECS));
+    let filter = EventQueryFilter {
+        stream: Some(IDEMPOTENCY_STREAM.to_string()),
+        event_type: Some(IDEMPOTENCY_EVENT_IN_FLIGHT.to_string()),
+        since_iso: Some(since_iso),
+        limit: 0,
+        ..Default::default()
+    };
+    let events = match storage.provider().event_query(&filter) {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("[IdempotencyGuard][WARN] 查询在途锁失败，fail-open 放行: {}", err);
+            Vec::new()
+        }
+    };
+    let active_flight = events.into_iter().find_map(|ev| {
+        let rec = serde_json::from_value::<IdempotencyRecord>(ev.payload).ok()?;
+        if rec.status == IdempotencyStatus::InFlight
+            && rec.fingerprint == fingerprint
+            && now_epoch < rec.expires_at_epoch
+        {
+            Some((ev.event_id, rec))
+        } else {
+            None
+        }
+    });
+    if let Some((matched_event_id, matched_rec)) = active_flight {
+        let retry_after_secs = matched_rec.expires_at_epoch.saturating_sub(now_epoch).max(1);
+        let qname = qualified_tool_name(input.server, input.tool);
+        emit_telemetry(
+            storage,
+            input.brain_client,
+            &qname,
+            "duplicate_block",
+            "blocked",
+            &format!("fp={} in_flight={matched_event_id}", fp_prefix(&fingerprint)),
+        );
+        return IdempotencyDecision::Block {
+            code: "IDEMPOTENCY_IN_FLIGHT".to_string(),
+            fingerprint,
+            key_source: key_source.to_string(),
+            matched_event_id,
+            matched_at: matched_rec.recorded_at,
+            expires_at: matched_rec.expires_at,
+            retry_after_secs,
+            reason: format!("Mutating call `{qname}` is currently in progress; retry after {retry_after_secs}s."),
+        };
+    }
+
+    let expires_at_epoch = now_epoch.saturating_add(ttl);
+    let lock_rec = IdempotencyRecord {
+        fingerprint: fingerprint.clone(),
+        key_source: key_source.to_string(),
+        server: input.server.trim().to_string(),
+        tool: input.tool.trim().to_string(),
+        caller_scope: input.caller_scope.trim().to_string(),
+        outcome: "in_flight".to_string(),
+        succeeded: false,
+        ttl_secs: ttl,
+        recorded_at_epoch: now_epoch,
+        expires_at_epoch,
+        recorded_at: epoch_to_rfc3339(now_epoch),
+        expires_at: epoch_to_rfc3339(expires_at_epoch),
+        prev_event_id: None,
+        status: IdempotencyStatus::InFlight,
+        response_summary: None,
+    };
+    if let Err(err) = append_record(storage, IDEMPOTENCY_EVENT_IN_FLIGHT, &lock_rec) {
+        eprintln!("[IdempotencyGuard][WARN] 写入 IN_FLIGHT 锁失败: {}", err);
+    }
+    IdempotencyDecision::Allow {
+        fingerprint,
+        key_source: key_source.to_string(),
+        mutating: true,
+    }
+}
+
+/// Wave 5 (RFC 30 REQ-5): 提交结果并可选缓存脱敏响应摘要供重试安全回放。
+pub fn record_execution_outcome_with_summary_at(
+    storage: &Storage,
+    input: &IdempotencyCheckInput<'_>,
+    succeeded: bool,
+    response_summary: Option<&str>,
+    now_epoch: i64,
+) -> Result<Option<IdempotencyRecord>> {
+    if !is_mutating_tool(input.tool, input.args) {
+        return Ok(None);
+    }
+    if !succeeded {
+        return record_execution_outcome_at(storage, input, false, now_epoch);
+    }
+    let ttl = normalize_ttl(input.ttl_secs);
+    let explicit_key = extract_explicit_idempotency_key(input.args, input.header_key);
+    let (fingerprint, key_source) = compute_fingerprint(
+        input.server,
+        input.tool,
+        input.args,
+        input.caller_scope,
+        explicit_key.as_deref(),
+    );
+    let qname = qualified_tool_name(input.server, input.tool);
+    let expires_at_epoch = now_epoch.saturating_add(ttl);
+    let record = IdempotencyRecord {
+        fingerprint: fingerprint.clone(),
+        key_source: key_source.to_string(),
+        server: input.server.trim().to_string(),
+        tool: input.tool.trim().to_string(),
+        caller_scope: input.caller_scope.trim().to_string(),
+        outcome: "committed".to_string(),
+        succeeded: true,
+        ttl_secs: ttl,
+        recorded_at_epoch: now_epoch,
+        expires_at_epoch,
+        recorded_at: epoch_to_rfc3339(now_epoch),
+        expires_at: epoch_to_rfc3339(expires_at_epoch),
+        prev_event_id: None,
+        status: IdempotencyStatus::Completed,
+        response_summary: response_summary.map(|s| truncate_utf8_bytes(s.trim(), MAX_DETAIL_BYTES)),
     };
     append_record(storage, IDEMPOTENCY_EVENT_COMMITTED, &record)?;
     emit_telemetry(

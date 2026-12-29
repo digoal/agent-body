@@ -864,7 +864,28 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
         }
         let file_path = extract_tool_file_path(&raw_args);
         record_guardrails_post_failure(cfg, payload, conv_id, &mapped_lower, &raw_args, &err_text);
-        crate::hooks::failure_taxonomy::record_classified_failure_with_storage(storage, "bridge_tool", tname, None, &err_text);
+        let mut body_args = serde_json::Map::new();
+        if let Some(cmd) = raw_args
+            .get("CommandLine")
+            .or_else(|| raw_args.get("command"))
+            .and_then(|v| v.as_str())
+        {
+            if !cmd.is_empty() {
+                body_args.insert("command".to_string(), json!(cmd));
+            }
+        }
+        if !file_path.is_empty() {
+            body_args.insert("path".to_string(), json!(file_path));
+        }
+        let body_args_val = Value::Object(body_args);
+        let rx = crate::hooks::OptimisticFailureDiagnoser::diagnose(
+            storage,
+            tname,
+            &body_args_val,
+            &err_text,
+        );
+        let diag_code = rx.as_ref().map(|r| r.failure_kind.as_str());
+        crate::hooks::failure_taxonomy::record_classified_failure_with_storage(storage, "bridge_tool", tname, diag_code, &err_text);
         if !file_path.is_empty()
             && matches!(
                 mapped_lower.as_str(),
@@ -879,16 +900,6 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
         {
             ledger_store.invalidate_path(conv_id, file_path, cwd, step_idx);
         }
-        let mut body_args = serde_json::Map::new();
-        if let Some(cmd) = raw_args
-            .get("CommandLine")
-            .or_else(|| raw_args.get("command"))
-            .and_then(|v| v.as_str())
-        {
-            if !cmd.is_empty() {
-                body_args.insert("command".to_string(), json!(cmd));
-            }
-        }
         if matches!(
             mapped_lower.as_str(),
             "run_command" | "bash" | "shell" | "exec" | "execute_command"
@@ -896,27 +907,21 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
             let cmd = extract_cmd_line(&raw_args);
             crate::hooks::cognitive_loop::record_command_failure(cfg, conv_id, cmd, &err_text);
         }
-        if !file_path.is_empty() {
-            body_args.insert("path".to_string(), json!(file_path));
-        }
-        let engine = AgentHookEngine::new(storage.clone());
-        let res = engine.post_tool_call_with_error(
-            tname,
-            &Value::Object(body_args),
-            false,
-            Some(&err_text),
-        );
-        if let Some(rx) = res.recovery_prescription {
-            let mut hint = format!(
-                "[agent-body AOPCC 自愈处方 | {}] {}",
-                rx.failure_kind, rx.root_cause
+        if let Some(rx) = rx {
+            let mode_str = crate::hooks::ConcurrencyPolicyClassifier::classify(tname, &body_args_val)
+                .mode
+                .as_str();
+            crate::hooks::prescription::handle_bridge_aopcc_failure(
+                storage,
+                conv_id,
+                &mapped_lower,
+                tname,
+                mode_str,
+                &rx,
             );
-            if !rx.recovery_actions.is_empty() {
-                let actions: Vec<String> = rx.recovery_actions.into_iter().take(3).collect();
-                hint.push_str(" | 建议动作: ");
-                hint.push_str(&actions.join(" ; "));
-            }
-            append_rx_cache(payload, &hint);
+        } else {
+            let engine = AgentHookEngine::new(storage.clone());
+            drop(engine.post_tool_call_with_error(tname, &body_args_val, false, Some(&err_text)));
         }
         return json!({});
     }
@@ -958,6 +963,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     let _captured =
         crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
     crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, &raw_args, cwd);
+    crate::hooks::prescription::handle_bridge_aopcc_success(storage, conv_id, &mapped_lower, tname);
     record_guardrails_post_success(cfg, payload, conv_id, &mapped_lower, &raw_args);
     json!({})
 }

@@ -26,7 +26,10 @@ pub const MAX_RX_CACHE_BYTES: usize = 2600;
 const MAX_NAV_RX_BYTES: usize = 900;
 
 /// AOPCC 自愈处方单轮最大字节预算（同类仅保留最新 1 条，避免多条错误叠加挤占上下文）
-const MAX_AOPCC_RX_BYTES: usize = 600;
+const MAX_AOPCC_RX_BYTES: usize = 320;
+
+/// 会话级 Pending AOPCC 自愈跟踪窗口（秒），与 scorecard NEXT_HOP_WINDOW_SECS 对齐
+pub const AOPCC_PENDING_TTL_SECS: i64 = 180;
 
 /// 按会话 ID 计算处方缓存路径
 pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
@@ -284,6 +287,26 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
     }
 }
 
+/// 将 `\n\n` 拼接的复合处方文本拆分为 `(source, segment)` 列表，避免多源缓存整块误归因到单一来源。
+pub fn split_injection_segments(hint: &str) -> Vec<(&'static str, &str)> {
+    let segs: Vec<(&'static str, &str)> = hint
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| (classify_injection_source(s), s))
+        .collect();
+    if segs.is_empty() {
+        let trimmed = hint.trim();
+        if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![(classify_injection_source(trimmed), trimmed)]
+        }
+    } else {
+        segs
+    }
+}
+
 /// 追加一条注入记录（失败只告警，**绝不阻断注入主链路**）
 pub fn record_injection(conv_id: &str, hint: &str) {
     // 测试二进制默认**不写生产账本**——否则一次 `cargo test` 就会污染用户的真实数据；
@@ -291,19 +314,32 @@ pub fn record_injection(conv_id: &str, hint: &str) {
     if std::env::var_os("AGENT_BODY_PRESCRIPTION_INJECTIONS").is_none() && is_test_binary() {
         return;
     }
-    let now = chrono::Utc::now();
-    let rec = InjectionRecord {
-        conv_id: conv_id.to_string(),
-        injected_at: now.to_rfc3339(),
-        injected_ts: now.timestamp(),
-        bytes: hint.len() as u64,
-        est_tokens: crate::benchmark::provenance::estimate_tokens(hint).max(0) as u64,
-        source: classify_injection_source(hint).to_string(),
-    };
-    let Ok(line) = serde_json::to_string(&rec) else {
-        eprintln!("[Prescription][WARN] 序列化注入记录失败");
+    let segments = split_injection_segments(hint);
+    if segments.is_empty() {
         return;
-    };
+    }
+    let now = chrono::Utc::now();
+    let injected_at = now.to_rfc3339();
+    let injected_ts = now.timestamp();
+    let mut lines = Vec::with_capacity(segments.len());
+    for (src, seg) in segments {
+        let rec = InjectionRecord {
+            conv_id: conv_id.to_string(),
+            injected_at: injected_at.clone(),
+            injected_ts,
+            bytes: seg.len() as u64,
+            est_tokens: crate::benchmark::provenance::estimate_tokens(seg).max(0) as u64,
+            source: src.to_string(),
+        };
+        if let Ok(line) = serde_json::to_string(&rec) {
+            lines.push(line);
+        } else {
+            eprintln!("[Prescription][WARN] 序列化注入记录失败");
+        }
+    }
+    if lines.is_empty() {
+        return;
+    }
     let path = injections_path();
     if let Some(parent) = path.parent() {
         if let Err(e) = fs::create_dir_all(parent) {
@@ -313,7 +349,9 @@ pub fn record_injection(conv_id: &str, hint: &str) {
     }
     let appended = (|| -> std::io::Result<()> {
         let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        writeln!(f, "{}", line)?;
+        for line in &lines {
+            writeln!(f, "{}", line)?;
+        }
         Ok(())
     })();
     if let Err(e) = appended {
@@ -386,6 +424,272 @@ pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
         }
     }
     slice.to_string()
+}
+
+/// 精简 AOPCC 自愈处方文本（保留前缀以便归类，仅附首条建议动作并截断至 `MAX_AOPCC_RX_BYTES`）
+pub fn format_compact_aopcc_hint(
+    failure_kind: &str,
+    root_cause: &str,
+    recovery_actions: &[String],
+) -> String {
+    let cause = root_cause.trim();
+    let hint = match recovery_actions.first().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(action) => format!(
+            "[agent-body AOPCC 自愈处方 | {}] {} | 建议: {}",
+            failure_kind, cause, action
+        ),
+        None => format!("[agent-body AOPCC 自愈处方 | {}] {}", failure_kind, cause),
+    };
+    truncate_utf8_bytes(&hint, MAX_AOPCC_RX_BYTES)
+}
+
+/// 归一化工具族名称，用于同会话 Pending AOPCC 闭环匹配
+pub fn normalize_aopcc_tool_family(tool_name: &str) -> String {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "run_command" | "bash" | "shell" | "exec" | "execute_command" => "run_command".to_string(),
+        "write_file"
+        | "edit_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "apply_patch" => "file_edit".to_string(),
+        _ => lower,
+    }
+}
+
+/// 单条会话级 Pending AOPCC 自愈跟踪记录
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingAopccEntry {
+    pub tool_family: String,
+    pub failure_kind: String,
+    pub target: String,
+    pub prescribed_at: i64,
+    #[serde(default)]
+    pub repeat_count: u32,
+}
+
+/// 失败时对同会话 Pending AOPCC 状态的判定结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AopccPendingAction {
+    EmitNew,
+    SuppressRepeat { repeat_count: u32 },
+}
+
+fn aopcc_pending_path_for_conv(conv_id: &str) -> PathBuf {
+    let safe_id: String = conv_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let final_id = if safe_id.is_empty() {
+        "default".to_string()
+    } else {
+        safe_id
+    };
+    if let Ok(dir) = std::env::var("AGENT_BODY_RX_CACHE_DIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join(format!("aopcc_pending_{}.json", final_id));
+        }
+    }
+    if is_test_binary() {
+        return std::env::temp_dir()
+            .join("agent-body-test-rx")
+            .join(format!("aopcc_pending_{}.json", final_id));
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home)
+        .join(".agent-body")
+        .join("tmp")
+        .join(format!("aopcc_pending_{}.json", final_id))
+}
+
+fn load_active_pending_aopcc(path: &std::path::Path, now_ts: i64) -> Vec<PendingAopccEntry> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let parsed: Vec<PendingAopccEntry> = serde_json::from_str(&raw).unwrap_or_default();
+    parsed
+        .into_iter()
+        .filter(|e| now_ts >= e.prescribed_at && (now_ts - e.prescribed_at) <= AOPCC_PENDING_TTL_SECS)
+        .collect()
+}
+
+fn save_pending_aopcc(path: &std::path::Path, entries: &[PendingAopccEntry]) {
+    if entries.is_empty() {
+        if path.exists() {
+            if let Err(e) = fs::remove_file(path) {
+                eprintln!("[Prescription][WARN] 清理 AOPCC pending 文件失败 ({:?}): {}", path, e);
+            }
+        }
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            eprintln!("[Prescription][WARN] 创建 AOPCC pending 目录失败 ({:?}): {}", parent, e);
+            return;
+        }
+    }
+    if let Ok(json) = serde_json::to_string(entries) {
+        if let Err(e) = fs::write(path, json) {
+            eprintln!("[Prescription][WARN] 写入 AOPCC pending 文件失败 ({:?}): {}", path, e);
+        }
+    }
+}
+
+/// 记录新处方或抑制 180s 窗口内同 `(conv_id, tool_family, failure_kind)` 的重复处方
+pub fn record_or_dedup_pending_aopcc(
+    conv_id: &str,
+    tool_name: &str,
+    failure_kind: &str,
+    target: &str,
+    now_ts: i64,
+) -> AopccPendingAction {
+    let path = aopcc_pending_path_for_conv(conv_id);
+    let family = normalize_aopcc_tool_family(tool_name);
+    let mut entries = load_active_pending_aopcc(&path, now_ts);
+    if let Some(existing) = entries
+        .iter_mut()
+        .find(|e| e.tool_family == family && e.failure_kind == failure_kind)
+    {
+        existing.repeat_count = existing.repeat_count.saturating_add(1);
+        let repeat_count = existing.repeat_count;
+        save_pending_aopcc(&path, &entries);
+        return AopccPendingAction::SuppressRepeat { repeat_count };
+    }
+    entries.retain(|e| e.tool_family != family);
+    entries.push(PendingAopccEntry {
+        tool_family: family,
+        failure_kind: failure_kind.to_string(),
+        target: target.to_string(),
+        prescribed_at: now_ts,
+        repeat_count: 0,
+    });
+    if entries.len() > 8 {
+        let drop_n = entries.len() - 8;
+        entries.drain(0..drop_n);
+    }
+    save_pending_aopcc(&path, &entries);
+    AopccPendingAction::EmitNew
+}
+
+/// 工具成功时核销同 `tool_family` 在 180s 窗口内的 Pending AOPCC 条目
+pub fn resolve_pending_aopcc_on_success(
+    conv_id: &str,
+    tool_name: &str,
+    now_ts: i64,
+) -> Option<PendingAopccEntry> {
+    let path = aopcc_pending_path_for_conv(conv_id);
+    if !path.exists() {
+        return None;
+    }
+    let family = normalize_aopcc_tool_family(tool_name);
+    let mut entries = load_active_pending_aopcc(&path, now_ts);
+    let idx = entries.iter().position(|e| e.tool_family == family);
+    let resolved = idx.map(|i| entries.remove(i));
+    save_pending_aopcc(&path, &entries);
+    resolved
+}
+
+fn short_sid(conv_id: &str) -> String {
+    let trimmed = conv_id.trim();
+    if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed.chars().take(16).collect()
+    }
+}
+
+/// Hook 桥接层：处理 AOPCC 失败诊断（去重、审计、遥测、精简处方注入）
+pub fn handle_bridge_aopcc_failure(
+    storage: &crate::storage::Storage,
+    conv_id: &str,
+    mapped_lower: &str,
+    tname: &str,
+    concurrency_mode: &str,
+    rx: &crate::hooks::FailureRecoveryPrescription,
+) -> bool {
+    let now_ts = chrono::Utc::now().timestamp();
+    let sid = short_sid(conv_id);
+    let detail = format!("sid={} kind={} target={}", sid, rx.failure_kind, rx.target);
+    match record_or_dedup_pending_aopcc(conv_id, mapped_lower, &rx.failure_kind, &rx.target, now_ts) {
+        AopccPendingAction::EmitNew => {
+            crate::audit::AuditLogger::record_best_effort(
+                storage,
+                crate::audit::AuditEventInput::in_agent("hook", "hook_post_recovery", tname)
+                    .with_target("tool_target", rx.target.clone())
+                    .with_concurrency_mode(concurrency_mode.to_string())
+                    .with_outcome("recovered")
+                    .with_elapsed_us(rx.elapsed_us as i64)
+                    .with_delta(serde_json::json!({
+                        "failure_kind": rx.failure_kind,
+                        "root_cause": rx.root_cause,
+                        "lease_downgraded": rx.lease_downgraded,
+                        "recovery_actions": rx.recovery_actions,
+                    })),
+            );
+            crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+                storage,
+                "aopcc_recovery",
+                "hooks",
+                tname,
+                "aopcc_recovery",
+                "prescribed",
+                &detail,
+            );
+            let hint = format_compact_aopcc_hint(&rx.failure_kind, &rx.root_cause, &rx.recovery_actions);
+            let rx_conv = if conv_id.trim().is_empty() { "default" } else { conv_id };
+            push_rx_hint(rx_conv, &hint);
+            true
+        }
+        AopccPendingAction::SuppressRepeat { repeat_count } => {
+            if repeat_count == 1 {
+                crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+                    storage,
+                    "aopcc_recovery",
+                    "hooks",
+                    tname,
+                    "aopcc_recovery",
+                    "repeat_fail",
+                    &detail,
+                );
+            }
+            false
+        }
+    }
+}
+
+/// Hook 桥接层：工具成功时核销同工具族 Pending AOPCC 并写入诚实 `recovered` 遥测
+pub fn handle_bridge_aopcc_success(
+    storage: &crate::storage::Storage,
+    conv_id: &str,
+    mapped_lower: &str,
+    tname: &str,
+) -> bool {
+    let now_ts = chrono::Utc::now().timestamp();
+    let Some(entry) = resolve_pending_aopcc_on_success(conv_id, mapped_lower, now_ts) else {
+        return false;
+    };
+    let sid = short_sid(conv_id);
+    let detail = format!("sid={} kind={} target={}", sid, entry.failure_kind, entry.target);
+    crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+        storage,
+        "aopcc_recovery",
+        "hooks",
+        tname,
+        "aopcc_recovery",
+        "recovered",
+        &detail,
+    );
+    true
 }
 
 #[cfg(test)]
@@ -526,5 +830,77 @@ mod tests {
         assert_eq!(final_txt.matches("[agent-body AOPCC 自愈处方").count(), 1);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_wave5_split_injection_segments_and_320b_aopcc_cap() {
+        assert_eq!(MAX_AOPCC_RX_BYTES, 320);
+        let compound = "[agent-body 文件骨架导览] a.rs\n\n[agent-body AOPCC 自愈处方 | timeout] retry\n\n[agent-body 预算护栏] 80%";
+        let segs = split_injection_segments(compound);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].0, "outline");
+        assert_eq!(segs[1].0, "aopcc_recovery");
+        assert_eq!(segs[2].0, "budget_guard");
+
+        // UTF-8 中文安全截断 <= 320B
+        let long_cn = format!("[agent-body AOPCC 自愈处方 | err] {}", "中文字段".repeat(80));
+        let clipped = truncate_utf8_bytes(&long_cn, MAX_AOPCC_RX_BYTES);
+        assert!(clipped.len() <= 320);
+        assert!(std::str::from_utf8(clipped.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn test_compact_aopcc_hint_keeps_single_action_and_prefix() {
+        let actions = vec![
+            "先检查 --help 确认子命令参数".to_string(),
+            "不要重复猜参数".to_string(),
+            "必要时查阅手册".to_string(),
+        ];
+        let hint = format_compact_aopcc_hint("CLI_USAGE_ERROR", "命令行参数拼写有误", &actions);
+        assert_eq!(classify_injection_source(&hint), "aopcc_recovery");
+        assert!(hint.contains("建议: 先检查 --help 确认子命令参数"));
+        assert!(!hint.contains("不要重复猜参数"));
+        assert!(!hint.contains("必要时查阅手册"));
+        assert!(hint.len() <= MAX_AOPCC_RX_BYTES);
+    }
+
+    #[test]
+    fn test_pending_aopcc_dedup_ttl_and_tool_family_resolution() {
+        let conv = format!("test-aopcc-pending-{}", std::process::id());
+        let p = aopcc_pending_path_for_conv(&conv);
+        let _ = fs::remove_file(&p);
+
+        let t0 = 1_700_000_000i64;
+        assert_eq!(
+            record_or_dedup_pending_aopcc(&conv, "run_command", "CLI_USAGE_ERROR", "cli:usage", t0),
+            AopccPendingAction::EmitNew
+        );
+        assert_eq!(
+            record_or_dedup_pending_aopcc(&conv, "bash", "CLI_USAGE_ERROR", "cli:usage", t0 + 15),
+            AopccPendingAction::SuppressRepeat { repeat_count: 1 }
+        );
+        assert_eq!(
+            record_or_dedup_pending_aopcc(&conv, "run_command", "CLI_USAGE_ERROR", "cli:usage", t0 + 30),
+            AopccPendingAction::SuppressRepeat { repeat_count: 2 }
+        );
+        // 中间 edit_file 成功不得误消 run_command 的 pending
+        assert!(resolve_pending_aopcc_on_success(&conv, "edit_file", t0 + 40).is_none());
+        // 同工具族 run_command 成功应核销 pending
+        let resolved = resolve_pending_aopcc_on_success(&conv, "run_command", t0 + 60)
+            .expect("should resolve run_command pending");
+        assert_eq!(resolved.failure_kind, "CLI_USAGE_ERROR");
+        assert_eq!(resolved.repeat_count, 2);
+        assert!(!p.exists(), "pending file should be deleted when empty");
+
+        // 超过 180s 后重新发射
+        assert_eq!(
+            record_or_dedup_pending_aopcc(&conv, "run_command", "SQLITE_SCHEMA", "sqlite:schema_sql", t0),
+            AopccPendingAction::EmitNew
+        );
+        assert_eq!(
+            record_or_dedup_pending_aopcc(&conv, "run_command", "SQLITE_SCHEMA", "sqlite:schema_sql", t0 + 181),
+            AopccPendingAction::EmitNew
+        );
+        let _ = fs::remove_file(&p);
     }
 }

@@ -1,5 +1,5 @@
 //! Wave 4 企业级数字员工集成测试：
-//! 1. `FEATURE_CATALOG` 18 项契约完整性与 #15~#18 确定性评估
+//! 1. `FEATURE_CATALOG` 契约完整性与 #15~#18 确定性评估
 //! 2. Wave 3 校准回归（`undo_checkpoint` dry_run 剔除/`deleted_new_file`、`read_ledger`、`handoff_verify`、`preflight_edit`、`session_taint`、`budget_guard`）
 //! 3. `idempotency_guard`（写操作去重阻断、失败重试放行、只读豁免、`list_recent_records`）
 //! 4. `approval_binding`（载荷/代理绑定校验 fail-closed、未绑定兼容）
@@ -96,7 +96,7 @@ fn core_profile_strictly_frozen_and_new_actions_parity() {
 
 #[test]
 fn feature_catalog_18_and_wave3_calibration_regressions() {
-    assert_eq!(FEATURE_CATALOG.len(), 18);
+    assert_eq!(FEATURE_CATALOG.len(), 22);
     let storage = Storage::open_in_memory().expect("open_in_memory");
 
     // Wave 3 calibration: undo_checkpoint dry_run excluded & deleted_new_file counted ok
@@ -132,7 +132,7 @@ fn feature_catalog_18_and_wave3_calibration_regressions() {
     emit_ht(&storage, "budget_guard", "budget_ask", "exceeded", 0, "a");
 
     let report = ProductEvolutionEngine::evaluate(&storage, "all", 10);
-    assert_eq!(report.feature_scorecards.len(), 18);
+    assert_eq!(report.feature_scorecards.len(), FEATURE_CATALOG.len());
     let card = |id: &str| {
         report
             .feature_scorecards
@@ -285,6 +285,33 @@ fn wave4_primitives_end_to_end_and_scorecard_evaluation() {
     }
 
     // 4. work_receipt (generate, chain, verify valid, detect tamper, list)
+    // Bracket the test's execution window with sess-w4 audit events so session-scoped
+    // receipt aggregation captures the untagged idempotency/approval events created above.
+    let start_ts = chrono::DateTime::from_timestamp(t0 - 10, 0).expect("t0 timestamp");
+    let end_ts = chrono::Utc::now() + chrono::Duration::seconds(2);
+    for (suffix, ts) in [("start", start_ts), ("end", end_ts)] {
+        storage
+            .insert_audit_event(&agent_body::storage::models::AuditEventRecord {
+                event_id: format!("audit-w4-{suffix}"),
+                trace_id: "trace-w4".into(),
+                session_id: "sess-w4".into(),
+                domain: "IN_AGENT".into(),
+                actor_kind: "agent_session".into(),
+                actor_id: "agent-w4".into(),
+                source_channel: "wave4_test".into(),
+                category: "tool_call".into(),
+                action: suffix.into(),
+                target_type: "session".into(),
+                target_id: "sess-w4".into(),
+                concurrency_mode: None,
+                outcome: "success".into(),
+                before_after_delta: json!({}),
+                elapsed_us: 1,
+                evidence_sha256: "0".repeat(64),
+                created_at: ts.to_rfc3339(),
+            })
+            .expect("record sess-w4 bracket audit");
+    }
     let tmp = tempfile::NamedTempFile::new().expect("tmp");
     std::fs::write(tmp.path(), b"receipt-body-secret").expect("write");
     let r1 = generate_work_receipt(
@@ -399,7 +426,7 @@ fn wave4_primitives_end_to_end_and_scorecard_evaluation() {
     let r_sc = web_req("/api/v1/body/feature-scorecard?window=all");
     assert_eq!(r_sc.status, StatusCode::OK);
     let r_sc_json: Value = serde_json::from_slice(&r_sc.body).expect("scorecard json");
-    assert_eq!(r_sc_json["data"]["feature_scorecards"].as_array().map(Vec::len), Some(18));
+    assert_eq!(r_sc_json["data"]["feature_scorecards"].as_array().map(Vec::len), Some(FEATURE_CATALOG.len()));
     assert!(r_sc_json["data"]["failure_taxonomy_summary"].is_object());
 
     // Tamper r1 in SQLite and verify failure detected via stream query

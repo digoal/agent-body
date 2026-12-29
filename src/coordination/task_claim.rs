@@ -48,6 +48,10 @@ pub struct TaskClaim {
     pub agent_id: String,
     pub fencing_token: u64,
     pub claimed_at: String,
+    #[serde(default)]
+    pub ttl_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 /// 原子任务认领错误
@@ -261,6 +265,12 @@ fn replay_state_from_storage(storage: &Storage) -> Result<RegistryState, String>
                     .and_then(|v| v.as_str())
                     .unwrap_or(&ev.occurred_at)
                     .to_string();
+                let ttl_secs = ev
+                    .payload
+                    .get("ttl_secs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let expires_at = ev.payload.get("expires_at").and_then(|v| v.as_i64());
                 state.active.insert(
                     task_id.clone(),
                     TaskClaim {
@@ -268,6 +278,8 @@ fn replay_state_from_storage(storage: &Storage) -> Result<RegistryState, String>
                         agent_id,
                         fencing_token,
                         claimed_at,
+                        ttl_secs,
+                        expires_at,
                     },
                 );
             }
@@ -315,6 +327,8 @@ impl AtomicTaskClaimRegistry {
             "agent_id": claim.agent_id,
             "fencing_token": claim.fencing_token,
             "claimed_at": claim.claimed_at,
+            "ttl_secs": claim.ttl_secs,
+            "expires_at": claim.expires_at,
         });
         let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
         let event = KernelEventRecord {
@@ -469,6 +483,8 @@ impl AtomicTaskClaimRegistry {
             agent_id: agent_id.to_string(),
             fencing_token,
             claimed_at: Utc::now().to_rfc3339(),
+            ttl_secs: 0,
+            expires_at: None,
         };
         guard
             .highest_token
@@ -626,6 +642,111 @@ impl AtomicTaskClaimRegistry {
             }
         }
         guard.active.values().cloned().collect()
+    }
+
+    /// Wave 5 (RFC 30 REQ-4): 带 TTL 认领任务（注入 `now_epoch` 便于确定性测试）。
+    pub fn claim_with_ttl_at(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        fencing_token: u64,
+        ttl_secs: u64,
+        now_epoch: i64,
+    ) -> Result<TaskClaim, ClaimError> {
+        let ttl = ttl_secs.max(1);
+        let mut claim = self.claim(task_id, agent_id, fencing_token)?;
+        claim.ttl_secs = ttl;
+        claim.expires_at = Some(now_epoch.saturating_add(ttl as i64));
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.active.insert(task_id.to_string(), claim.clone());
+        self.persist_event_best_effort("task_claim.claimed", &claim);
+        Ok(claim)
+    }
+
+    pub fn claim_with_ttl(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        fencing_token: u64,
+        ttl_secs: u64,
+    ) -> Result<TaskClaim, ClaimError> {
+        self.claim_with_ttl_at(task_id, agent_id, fencing_token, ttl_secs, Utc::now().timestamp())
+    }
+
+    /// Wave 5 (RFC 30 REQ-4): 带 TTL 续租（注入 `now_epoch`）。
+    pub fn renew_with_ttl_at(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        fencing_token: u64,
+        ttl_secs: u64,
+        now_epoch: i64,
+    ) -> Result<TaskClaim, ClaimError> {
+        let ttl = ttl_secs.max(1);
+        let mut updated = self.renew(task_id, agent_id, fencing_token)?;
+        updated.ttl_secs = ttl;
+        updated.expires_at = Some(now_epoch.saturating_add(ttl as i64));
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.active.insert(task_id.to_string(), updated.clone());
+        self.persist_event_best_effort("task_claim.renewed", &updated);
+        Ok(updated)
+    }
+
+    pub fn renew_with_ttl(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+        fencing_token: u64,
+        ttl_secs: u64,
+    ) -> Result<TaskClaim, ClaimError> {
+        self.renew_with_ttl_at(task_id, agent_id, fencing_token, ttl_secs, Utc::now().timestamp())
+    }
+
+    /// Wave 5 (RFC 30 REQ-4): 回收所有已超期的租约（注入 `now_epoch`）。
+    pub fn reap_expired_at(&self, now_epoch: i64) -> Vec<TaskClaim> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let fs_lock = self.storage.as_deref().and_then(acquire_cross_process_lock);
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
+        let expired_ids: Vec<String> = guard
+            .active
+            .iter()
+            .filter(|(_, c)| c.expires_at.is_some_and(|exp| now_epoch >= exp))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut reaped = Vec::new();
+        for id in expired_ids {
+            if let Some(removed) = guard.active.remove(&id) {
+                self.persist_event_best_effort("task_claim.released", &removed);
+                reaped.push(removed);
+            }
+        }
+        drop(fs_lock);
+        drop(guard);
+        for item in &reaped {
+            self.record_telemetry_best_effort(
+                "reap_expired",
+                "released",
+                &format!("task={};token={}", item.task_id, item.fencing_token),
+            );
+        }
+        reaped
+    }
+
+    pub fn reap_expired(&self) -> Vec<TaskClaim> {
+        self.reap_expired_at(Utc::now().timestamp())
     }
 }
 

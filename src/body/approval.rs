@@ -487,6 +487,370 @@ pub fn consume_approval_token(
     )
 }
 
+// =========================================================================
+// Wave 5 (RFC 30 REQ-2): 异步持久 HITL 审批队列
+// 复用 `policy_approval` 事件流，零新增 SQLite 表。
+// =========================================================================
+
+pub const TELEMETRY_KIND_CHANGE_WINDOW: &str = "change_window_guard";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalRequestStatus {
+    Pending,
+    Approved,
+    Rejected,
+    Revoked,
+    Expired,
+}
+
+impl ApprovalRequestStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+            Self::Revoked => "revoked",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRequest {
+    pub request_id: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub requested_by: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_sha256: Option<String>,
+    pub status: ApprovalRequestStatus,
+    pub created_at: String,
+    pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalQueueInput {
+    pub action: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    pub requested_by: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub payload_sha256: Option<String>,
+    #[serde(default = "default_queue_ttl_secs")]
+    pub ttl_secs: i64,
+}
+
+fn default_queue_ttl_secs() -> i64 {
+    DEFAULT_APPROVAL_TTL_SECS
+}
+
+fn emit_hitl_telemetry(
+    provider: &dyn EventLogStore,
+    tool_name: &str,
+    action_kind: &str,
+    outcome: &str,
+    detail: &str,
+) {
+    let ev = HookTelemetryEvent {
+        kind: TELEMETRY_KIND_CHANGE_WINDOW.to_string(),
+        brain_client: "approval_queue".to_string(),
+        tool_name: tool_name.to_string(),
+        action_kind: action_kind.to_string(),
+        raw_bytes: 0,
+        out_bytes: 0,
+        saved_bytes: 0,
+        est_tokens_saved: 0,
+        exit_code: None,
+        outcome: outcome.to_string(),
+        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+    };
+    let Ok(payload) = serde_json::to_value(&ev) else {
+        return;
+    };
+    let Ok(payload_str) = serde_json::to_string(&payload) else {
+        return;
+    };
+    let record = KernelEventRecord {
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+        event_id: format!("ht-{}-{}", TELEMETRY_KIND_CHANGE_WINDOW, Uuid::new_v4().simple()),
+        stream: HOOK_TELEMETRY_STREAM.to_string(),
+        event_type: format!("hook.telemetry.{}", TELEMETRY_KIND_CHANGE_WINDOW),
+        source_ext: HOOK_TELEMETRY_SOURCE.to_string(),
+        entity_id: (!tool_name.trim().is_empty()).then(|| tool_name.to_string()),
+        occurred_at: Utc::now().to_rfc3339(),
+        payload,
+        evidence_sha256: sha256_hex(&payload_str),
+        action: None,
+    };
+    if let Err(err) = provider.event_append(HOOK_TELEMETRY_STREAM, &record) {
+        eprintln!("[HitlApproval][WARN] 写入 HITL 审批遥测失败: {}", err);
+    }
+}
+
+fn append_hitl_event(
+    provider: &dyn EventLogStore,
+    request_id: &str,
+    event_type: &str,
+    payload: Value,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let payload_str = serde_json::to_string(&payload).context("编码 HITL 审批事件失败")?;
+    let rec = KernelEventRecord {
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+        event_id: format!("hitl-{}-{}", request_id, Uuid::new_v4().simple()),
+        stream: APPROVAL_STREAM.to_string(),
+        event_type: event_type.to_string(),
+        source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
+        entity_id: Some(request_id.to_string()),
+        occurred_at: now.to_rfc3339(),
+        payload,
+        evidence_sha256: sha256_hex(&payload_str),
+        action: None,
+    };
+    provider
+        .event_append(APPROVAL_STREAM, &rec)
+        .context("写入 HITL 审批队列事件失败")
+}
+
+/// 在注入时间下创建并入队一条待人工审批请求。
+pub fn request_approval_at(
+    provider: &dyn EventLogStore,
+    input: &ApprovalQueueInput,
+    now: DateTime<Utc>,
+) -> Result<ApprovalRequest> {
+    let action = input.action.trim().to_ascii_lowercase();
+    if action.is_empty() {
+        bail!("approval request action 不能为空");
+    }
+    let requested_by = input.requested_by.trim();
+    if requested_by.is_empty() {
+        bail!("approval request requested_by 不能为空");
+    }
+    let ttl = input.ttl_secs.clamp(MIN_APPROVAL_TTL_SECS, MAX_APPROVAL_TTL_SECS);
+    let payload_sha256 = normalize_sha256_opt(input.payload_sha256.as_deref(), true)?;
+    let req = ApprovalRequest {
+        request_id: format!("apr-{}", Uuid::new_v4().simple()),
+        action: action.clone(),
+        target: normalize_opt_str(input.target.as_deref()),
+        requested_by: requested_by.to_string(),
+        reason: truncate_utf8_bytes(input.reason.trim(), MAX_DETAIL_BYTES),
+        payload_sha256,
+        status: ApprovalRequestStatus::Pending,
+        created_at: now.to_rfc3339(),
+        expires_at: (now + Duration::seconds(ttl)).to_rfc3339(),
+        decided_by: None,
+        decided_at: None,
+        decision_note: None,
+    };
+    append_hitl_event(
+        provider,
+        &req.request_id,
+        "approval.request.queued",
+        serde_json::to_value(&req).context("序列化 ApprovalRequest 失败")?,
+        now,
+    )?;
+    emit_hitl_telemetry(
+        provider,
+        &action,
+        "hitl_enqueue",
+        "queued",
+        &format!("req={} ttl={ttl}", req.request_id),
+    );
+    Ok(req)
+}
+
+pub fn request_approval(
+    provider: &dyn EventLogStore,
+    input: &ApprovalQueueInput,
+) -> Result<ApprovalRequest> {
+    request_approval_at(provider, input, Utc::now())
+}
+
+fn fold_approval_requests(
+    provider: &dyn EventLogStore,
+    now: DateTime<Utc>,
+) -> Vec<ApprovalRequest> {
+    let filter = agent_body_sdk::EventQueryFilter {
+        stream: Some(APPROVAL_STREAM.to_string()),
+        limit: 1000,
+        ..Default::default()
+    };
+    let events = match provider.event_query(&filter) {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("[HitlApproval][WARN] 查询审批队列失败: {}", err);
+            return Vec::new();
+        }
+    };
+    let mut map: std::collections::BTreeMap<String, ApprovalRequest> =
+        std::collections::BTreeMap::new();
+    for ev in events.into_iter() {
+        match ev.event_type.as_str() {
+            "approval.request.queued" => {
+                if let Ok(req) = serde_json::from_value::<ApprovalRequest>(ev.payload) {
+                    map.insert(req.request_id.clone(), req);
+                }
+            }
+            "approval.request.decided" => {
+                if let (Some(id), Some(st)) = (
+                    ev.payload.get("request_id").and_then(|v| v.as_str()),
+                    ev.payload.get("status").and_then(|v| v.as_str()),
+                ) {
+                    if let Some(req) = map.get_mut(id) {
+                        req.status = match st {
+                            "approved" => ApprovalRequestStatus::Approved,
+                            "rejected" => ApprovalRequestStatus::Rejected,
+                            "revoked" => ApprovalRequestStatus::Revoked,
+                            "expired" => ApprovalRequestStatus::Expired,
+                            _ => req.status,
+                        };
+                        req.decided_by = ev
+                            .payload
+                            .get("decided_by")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        req.decided_at = ev
+                            .payload
+                            .get("decided_at")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        req.decision_note = ev
+                            .payload
+                            .get("decision_note")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out: Vec<ApprovalRequest> = map.into_values().collect();
+    for req in &mut out {
+        if req.status == ApprovalRequestStatus::Pending {
+            if let Ok(exp) = DateTime::parse_from_rfc3339(&req.expires_at) {
+                if now >= exp.with_timezone(&Utc) {
+                    req.status = ApprovalRequestStatus::Expired;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 列出当前仍处于 `Pending` 且未过期的审批请求。
+pub fn list_pending_approvals_at(
+    provider: &dyn EventLogStore,
+    now: DateTime<Utc>,
+) -> Vec<ApprovalRequest> {
+    fold_approval_requests(provider, now)
+        .into_iter()
+        .filter(|r| r.status == ApprovalRequestStatus::Pending)
+        .collect()
+}
+
+pub fn list_pending_approvals(provider: &dyn EventLogStore) -> Vec<ApprovalRequest> {
+    list_pending_approvals_at(provider, Utc::now())
+}
+
+/// 裁决一条审批请求（`pending -> approved | rejected | revoked | expired`）。
+pub fn decide_approval_at(
+    provider: &dyn EventLogStore,
+    request_id: &str,
+    decision: ApprovalRequestStatus,
+    decided_by: &str,
+    note: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<ApprovalRequest> {
+    if decision == ApprovalRequestStatus::Pending {
+        bail!("不可将审批请求回退至 pending 状态");
+    }
+    let actor = decided_by.trim();
+    if actor.is_empty() {
+        bail!("decided_by 不能为空");
+    }
+    let mut req = fold_approval_requests(provider, now)
+        .into_iter()
+        .find(|r| r.request_id == request_id)
+        .with_context(|| format!("未找到审批请求: {request_id}"))?;
+
+    if req.status == ApprovalRequestStatus::Expired && decision == ApprovalRequestStatus::Approved {
+        emit_hitl_telemetry(
+            provider,
+            &req.action,
+            "hitl_resolve",
+            "expired",
+            &format!("req={request_id} approve_after_expiry"),
+        );
+        bail!("审批请求已过期，拒绝放行");
+    }
+    if req.status != ApprovalRequestStatus::Pending
+        && !(req.status == ApprovalRequestStatus::Approved
+            && decision == ApprovalRequestStatus::Revoked)
+    {
+        bail!(
+            "非法审批状态迁移: {} -> {}",
+            req.status.as_str(),
+            decision.as_str()
+        );
+    }
+
+    req.status = decision;
+    req.decided_by = Some(actor.to_string());
+    req.decided_at = Some(now.to_rfc3339());
+    req.decision_note = note.map(|n| truncate_utf8_bytes(n.trim(), MAX_DETAIL_BYTES));
+
+    append_hitl_event(
+        provider,
+        &req.request_id,
+        "approval.request.decided",
+        json!({
+            "request_id": &req.request_id,
+            "status": decision.as_str(),
+            "decided_by": &req.decided_by,
+            "decided_at": &req.decided_at,
+            "decision_note": &req.decision_note,
+        }),
+        now,
+    )?;
+    let telemetry_outcome = match decision {
+        ApprovalRequestStatus::Approved => "approved",
+        ApprovalRequestStatus::Rejected => "rejected",
+        ApprovalRequestStatus::Revoked | ApprovalRequestStatus::Expired => "expired",
+        ApprovalRequestStatus::Pending => "queued",
+    };
+    emit_hitl_telemetry(
+        provider,
+        &req.action,
+        "hitl_resolve",
+        telemetry_outcome,
+        &format!("req={request_id} by={actor}"),
+    );
+    Ok(req)
+}
+
+pub fn decide_approval(
+    provider: &dyn EventLogStore,
+    request_id: &str,
+    decision: ApprovalRequestStatus,
+    decided_by: &str,
+    note: Option<&str>,
+) -> Result<ApprovalRequest> {
+    decide_approval_at(provider, request_id, decision, decided_by, note, Utc::now())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

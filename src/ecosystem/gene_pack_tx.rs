@@ -30,7 +30,7 @@ use crate::body::work_receipt::{
 use crate::config::Config;
 use crate::ecosystem::gene_pack::{
     CompensatorSpec, DomainGuardSpec, GenePackManifest, GuardVerdictKind, OutcomeVerifierSpec,
-    ReversibilityTier, REALITY_SAGA_STREAM, REALITY_STAGE_STREAM,
+    ReversibilityTier, REALITY_STAGE_STREAM,
 };
 use crate::hooks::prescription::truncate_utf8_bytes;
 use crate::hooks::session_taint::{load_json_live, SessionTaintState, TAINT_TTL_SECS};
@@ -55,21 +55,7 @@ pub struct RealityTxRequest<'a> {
     pub ticket_ref: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RealitySagaPlan {
-    pub saga_id: String,
-    pub session_id: String,
-    pub pack_id: String,
-    pub rule_id: String,
-    pub compensator_id: String,
-    pub upstream: String,
-    pub forward_tool: String,
-    pub inverse_tool: String,
-    pub inverse_command: String,
-    pub extracted_params: BTreeMap<String, String>,
-    pub max_window_secs: u64,
-    pub created_at: String,
-}
+pub use crate::ecosystem::saga_lifecycle::{persist_saga_plan, RealitySagaPlan};
 
 #[derive(Debug, Clone)]
 pub enum RealityPreDecision {
@@ -159,23 +145,7 @@ impl RealityTransactionEngine {
 
     /// 查询指定会话已持久化的 `R2` Saga 补偿计划列表
     pub fn list_saga_plans(storage: &Storage, session_id: Option<&str>) -> Vec<RealitySagaPlan> {
-        let filter = EventQueryFilter {
-            stream: Some(REALITY_SAGA_STREAM.to_string()),
-            limit: 200,
-            ..Default::default()
-        };
-        let events = match storage.provider().event_query(&filter) {
-            Ok(list) => list,
-            Err(err) => {
-                eprintln!("[RealitySaga][WARN] 查询 Saga 补偿流失败: {}", err);
-                return Vec::new();
-            }
-        };
-        events
-            .into_iter()
-            .filter_map(|ev| serde_json::from_value::<RealitySagaPlan>(ev.payload).ok())
-            .filter(|plan| session_id.is_none_or(|sid| plan.session_id == sid.trim()))
-            .collect()
+        crate::ecosystem::saga_lifecycle::list_saga_plans(storage, session_id)
     }
 
     /// Pre-Flight 四级现实事务裁决
@@ -928,23 +898,4 @@ fn has_stage_evidence(
     }
 }
 
-fn persist_saga_plan(storage: &Storage, plan: &RealitySagaPlan) -> Result<()> {
-    let payload = serde_json::to_value(plan).context("序列化 RealitySagaPlan 失败")?;
-    let payload_str = serde_json::to_string(&payload).context("编码 RealitySagaPlan 失败")?;
-    let rec = KernelEventRecord {
-        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
-        event_id: plan.saga_id.clone(),
-        stream: REALITY_SAGA_STREAM.to_string(),
-        event_type: "reality.r2.saga_registered".to_string(),
-        source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
-        entity_id: Some(plan.session_id.clone()),
-        occurred_at: plan.created_at.clone(),
-        payload,
-        evidence_sha256: sha256_hex(&payload_str),
-        action: None,
-    };
-    storage
-        .provider()
-        .event_append(REALITY_SAGA_STREAM, &rec)
-        .context("写入 reality_saga 事件流失败")
-}
+

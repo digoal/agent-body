@@ -349,6 +349,35 @@ fn extract_effective_binary(segment: &str) -> Option<String> {
     Some(base.to_ascii_lowercase())
 }
 
+fn unwrap_distill_shell_cmd(segment: &str) -> Option<String> {
+    let bin = extract_effective_binary(segment)?;
+    if !matches!(bin.as_str(), "agent-body" | "agent_body") || !segment.contains("distill") {
+        return None;
+    }
+    let rest = if let Some(idx) = segment.find("--shell=") {
+        segment[idx + 8..].trim_start()
+    } else {
+        let idx = segment.find("--shell ")?;
+        segment[idx + 8..].trim_start()
+    };
+    let (quote, inner) = if let Some(s) = rest.strip_prefix('\'') {
+        (Some('\''), s)
+    } else if let Some(s) = rest.strip_prefix('"') {
+        (Some('"'), s)
+    } else {
+        (None, rest)
+    };
+    let extracted = match quote {
+        Some(q) => {
+            let end = inner.find(q)?;
+            &inner[..end]
+        }
+        None => inner.split_whitespace().next()?,
+    };
+    let trimmed = extracted.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 fn is_readonly_search_command(cmd: &str) -> bool {
     let chain = split_unquoted(cmd, &["&&", "||", ";", "\n"]);
     let Some(last_chain) = chain.last() else {
@@ -367,8 +396,12 @@ fn is_readonly_search_command(cmd: &str) -> bool {
             break;
         }
     }
+    let target = pipes[idx - 1].as_str();
+    if let Some(inner) = unwrap_distill_shell_cmd(target) {
+        return is_readonly_search_command(&inner);
+    }
     matches!(
-        extract_effective_binary(&pipes[idx - 1]).as_deref(),
+        extract_effective_binary(target).as_deref(),
         Some("rg" | "grep" | "egrep" | "fgrep")
     )
 }
@@ -1018,6 +1051,26 @@ mod tests {
         // 复合命令末尾不是 rg/grep 时不得过滤
         assert!(!is_benign_search_no_match(
             "rg -n foo src/ && cargo test",
+            Some(1),
+            "Command exited with code 1."
+        ));
+    }
+
+    #[test]
+    fn test_wave5_unwraps_distill_shell_rg_as_benign_no_match() {
+        use super::is_benign_search_no_match;
+        assert!(is_benign_search_no_match(
+            "agent-body distill --shell 'rg -n foo src/'",
+            Some(1),
+            "Command exited with code 1."
+        ));
+        assert!(is_benign_search_no_match(
+            "agent-body distill --max-lines 50 --shell=\"grep -rn bar src/ | head -n 20\"",
+            Some(1),
+            "Command exited with code 1."
+        ));
+        assert!(!is_benign_search_no_match(
+            "agent-body distill --shell 'cargo test --lib'",
             Some(1),
             "Command exited with code 1."
         ));

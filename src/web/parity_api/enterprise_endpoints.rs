@@ -1,0 +1,179 @@
+//! Digital Employee Wave 5 企业级执行端点 (`/api/v1/body/{approvals/*,sagas,change-window,delegations}`)
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::body::approval::{
+    decide_approval, list_pending_approvals, request_approval, ApprovalQueueInput,
+    ApprovalRequestStatus,
+};
+use crate::config::Config;
+use crate::coordination::delegation::list_delegations;
+use crate::ecosystem::saga_lifecycle::list_sagas;
+use crate::hooks::change_window::{evaluate_change_window_at, parse_freeze_windows};
+use crate::storage::{Storage, StorageProvider};
+use crate::web::api::WebResponse;
+use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
+
+use super::{check_auth, query_str};
+
+/// GET /api/v1/body/approvals/pending —— 只读列出当前待人工审批请求
+pub fn handle_body_approvals_pending(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let items = list_pending_approvals(storage.as_ref());
+    WebResponse::success(json!({ "count": items.len(), "requests": items }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ApprovalRequestBody {
+    action: String,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default = "default_requested_by")]
+    requested_by: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    payload_sha256: Option<String>,
+    #[serde(default = "default_ttl_secs")]
+    ttl_secs: i64,
+}
+
+fn default_requested_by() -> String {
+    "web-client".to_string()
+}
+
+fn default_ttl_secs() -> i64 {
+    300
+}
+
+/// POST /api/v1/body/approvals/request —— 需鉴权入队一条待人工审批请求
+pub fn handle_body_approvals_request(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+    auth_token: &Option<String>,
+) -> HttpResponse {
+    if let Some(resp) = check_auth(req, auth_token) {
+        return resp;
+    }
+    let body: ApprovalRequestBody = match req.json() {
+        Ok(b) => b,
+        Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}")),
+    };
+    match request_approval(
+        storage.as_ref(),
+        &ApprovalQueueInput {
+            action: body.action,
+            target: body.target,
+            requested_by: body.requested_by,
+            reason: body.reason,
+            payload_sha256: body.payload_sha256,
+            ttl_secs: body.ttl_secs,
+        },
+    ) {
+        Ok(item) => WebResponse::success(json!(item)),
+        Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ApprovalDecideBody {
+    request_id: String,
+    decision: String,
+    #[serde(default = "default_decided_by")]
+    decided_by: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+fn default_decided_by() -> String {
+    "human-operator".to_string()
+}
+
+/// POST /api/v1/body/approvals/decide —— 需鉴权 + L2_SUPERVISED PDP 裁决审批请求
+pub fn handle_body_approvals_decide(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+    auth_token: &Option<String>,
+) -> HttpResponse {
+    if let Some(resp) = check_auth(req, auth_token) {
+        return resp;
+    }
+    let body: ApprovalDecideBody = match req.json() {
+        Ok(b) => b,
+        Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}")),
+    };
+    let env = crate::body::envelope::AutonomyEnvelope::evaluate(
+        "approval_decide",
+        Some(&body.request_id),
+        false,
+    );
+    if env.level == crate::body::envelope::AutonomyLevel::L3Forbidden {
+        return WebResponse::error(StatusCode::FORBIDDEN, &env.reason);
+    }
+    let status = match body.decision.trim().to_ascii_lowercase().as_str() {
+        "approved" | "approve" => ApprovalRequestStatus::Approved,
+        "rejected" | "reject" => ApprovalRequestStatus::Rejected,
+        "revoked" | "revoke" => ApprovalRequestStatus::Revoked,
+        other => {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!("Invalid decision: {other}"),
+            )
+        }
+    };
+    match decide_approval(
+        storage.as_ref(),
+        &body.request_id,
+        status,
+        &body.decided_by,
+        body.note.as_deref(),
+    ) {
+        Ok(item) => WebResponse::success(json!(item)),
+        Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+/// GET /api/v1/body/sagas?session_id= —— 只读列出所有 Saga 生命周期状态
+pub fn handle_body_sagas(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let session_id = req
+        .query_params
+        .get("session_id")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let st = Storage::new(storage);
+    let sagas = list_sagas(&st, session_id);
+    WebResponse::success(json!({ "count": sagas.len(), "sagas": sagas }))
+}
+
+/// GET /api/v1/body/change-window?window= —— 只读评估当前企业变更冻结窗口状态
+pub fn handle_body_change_window(req: &HttpRequest) -> HttpResponse {
+    let cfg = Config::load_effective_or_default();
+    let custom = query_str(req, "window", "");
+    let specs: Vec<String> = if custom.trim().is_empty() {
+        cfg.runtime.change_freeze_windows.clone()
+    } else {
+        custom
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let parsed = parse_freeze_windows(&specs);
+    let decision = evaluate_change_window_at(&parsed, Utc::now());
+    WebResponse::success(json!({
+        "configured_windows": specs,
+        "parsed_count": parsed.len(),
+        "decision": decision,
+    }))
+}
+
+/// GET /api/v1/body/delegations —— 只读列出所有跨 Agent 委托契约
+pub fn handle_body_delegations(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let st = Storage::new(storage);
+    let items = list_delegations(&st);
+    WebResponse::success(json!({ "count": items.len(), "delegations": items }))
+}

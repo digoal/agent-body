@@ -736,6 +736,138 @@ impl McpToolRegistry {
                 let records = crate::hooks::idempotency_guard::list_recent_records(&self.storage, limit);
                 pretty_json(&json!({ "count": records.len(), "records": records }))
             }
+            "task_renew" => {
+                let Some(task_id) = arg_str_any_trimmed(args, &["task_id", "target"]) else {
+                    bail!("action=task_renew 必须提供 task_id");
+                };
+                let Some(agent_id) = arg_str_any_trimmed(args, &["agent_id", "holder_agent"]) else {
+                    bail!("action=task_renew 必须提供 agent_id");
+                };
+                let token = arg_u64(args, "fencing_token", 1);
+                let ttl_secs = arg_u64(args, "ttl_secs", 300);
+                let reg = crate::coordination::task_claim::AtomicTaskClaimRegistry::open_persistent(
+                    std::sync::Arc::new(self.storage.clone()),
+                )?;
+                let claim = reg.renew_with_ttl(task_id, agent_id, token, ttl_secs)?;
+                pretty_json(&claim)
+            }
+            "task_delegate" => {
+                let Some(parent_agent) = arg_str_any_trimmed(args, &["agent_id", "holder_agent"]) else {
+                    bail!("action=task_delegate 必须提供 agent_id (parent_agent)");
+                };
+                let Some(child_agent) = arg_str_trimmed(args, "child_agent") else {
+                    bail!("action=task_delegate 必须提供 child_agent");
+                };
+                let allowed_tools = args
+                    .get("allowed_tools")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let allowed_paths = args
+                    .get("allowed_paths")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let contract = crate::coordination::delegation::issue_delegation(
+                    &self.storage,
+                    &crate::coordination::delegation::DelegationIssueRequest {
+                        parent_contract_id: arg_str_trimmed(args, "parent_contract_id").map(str::to_string),
+                        parent_agent: parent_agent.to_string(),
+                        child_agent: child_agent.to_string(),
+                        allowed_tools,
+                        allowed_paths,
+                        acceptance_criteria: arg_str_trimmed(args, "acceptance_criteria").unwrap_or("").to_string(),
+                        ttl_secs: arg_u64(args, "ttl_secs", 300),
+                    },
+                    "mcp",
+                )?;
+                pretty_json(&contract)
+            }
+            "approval_request" => {
+                let Some(target_action) = arg_str_any_trimmed(args, &["target", "name"]) else {
+                    bail!("action=approval_request 必须提供 target (待审批动作名)");
+                };
+                let requested_by = arg_str_any_trimmed(args, &["requested_by", "agent_id"]).unwrap_or("mcp-agent");
+                let req = crate::body::approval::request_approval(
+                    self.storage.provider().as_ref(),
+                    &crate::body::approval::ApprovalQueueInput {
+                        action: target_action.to_string(),
+                        target: arg_str_trimmed(args, "ticket_ref").map(str::to_string),
+                        requested_by: requested_by.to_string(),
+                        reason: arg_str_trimmed(args, "reason").unwrap_or("").to_string(),
+                        payload_sha256: arg_str_trimmed(args, "payload_sha256").map(str::to_string),
+                        ttl_secs: arg_u64(args, "ttl_secs", 300) as i64,
+                    },
+                )?;
+                pretty_json(&req)
+            }
+            "approval_pending" => {
+                let items = crate::body::approval::list_pending_approvals(self.storage.provider().as_ref());
+                pretty_json(&json!({ "count": items.len(), "requests": items }))
+            }
+            "approval_decide" => {
+                let Some(request_id) = arg_str_any_trimmed(args, &["request_id", "target"]) else {
+                    bail!("action=approval_decide 必须提供 request_id");
+                };
+                let decision_raw = arg_str_trimmed(args, "decision").unwrap_or("approved");
+                let decision = match decision_raw.to_ascii_lowercase().as_str() {
+                    "approved" | "approve" => crate::body::approval::ApprovalRequestStatus::Approved,
+                    "rejected" | "reject" => crate::body::approval::ApprovalRequestStatus::Rejected,
+                    "revoked" | "revoke" => crate::body::approval::ApprovalRequestStatus::Revoked,
+                    other => bail!("无效审批裁决: {other}"),
+                };
+                let decided_by = arg_str_trimmed(args, "decided_by").unwrap_or("human-operator");
+                let req = crate::body::approval::decide_approval(
+                    self.storage.provider().as_ref(),
+                    request_id,
+                    decision,
+                    decided_by,
+                    arg_str_any_trimmed(args, &["note", "reason"]),
+                )?;
+                pretty_json(&req)
+            }
+            "saga_list" => {
+                let sagas = crate::ecosystem::saga_lifecycle::list_sagas(
+                    &self.storage,
+                    arg_str_trimmed(args, "session_id"),
+                );
+                pretty_json(&json!({ "count": sagas.len(), "sagas": sagas }))
+            }
+            "saga_compensate" => {
+                let Some(saga_id) = arg_str_any_trimmed(args, &["saga_id", "target"]) else {
+                    bail!("action=saga_compensate 必须提供 saga_id");
+                };
+                let res = crate::ecosystem::saga_lifecycle::execute_saga_compensation(
+                    &self.storage,
+                    saga_id,
+                    "mcp",
+                    |_step| Ok(()),
+                )?;
+                pretty_json(&res)
+            }
+            "change_window_status" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let custom: Vec<String> = args
+                    .get("freeze_windows")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let specs = if custom.is_empty() {
+                    &cfg.runtime.change_freeze_windows
+                } else {
+                    &custom
+                };
+                let parsed = crate::hooks::change_window::parse_freeze_windows(specs);
+                let decision = crate::hooks::change_window::evaluate_change_window_at(
+                    &parsed,
+                    chrono::Utc::now(),
+                );
+                pretty_json(&json!({
+                    "configured_windows": specs,
+                    "parsed_count": parsed.len(),
+                    "decision": decision,
+                }))
+            }
             _ => bail!("未知 body_state action: {}", action),
         }
     }

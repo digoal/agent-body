@@ -23,6 +23,15 @@ impl McpToolRegistry {
                 let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
                 let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
                 let res = sm.close_session_with_dry_run(session_id, clean_temp, dry_run)?;
+                if !dry_run {
+                    let cfg = crate::config::Config::load_effective_or_default();
+                    crate::body::work_receipt::auto_generate_session_receipt_best_effort(
+                        &self.storage,
+                        session_id,
+                        cfg.runtime.work_receipt_auto_on_close
+                            || crate::body::work_receipt::work_receipt_auto_on_close_env(),
+                    );
+                }
                 Ok(serde_json::to_string_pretty(&res)?)
             }
 

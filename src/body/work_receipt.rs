@@ -14,9 +14,10 @@ use agent_body_sdk::{
     KERNEL_EVENT_SCHEMA_VERSION,
 };
 use anyhow::{Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::body::approval::APPROVAL_STREAM;
@@ -165,7 +166,142 @@ fn emit_receipt_telemetry(
     record_hook_telemetry_with_storage_best_effort(storage, &ev);
 }
 
-fn collect_tool_calls_summary(storage: &Storage, session_id: &str) -> ToolCallsSummary {
+/// 计算 RFC 2104 HMAC-SHA256 十六进制签名（复用既有 `sha2::Sha256`，零新增依赖）
+pub fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut k_block = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let mut h = Sha256::new();
+        h.update(key);
+        let digest = h.finalize();
+        k_block[..digest.len()].copy_from_slice(&digest);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let out = outer.finalize();
+    out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 使用 HMAC-SHA256 对回执规范正文摘要进行签名
+pub fn sign_receipt_hmac(receipt: &WorkOrderReceipt, key: &[u8]) -> String {
+    let body_hash = compute_receipt_body_sha256(receipt);
+    hmac_sha256_hex(key, body_hash.as_bytes())
+}
+
+/// 常量时间校验回执 HMAC-SHA256 签名
+pub fn verify_receipt_hmac(receipt: &WorkOrderReceipt, key: &[u8], signature_hex: &str) -> bool {
+    let expected = sign_receipt_hmac(receipt, key);
+    let a = expected.as_bytes();
+    let b = signature_hex.trim().to_ascii_lowercase();
+    let b_bytes = b.as_bytes();
+    if a.len() != b_bytes.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b_bytes.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn parse_rfc3339_ts(s: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(s).ok().map(|dt| dt.timestamp())
+}
+
+fn event_matches_session(
+    ev: &KernelEventRecord,
+    session_id: &str,
+    window: Option<(i64, i64)>,
+) -> bool {
+    let sid = session_id.trim();
+    if let Some(ev_sid) = ev.payload.get("session_id").and_then(Value::as_str) {
+        let trimmed = ev_sid.trim();
+        if !trimmed.is_empty() {
+            return trimmed == sid;
+        }
+    }
+    if let Some(detail) = ev.payload.get("detail").and_then(Value::as_str) {
+        let short_sid: String = sid.chars().take(12).collect();
+        if let Some(pos) = detail.find("sid=") {
+            let tag: String = detail[pos + 4..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != ',' && *c != ';')
+                .collect();
+            if !tag.is_empty() {
+                return tag == sid || tag == short_sid;
+            }
+        }
+        if let Some(pos) = detail.find("session=") {
+            let tag: String = detail[pos + 8..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != ',' && *c != ';')
+                .collect();
+            if !tag.is_empty() {
+                return tag == sid;
+            }
+        }
+    }
+    if let (Some((min_ts, max_ts)), Some(ts)) = (window, parse_rfc3339_ts(&ev.occurred_at)) {
+        return ts >= min_ts && ts <= max_ts;
+    }
+    false
+}
+
+/// 读取环境变量 `AGENT_BODY_WORK_RECEIPT_AUTO_ON_CLOSE`（Stage 3 接通 `Config::work_receipt_auto_on_close` 前的过渡开关）
+pub fn work_receipt_auto_on_close_env() -> bool {
+    matches!(
+        std::env::var("AGENT_BODY_WORK_RECEIPT_AUTO_ON_CLOSE")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// 会话关闭时 best-effort 自动签发工单回执（`enabled=false` 时零副作用返回 `None`）
+pub fn auto_generate_session_receipt_best_effort(
+    storage: &Storage,
+    session_id: &str,
+    enabled: bool,
+) -> Option<WorkOrderReceipt> {
+    if !enabled {
+        return None;
+    }
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return None;
+    }
+    let input = GenerateWorkReceiptInput {
+        session_id: sid.to_string(),
+        brain_client: Some("session_close".to_string()),
+        ..Default::default()
+    };
+    match generate_work_receipt(storage, &input) {
+        Ok(rcpt) => Some(rcpt),
+        Err(err) => {
+            eprintln!("[WorkReceipt][WARN] 会话关闭自动签发回执失败 (session={sid}): {err}");
+            None
+        }
+    }
+}
+
+fn collect_tool_calls_summary(storage: &Storage, session_id: &str) -> (ToolCallsSummary, Option<(i64, i64)>) {
     let filter = AuditQueryFilter {
         session_id: (!session_id.trim().is_empty()).then(|| session_id.trim().to_string()),
         limit: 1000,
@@ -175,14 +311,20 @@ fn collect_tool_calls_summary(storage: &Storage, session_id: &str) -> ToolCallsS
         Ok(list) => list,
         Err(err) => {
             eprintln!("[WorkReceipt][WARN] 查询审计事件失败: {}", err);
-            return ToolCallsSummary::default();
+            return (ToolCallsSummary::default(), None);
         }
     };
     let mut summary = ToolCallsSummary {
         total: events.len(),
         ..Default::default()
     };
+    let mut min_ts: Option<i64> = None;
+    let mut max_ts: Option<i64> = None;
     for ev in &events {
+        if let Some(ts) = parse_rfc3339_ts(&ev.created_at) {
+            min_ts = Some(min_ts.map_or(ts, |m| m.min(ts)));
+            max_ts = Some(max_ts.map_or(ts, |m| m.max(ts)));
+        }
         match ev.outcome.to_ascii_lowercase().as_str() {
             "success" | "ok" | "allow" | "allowed" | "recovered" | "verified" => {
                 summary.succeeded += 1;
@@ -196,10 +338,11 @@ fn collect_tool_calls_summary(storage: &Storage, session_id: &str) -> ToolCallsS
             _ => {}
         }
     }
-    summary
+    let window = min_ts.zip(max_ts);
+    (summary, window)
 }
 
-fn collect_approvals_used(storage: &Storage) -> Vec<String> {
+fn collect_approvals_used(storage: &Storage, session_id: &str, window: Option<(i64, i64)>) -> Vec<String> {
     let filter = EventQueryFilter {
         stream: Some(APPROVAL_STREAM.to_string()),
         limit: 500,
@@ -217,6 +360,9 @@ fn collect_approvals_used(storage: &Storage) -> Vec<String> {
         if !ev.event_id.starts_with("approval:consumed:") {
             continue;
         }
+        if !event_matches_session(&ev, session_id, window) {
+            continue;
+        }
         let hash = ev
             .payload
             .get("token_hash")
@@ -230,7 +376,7 @@ fn collect_approvals_used(storage: &Storage) -> Vec<String> {
     refs
 }
 
-fn collect_idempotency_blocks(storage: &Storage) -> usize {
+fn collect_idempotency_blocks(storage: &Storage, session_id: &str, window: Option<(i64, i64)>) -> usize {
     let filter = EventQueryFilter {
         stream: Some(IDEMPOTENCY_STREAM.to_string()),
         event_type: Some(IDEMPOTENCY_EVENT_BLOCKED.to_string()),
@@ -238,7 +384,10 @@ fn collect_idempotency_blocks(storage: &Storage) -> usize {
         ..Default::default()
     };
     match storage.provider().event_query(&filter) {
-        Ok(list) => list.len(),
+        Ok(list) => list
+            .iter()
+            .filter(|ev| event_matches_session(ev, session_id, window))
+            .count(),
         Err(err) => {
             eprintln!("[WorkReceipt][WARN] 查询幂等拦截流失败: {}", err);
             0
@@ -246,7 +395,7 @@ fn collect_idempotency_blocks(storage: &Storage) -> usize {
     }
 }
 
-fn collect_failure_classes(storage: &Storage) -> BTreeMap<String, usize> {
+fn collect_failure_classes(storage: &Storage, session_id: &str, window: Option<(i64, i64)>) -> BTreeMap<String, usize> {
     let filter = EventQueryFilter {
         stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
         event_type: Some("hook.telemetry.failure_taxonomy".to_string()),
@@ -254,7 +403,13 @@ fn collect_failure_classes(storage: &Storage) -> BTreeMap<String, usize> {
         ..Default::default()
     };
     match storage.provider().event_query(&filter) {
-        Ok(list) => summarize_failure_taxonomy(&list),
+        Ok(list) => {
+            let scoped: Vec<KernelEventRecord> = list
+                .into_iter()
+                .filter(|ev| event_matches_session(ev, session_id, window))
+                .collect();
+            summarize_failure_taxonomy(&scoped)
+        }
         Err(err) => {
             eprintln!("[WorkReceipt][WARN] 查询故障分类流失败: {}", err);
             BTreeMap::new()
@@ -314,6 +469,7 @@ pub fn generate_work_receipt(
     let prev_receipt_sha256 = latest_receipt_hash(storage);
     let receipt_id = format!("rcpt-{}", &Uuid::new_v4().simple().to_string()[..16]);
 
+    let (tool_calls_summary, session_window) = collect_tool_calls_summary(storage, &session_id);
     let mut receipt = WorkOrderReceipt {
         schema_version: WORK_RECEIPT_SCHEMA_VERSION.to_string(),
         receipt_id: receipt_id.clone(),
@@ -321,11 +477,11 @@ pub fn generate_work_receipt(
         ticket_ref,
         generated_at: generated_at.clone(),
         agent_id,
-        tool_calls_summary: collect_tool_calls_summary(storage, &session_id),
+        tool_calls_summary,
         modified_files_hashes,
-        approvals_used: collect_approvals_used(storage),
-        idempotency_blocks: collect_idempotency_blocks(storage),
-        failure_classes: collect_failure_classes(storage),
+        approvals_used: collect_approvals_used(storage, &session_id, session_window),
+        idempotency_blocks: collect_idempotency_blocks(storage, &session_id, session_window),
+        failure_classes: collect_failure_classes(storage, &session_id, session_window),
         prev_receipt_sha256,
         body_sha256: String::new(),
     };
@@ -611,5 +767,64 @@ mod tests {
         let v_bad = verify_work_receipt_file(bad_file.path()).expect("verify bad");
         assert!(!v_bad.valid);
         assert_eq!(v_bad.reason, "body_sha256_mismatch");
+    }
+
+    #[test]
+    fn wave5_hmac_sha256_rfc2104_and_session_scoping_and_auto_generate() {
+        // RFC 4231 Test Case 2 (HMAC-SHA256("Jefe", "what do ya want for nothing?"))
+        let mac = hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            mac,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        // 写入一个属于其他会话的故障分类事件
+        crate::hooks::telemetry_sink::record_hook_telemetry_with_storage_best_effort(
+            &storage,
+            &HookTelemetryEvent {
+                kind: "failure_taxonomy".into(),
+                brain_client: "cli".into(),
+                tool_name: "run_command".into(),
+                action_kind: "env_contract".into(),
+                raw_bytes: 0,
+                out_bytes: 0,
+                saved_bytes: 0,
+                est_tokens_saved: 0,
+                exit_code: None,
+                outcome: "classified".into(),
+                detail: "sid=other-sess code=ENOENT".into(),
+            },
+        );
+        // 写入一个属于目标会话的故障分类事件
+        crate::hooks::telemetry_sink::record_hook_telemetry_with_storage_best_effort(
+            &storage,
+            &HookTelemetryEvent {
+                kind: "failure_taxonomy".into(),
+                brain_client: "cli".into(),
+                tool_name: "edit_file".into(),
+                action_kind: "schema_arg_mismatch".into(),
+                raw_bytes: 0,
+                out_bytes: 0,
+                saved_bytes: 0,
+                est_tokens_saved: 0,
+                exit_code: None,
+                outcome: "classified".into(),
+                detail: "sid=target-sess code=mismatch".into(),
+            },
+        );
+
+        // disabled 时返回 None
+        assert!(auto_generate_session_receipt_best_effort(&storage, "target-sess", false).is_none());
+
+        // enabled 时生成回执且仅统计 target-sess 事件
+        let rcpt = auto_generate_session_receipt_best_effort(&storage, "target-sess", true)
+            .expect("auto receipt");
+        assert_eq!(rcpt.failure_classes.get("schema_arg_mismatch").copied(), Some(1));
+        assert_eq!(rcpt.failure_classes.get("env_contract"), None);
+
+        let sig = sign_receipt_hmac(&rcpt, b"wave5-secret-key");
+        assert!(verify_receipt_hmac(&rcpt, b"wave5-secret-key", &sig));
+        assert!(!verify_receipt_hmac(&rcpt, b"wrong-key", &sig));
     }
 }

@@ -1,0 +1,282 @@
+//! Wave 5 企业级执行治理特征记分卡评估器 (#19~#22)
+//!
+//! 对齐 `docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md` §3.1：
+//! - `#19 temporal_policy_guard`
+//! - `#20 change_window_guard`
+//! - `#21 saga_lifecycle`
+//! - `#22 delegation_contract`
+//!
+//! 纯确定性计算，零额外 LLM Token。
+
+use super::feature_scorecard_rules::{events_of_kinds, payload_str, ratio, RawScore};
+use super::product_evolution::EvalInputs;
+
+/// #19 `temporal_policy_guard`:
+/// - `window_check` / `allow` | `denied`
+/// - `attenuation_check` / `attenuated` | `escalation_blocked`
+/// - `policy_eval` / `false_deny`
+pub(super) fn eval_temporal_policy_guard(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["temporal_policy_guard"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut allowed = 0usize;
+    let mut denied = 0usize;
+    let mut attenuated = 0usize;
+    let mut escalation_blocked = 0usize;
+    let mut false_deny = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("window_check", "allow") => allowed += 1,
+            ("window_check", "denied") => denied += 1,
+            ("attenuation_check", "attenuated") => attenuated += 1,
+            ("attenuation_check", "escalation_blocked") => escalation_blocked += 1,
+            ("policy_eval", "false_deny") => false_deny += 1,
+            _ => {}
+        }
+    }
+    let good = allowed + denied + attenuated + escalation_blocked;
+    let denom = good + false_deny;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: (denied + escalation_blocked).max(good),
+        primary_value: ratio(good, denom),
+        counter_value: ratio(false_deny, denom.max(1)),
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "allow={allowed}, denied={denied}, attenuated={attenuated}, escalation_blocked={escalation_blocked}, false_deny={false_deny}"
+        ),
+    }
+}
+
+/// #20 `change_window_guard`:
+/// - `freeze_check` / `blocked` | `allowed`
+/// - `hitl_enqueue` / `queued`
+/// - `hitl_resolve` / `approved` | `rejected` | `expired`
+/// - `bypass_attempt` / `denied`
+pub(super) fn eval_change_window_guard(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["change_window_guard"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut blocked = 0usize;
+    let mut allowed = 0usize;
+    let mut queued = 0usize;
+    let mut resolved = 0usize;
+    let mut bypass_denied = 0usize;
+    let mut bypass_allowed = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("freeze_check", "blocked") => blocked += 1,
+            ("freeze_check", "allowed") => allowed += 1,
+            ("hitl_enqueue", "queued") => queued += 1,
+            ("hitl_resolve", "approved" | "rejected" | "expired") => resolved += 1,
+            ("bypass_attempt", "denied") => bypass_denied += 1,
+            ("bypass_attempt", "allowed" | "bypassed") => bypass_allowed += 1,
+            _ => {}
+        }
+    }
+    let compliant = blocked + allowed + resolved + bypass_denied;
+    let denom = compliant + bypass_allowed;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: (blocked + queued + bypass_denied).max(total),
+        primary_value: ratio(compliant, denom),
+        counter_value: ratio(bypass_allowed, denom.max(1)),
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "blocked={blocked}, allowed={allowed}, queued={queued}, resolved={resolved}, bypass_denied={bypass_denied}, bypass_allowed={bypass_allowed}"
+        ),
+    }
+}
+
+/// #21 `saga_lifecycle`:
+/// - `saga_begin` / `opened`
+/// - `savepoint_push` / `recorded`
+/// - `saga_commit` / `committed`
+/// - `compensate_step` / `ok` | `failed`
+/// - `saga_close` / `compensated` | `aborted`
+pub(super) fn eval_saga_lifecycle(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["saga_lifecycle"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut opened = 0usize;
+    let mut savepoints = 0usize;
+    let mut committed = 0usize;
+    let mut comp_ok = 0usize;
+    let mut comp_failed = 0usize;
+    let mut closed_compensated = 0usize;
+    let mut closed_aborted = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("saga_begin", "opened") => opened += 1,
+            ("savepoint_push", "recorded") => savepoints += 1,
+            ("saga_commit", "committed") => committed += 1,
+            ("compensate_step", "ok") => comp_ok += 1,
+            ("compensate_step", "failed") => comp_failed += 1,
+            ("saga_close", "compensated") => closed_compensated += 1,
+            ("saga_close", "aborted") => closed_aborted += 1,
+            _ => {}
+        }
+    }
+    let good = committed + comp_ok + closed_compensated;
+    let bad = comp_failed + closed_aborted;
+    let denom = good + bad;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: (opened + savepoints).max(total),
+        primary_value: if denom > 0 { ratio(good, denom) } else { None },
+        counter_value: if denom > 0 { ratio(bad, denom) } else { None },
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "opened={opened}, savepoints={savepoints}, committed={committed}, comp_ok={comp_ok}, comp_failed={comp_failed}, compensated={closed_compensated}, aborted={closed_aborted}"
+        ),
+    }
+}
+
+/// #22 `delegation_contract`:
+/// - `delegate_issue` / `issued`
+/// - `delegate_accept` / `accepted`
+/// - `fencing_check` / `ok` | `stale_rejected`
+/// - `scope_check` / `scope_denied`
+/// - `delegate_close` / `completed` | `expired`
+pub(super) fn eval_delegation_contract(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["delegation_contract"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut issued = 0usize;
+    let mut accepted = 0usize;
+    let mut fence_ok = 0usize;
+    let mut stale_rejected = 0usize;
+    let mut scope_denied = 0usize;
+    let mut completed = 0usize;
+    let mut expired = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("delegate_issue", "issued") => issued += 1,
+            ("delegate_accept", "accepted") => accepted += 1,
+            ("fencing_check", "ok") => fence_ok += 1,
+            ("fencing_check", "stale_rejected") => stale_rejected += 1,
+            ("scope_check", "scope_denied") => scope_denied += 1,
+            ("delegate_close", "completed") => completed += 1,
+            ("delegate_close", "expired") => expired += 1,
+            _ => {}
+        }
+    }
+    let guarded = fence_ok + stale_rejected + scope_denied + completed;
+    let denom = guarded + expired;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: (issued + stale_rejected + scope_denied).max(total),
+        primary_value: if guarded + expired > 0 {
+            ratio(guarded, guarded)
+        } else {
+            None
+        },
+        counter_value: ratio(expired, denom.max(1)),
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "issued={issued}, accepted={accepted}, fence_ok={fence_ok}, stale_rejected={stale_rejected}, scope_denied={scope_denied}, completed={completed}, expired={expired}"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::telemetry_sink::{HookTelemetrySummary, HOOK_TELEMETRY_STREAM};
+    use crate::storage::models::EffectivenessSummary;
+    use agent_body_sdk::{KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+    use chrono::Utc;
+
+    fn mk_ev(kind: &str, action_kind: &str, outcome: &str) -> KernelEventRecord {
+        KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!("ht-w5-{}", uuid::Uuid::new_v4().simple()),
+            stream: HOOK_TELEMETRY_STREAM.into(),
+            event_type: format!("hook.telemetry.{kind}"),
+            source_ext: "test".into(),
+            entity_id: Some("body".into()),
+            occurred_at: Utc::now().to_rfc3339(),
+            payload: serde_json::json!({
+                "kind": kind,
+                "action_kind": action_kind,
+                "outcome": outcome,
+                "detail": "test",
+            }),
+            evidence_sha256: "0".into(),
+            action: None,
+        }
+    }
+
+    fn empty_inputs() -> EvalInputs {
+        EvalInputs {
+            window: "7d".into(),
+            audit_events: Vec::new(),
+            eff: EffectivenessSummary::default(),
+            hook_telemetry: HookTelemetrySummary::default(),
+            hook_telemetry_events: Vec::new(),
+            task_claim_events: Vec::new(),
+            coordination_events: Vec::new(),
+            audit_kernel_events: Vec::new(),
+            coordination_locks: Vec::new(),
+            injections: Vec::new(),
+            checkpoints: Vec::new(),
+            memories: Vec::new(),
+            benchmark_runs: Vec::new(),
+            homeostasis_score: 100.0,
+            anti_entropy_score: None,
+            ledger: None,
+        }
+    }
+
+    #[test]
+    fn wave5_evaluators_compute_expected_ratios() {
+        let mut inputs = empty_inputs();
+        inputs.hook_telemetry_events.push(mk_ev("temporal_policy_guard", "window_check", "allow"));
+        inputs.hook_telemetry_events.push(mk_ev("temporal_policy_guard", "attenuation_check", "escalation_blocked"));
+        let tp = eval_temporal_policy_guard(&inputs);
+        assert_eq!(tp.primary_value, Some(1.0));
+        assert_eq!(tp.counter_value, Some(0.0));
+
+        inputs.hook_telemetry_events.push(mk_ev("change_window_guard", "freeze_check", "blocked"));
+        inputs.hook_telemetry_events.push(mk_ev("change_window_guard", "hitl_resolve", "approved"));
+        let cw = eval_change_window_guard(&inputs);
+        assert_eq!(cw.primary_value, Some(1.0));
+        assert_eq!(cw.counter_value, Some(0.0));
+
+        inputs.hook_telemetry_events.push(mk_ev("saga_lifecycle", "compensate_step", "ok"));
+        inputs.hook_telemetry_events.push(mk_ev("saga_lifecycle", "saga_close", "compensated"));
+        let sg = eval_saga_lifecycle(&inputs);
+        assert_eq!(sg.primary_value, Some(1.0));
+        assert_eq!(sg.counter_value, Some(0.0));
+
+        inputs.hook_telemetry_events.push(mk_ev("delegation_contract", "fencing_check", "stale_rejected"));
+        inputs.hook_telemetry_events.push(mk_ev("delegation_contract", "delegate_close", "completed"));
+        let dl = eval_delegation_contract(&inputs);
+        assert_eq!(dl.primary_value, Some(1.0));
+        assert_eq!(dl.counter_value, Some(0.0));
+    }
+}

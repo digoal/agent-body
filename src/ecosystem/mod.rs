@@ -6,6 +6,7 @@ pub mod governance;
 pub mod plugin_security;
 pub mod gene_pack;
 pub mod gene_pack_tx;
+pub mod saga_lifecycle;
 pub mod graph_projector;
 mod governance_scan;
 mod governance_collision;

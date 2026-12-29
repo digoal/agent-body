@@ -524,6 +524,24 @@ impl WebServer {
             (Method::Get, "/api/v1/body/undo") => parity_api::handle_body_undo(req),
             (Method::Get, "/api/v1/body/taint") => parity_api::handle_body_taint(req),
             (Method::Get, "/api/v1/body/tasks") => parity_api::handle_body_tasks(storage.clone()),
+            (Method::Get, "/api/v1/body/approvals/pending") => {
+                parity_api::handle_body_approvals_pending(storage.clone())
+            }
+            (Method::Post, "/api/v1/body/approvals/request") => {
+                parity_api::handle_body_approvals_request(req, storage.clone(), auth_token)
+            }
+            (Method::Post, "/api/v1/body/approvals/decide") => {
+                parity_api::handle_body_approvals_decide(req, storage.clone(), auth_token)
+            }
+            (Method::Get, "/api/v1/body/sagas") => {
+                parity_api::handle_body_sagas(req, storage.clone())
+            }
+            (Method::Get, "/api/v1/body/change-window") => {
+                parity_api::handle_body_change_window(req)
+            }
+            (Method::Get, "/api/v1/body/delegations") => {
+                parity_api::handle_body_delegations(storage.clone())
+            }
             (Method::Get, "/api/v1/body/feature-scorecard") => parity_api::handle_body_feature_scorecard(req, storage.clone()),
             (Method::Get, "/api/v1/body/receipts") => parity_api::handle_body_receipts(req, storage.clone()),
             (Method::Get, "/api/v1/body/idempotency") => parity_api::handle_body_idempotency(req, storage.clone()),

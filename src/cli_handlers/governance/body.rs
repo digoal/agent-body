@@ -681,7 +681,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
         }
         other => {
             if let Some(rem) = super::body_guardrails::try_handle_body_guardrails(other, cfg, &storage)? {
-                super::body_telemetry::handle_body_telemetry(rem, &storage, t0)?;
+                if let Some(rem2) = super::body_enterprise::try_handle_body_enterprise(rem, cfg, &storage)? {
+                    super::body_telemetry::handle_body_telemetry(rem2, &storage, t0)?;
+                }
             }
         }
     }

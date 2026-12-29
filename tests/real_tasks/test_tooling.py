@@ -1072,7 +1072,7 @@ class BackfillEmbeddingsTests(unittest.TestCase):
             mcp_surface["body_state_handler_arms"],
             mcp_surface["body_state_action_count"],
         )
-        self.assertEqual(mcp_surface["body_state_handler_arms"], 81)
+        self.assertEqual(mcp_surface["body_state_handler_arms"], 89)
         self.assertEqual(mod._scan_onboarding_cli_ghost_commands(), [])
 
     def test_retro_snapshot_scans_skills_and_cc8_skills_guard_clean(self) -> None:

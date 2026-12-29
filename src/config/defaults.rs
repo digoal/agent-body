@@ -199,6 +199,10 @@ pub(super) fn default_budget_max_consecutive_failures() -> usize {
     8
 }
 
+pub(super) fn default_task_claim_default_ttl_secs() -> u64 {
+    300
+}
+
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
@@ -231,6 +235,10 @@ impl Default for RuntimeConfig {
             budget_guard_enabled: default_true_flag(),
             budget_max_tool_calls: default_budget_max_tool_calls(),
             budget_max_consecutive_failures: default_budget_max_consecutive_failures(),
+            temporal_policy_enabled: default_false_flag(),
+            change_freeze_windows: Vec::new(),
+            task_claim_default_ttl_secs: default_task_claim_default_ttl_secs(),
+            work_receipt_auto_on_close: default_false_flag(),
         }
     }
 }

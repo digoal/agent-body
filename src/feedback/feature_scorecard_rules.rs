@@ -33,7 +33,7 @@ pub(super) struct RawScore {
     pub(super) rationale: String,
 }
 
-/// 评估 `FEATURE_CATALOG` 全部 18 个特征并返回确定性记分卡列表
+/// 评估 `FEATURE_CATALOG` 全部 22 个特征并返回确定性记分卡列表
 pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureScorecard> {
     FEATURE_CATALOG
         .iter()
@@ -57,6 +57,10 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 "approval_binding" => super::feature_scorecard_wave4::eval_approval_binding(inputs),
                 "work_receipt" => super::feature_scorecard_wave4::eval_work_receipt(inputs),
                 "failure_taxonomy" => super::feature_scorecard_wave4::eval_failure_taxonomy(inputs),
+                "temporal_policy_guard" => super::feature_scorecard_wave5::eval_temporal_policy_guard(inputs),
+                "change_window_guard" => super::feature_scorecard_wave5::eval_change_window_guard(inputs),
+                "saga_lifecycle" => super::feature_scorecard_wave5::eval_saga_lifecycle(inputs),
+                "delegation_contract" => super::feature_scorecard_wave5::eval_delegation_contract(inputs),
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
@@ -230,9 +234,21 @@ fn injected_tokens_for(
     events: &[&KernelEventRecord],
     sources: &[&str],
 ) -> i64 {
+    injected_tokens_for_since(injections, events, sources, None)
+}
+
+fn injected_tokens_for_since(
+    injections: &[InjectionRecord],
+    events: &[&KernelEventRecord],
+    sources: &[&str],
+    min_ts: Option<i64>,
+) -> i64 {
     let from_inj = injections
         .iter()
-        .filter(|r| sources.iter().any(|s| r.source == *s))
+        .filter(|r| {
+            sources.iter().any(|s| r.source == *s)
+                && min_ts.is_none_or(|lo| r.injected_ts >= lo)
+        })
         .fold(0i64, |acc, r| acc.saturating_add(r.est_tokens as i64));
     let from_events = events
         .iter()
@@ -452,27 +468,123 @@ fn eval_aopcc_recovery(inputs: &EvalInputs) -> RawScore {
     if evs.is_empty() {
         return RawScore::default();
     }
-    let n = evs.len();
-    let triggers: Vec<(i64, String)> = evs
+    let first_telem_ts = evs.iter().filter_map(|r| parse_ts(&r.occurred_at)).min();
+    let prescribed_evs: Vec<&KernelEventRecord> = evs
         .iter()
-        .filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r))))
+        .copied()
+        .filter(|r| outcome_in(r, &["prescribed"]))
         .collect();
-    let self_ok = evs.iter().filter(|r| outcome_in(r, &["recovered", "success", "hit", "pass"])).count();
-    let hop_ok = count_next_hop_matches(&triggers, &inputs.audit_events, NEXT_HOP_WINDOW_SECS, |sig, ev| {
-        matches!(ev.outcome.as_str(), "success" | "recovered")
-            && (sig.is_empty() || norm_sig(&ev.target_id).contains(sig) || sig.contains(&norm_sig(&ev.target_id)))
-    });
-    let ok = self_ok.max(hop_ok).min(n);
-    let self_fail = evs.iter().filter(|r| outcome_in(r, &["failed", "repeat_fail", "miss"])).count();
+    let recovered_evs: Vec<&KernelEventRecord> = evs
+        .iter()
+        .copied()
+        .filter(|r| outcome_in(r, &["recovered", "success", "hit", "pass"]))
+        .collect();
+    let repeat_fail_evs: Vec<&KernelEventRecord> = evs
+        .iter()
+        .copied()
+        .filter(|r| outcome_in(r, &["failed", "repeat_fail", "miss"]))
+        .collect();
+
+    if prescribed_evs.is_empty() {
+        let n = evs.len();
+        let ok = recovered_evs.len().min(n);
+        let self_fail = repeat_fail_evs.len().min(n);
+        return RawScore {
+            telemetry_events: n,
+            sample_size: n,
+            trigger_count: n,
+            primary_value: ratio(ok, n),
+            counter_value: ratio(self_fail, n),
+            saved_tokens: sum_saved_tokens(&evs),
+            injected_tokens: injected_tokens_for_since(
+                &inputs.injections,
+                &evs,
+                &["aopcc_recovery"],
+                first_telem_ts,
+            ),
+            rationale: format!(
+                "next_hop_ok_180s={}/{} (explicit={}, audit_hop=0), repeat_fail={}/{}",
+                ok, n, ok, self_fail, n
+            ),
+        };
+    }
+
+    let n = prescribed_evs.len();
+    let triggers: Vec<(i64, String, Option<String>)> = prescribed_evs
+        .iter()
+        .filter_map(|r| {
+            let ts = parse_ts(&r.occurred_at)?;
+            Some((ts, payload_sig(r), extract_sid_tag(r)))
+        })
+        .collect();
+    let mut rec_pool: Vec<(i64, Option<String>)> = recovered_evs
+        .iter()
+        .filter_map(|r| {
+            let ts = parse_ts(&r.occurred_at)?;
+            Some((ts, extract_sid_tag(r)))
+        })
+        .collect();
+    let mut matched_explicit = vec![false; triggers.len()];
+    let mut used_rec = vec![false; rec_pool.len()];
+    let mut explicit_ok = 0usize;
+    for (ti, (t_ts, _sig, t_sid)) in triggers.iter().enumerate() {
+        if let Some(ri) = rec_pool.iter().enumerate().position(|(idx, (r_ts, r_sid))| {
+            !used_rec[idx]
+                && *r_ts > *t_ts
+                && (*r_ts - *t_ts) <= NEXT_HOP_WINDOW_SECS
+                && match (t_sid.as_deref(), r_sid.as_deref()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        }) {
+            used_rec[ri] = true;
+            matched_explicit[ti] = true;
+            explicit_ok += 1;
+        }
+    }
+    rec_pool.clear();
+
+    // 排除 hook_post_recovery 自证审计事件，并要求严格 e_ts > t_ts（杜绝 delta-t = 0s 自匹配）
+    let dated_audit: Vec<(i64, &AuditEventRecord)> = inputs
+        .audit_events
+        .iter()
+        .filter(|ev| ev.category != "hook_post_recovery")
+        .filter_map(|e| Some((parse_ts(&e.created_at)?, e)))
+        .collect();
+    let fallback_hop_ok = triggers
+        .iter()
+        .enumerate()
+        .filter(|(ti, _)| !matched_explicit[*ti])
+        .filter(|(_, (t_ts, sig, _))| {
+            dated_audit.iter().any(|(e_ts, ev)| {
+                *e_ts > *t_ts
+                    && (*e_ts - *t_ts) <= NEXT_HOP_WINDOW_SECS
+                    && matches!(ev.outcome.as_str(), "success" | "recovered")
+                    && (sig.is_empty()
+                        || norm_sig(&ev.target_id).contains(sig)
+                        || sig.contains(&norm_sig(&ev.target_id)))
+            })
+        })
+        .count();
+    let ok = (explicit_ok + fallback_hop_ok).min(n);
+    let self_fail = repeat_fail_evs.len().min(n);
     RawScore {
-        telemetry_events: n,
+        telemetry_events: evs.len(),
         sample_size: n,
         trigger_count: n,
         primary_value: ratio(ok, n),
         counter_value: ratio(self_fail, n),
         saved_tokens: sum_saved_tokens(&evs),
-        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["aopcc_recovery", "remedy"]),
-        rationale: format!("next_hop_ok_180s={}/{}, repeat_fail={}/{}", ok, n, self_fail, n),
+        injected_tokens: injected_tokens_for_since(
+            &inputs.injections,
+            &evs,
+            &["aopcc_recovery"],
+            first_telem_ts,
+        ),
+        rationale: format!(
+            "next_hop_ok_180s={}/{} (explicit={}, audit_hop={}), repeat_fail={}/{}",
+            ok, n, explicit_ok, fallback_hop_ok, self_fail, n
+        ),
     }
 }
 
@@ -548,16 +660,86 @@ fn eval_session_taint(inputs: &EvalInputs) -> RawScore {
     }
 }
 
+fn extract_sid_tag(rec: &KernelEventRecord) -> Option<String> {
+    if let Some(sid) = rec.payload.get("session_id").and_then(Value::as_str) {
+        let trimmed = sid.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.chars().take(12).collect());
+        }
+    }
+    let detail = payload_str(rec, "detail");
+    let pos = detail.find("sid=")?;
+    let rest = &detail[pos + 4..];
+    let val: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != ',' && *c != ';')
+        .collect();
+    (!val.is_empty()).then_some(val)
+}
+
 fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["budget_guard"]);
     if evs.is_empty() { return RawScore::default(); }
     let n = evs.len();
     let warns: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["warn"]) || outcome_in(r, &["warn"])).collect();
     let asks: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["ask"]) || outcome_in(r, &["exceeded", "overrun", "unconverged", "failed"])).collect();
-    let explicit_ok = evs.iter().filter(|r| outcome_in(r, &["converged", "within_budget", "ok", "paused", "pass"])).count();
-    let (ok, bad, denom) = if explicit_ok > 0 {
+    let converged_evs: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| outcome_in(r, &["converged", "within_budget", "ok", "paused", "pass"])).collect();
+    let any_sid = evs.iter().any(|r| extract_sid_tag(r).is_some());
+
+    let (ok, bad, denom, rationale_extra) = if any_sid {
+        // 按 sid= 作用域隔离，并对同一会话的重复 ask 折叠，防止单会话刷屏淹没分母
+        let mut by_sid: BTreeMap<String, (Vec<i64>, Vec<i64>, usize)> = BTreeMap::new();
+        for w in &warns {
+            let key = extract_sid_tag(w).unwrap_or_else(|| "__legacy__".to_string());
+            if let Some(ts) = parse_ts(&w.occurred_at) {
+                by_sid.entry(key).or_default().0.push(ts);
+            }
+        }
+        for a in &asks {
+            let key = extract_sid_tag(a).unwrap_or_else(|| "__legacy__".to_string());
+            if let Some(ts) = parse_ts(&a.occurred_at) {
+                by_sid.entry(key).or_default().1.push(ts);
+            }
+        }
+        for c in &converged_evs {
+            let key = extract_sid_tag(c).unwrap_or_else(|| "__legacy__".to_string());
+            by_sid.entry(key).or_default().2 += 1;
+        }
+        let mut ok_s = 0usize;
+        let mut bad_s = 0usize;
+        for (sid, (w_ts, a_ts, c_cnt)) in &by_sid {
+            let is_legacy = sid == "__legacy__";
+            if !w_ts.is_empty() {
+                if !a_ts.is_empty() && !is_legacy {
+                    // 带 sid= 的会话：同会话内发生 ask 即计 1 次升级（折叠重复 ask），未升级计收敛
+                    bad_s += 1;
+                } else if !a_ts.is_empty() {
+                    let escalated = w_ts
+                        .iter()
+                        .filter(|wt| a_ts.iter().any(|at| *at >= **wt && (*at - **wt) <= NEXT_HOP_WINDOW_SECS))
+                        .count();
+                    ok_s += w_ts.len().saturating_sub(escalated);
+                    bad_s += escalated + a_ts.len().saturating_sub(escalated);
+                } else {
+                    ok_s += 1;
+                }
+            } else if !a_ts.is_empty() {
+                // 仅 ask 无 warn：带 sid= 折叠为 1 个超限会话；若有显式收敛事件，计收敛但保留超限审计
+                if *c_cnt > 0 && !is_legacy {
+                    ok_s += 1;
+                } else {
+                    bad_s += if is_legacy { a_ts.len() } else { 1 };
+                }
+            } else if *c_cnt > 0 {
+                ok_s += 1;
+            }
+        }
+        let d = ok_s + bad_s;
+        (ok_s, bad_s, d, format!(" sid_scoped={}", by_sid.len()))
+    } else if !converged_evs.is_empty() {
+        let explicit_ok = converged_evs.len();
         let d = explicit_ok + asks.len();
-        (explicit_ok, asks.len(), d)
+        (explicit_ok, asks.len(), d, String::new())
     } else if !warns.is_empty() {
         let ask_ts: Vec<i64> = asks.iter().filter_map(|r| parse_ts(&r.occurred_at)).collect();
         let escalated_warns = warns
@@ -571,9 +753,9 @@ fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
         let converged_warns = warns.len().saturating_sub(escalated_warns);
         let asks_unmatched = asks.len().saturating_sub(escalated_warns);
         let d = warns.len() + asks_unmatched;
-        (converged_warns, escalated_warns + asks_unmatched, d)
+        (converged_warns, escalated_warns + asks_unmatched, d, String::new())
     } else {
-        (0, asks.len(), asks.len())
+        (0, asks.len(), asks.len(), String::new())
     };
     RawScore {
         telemetry_events: n,
@@ -584,8 +766,8 @@ fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
         saved_tokens: sum_saved_tokens(&evs),
         injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["budget_guard"]),
         rationale: format!(
-            "warns={}, asks={}, converged={}/{}, escalated_or_overrun={}/{}",
-            warns.len(), asks.len(), ok, denom, bad, denom
+            "warns={}, asks={}, converged={}/{}, escalated_or_overrun={}/{}{}",
+            warns.len(), asks.len(), ok, denom, bad, denom, rationale_extra
         ),
     }
 }
@@ -863,7 +1045,7 @@ mod tests {
     fn test_evaluate_all_18_uninstrumented_when_empty() {
         let inputs = empty_inputs();
         let cards = evaluate_feature_scorecards(&inputs);
-        assert_eq!(cards.len(), 18);
+        assert_eq!(cards.len(), 22);
         assert!(cards.iter().all(|c| c.verdict == super::super::feature_scorecard::FeatureVerdict::Uninstrumented));
     }
 
@@ -1023,5 +1205,196 @@ mod tests {
         assert_eq!(lb.counter_value, Some(0.0));
         assert_eq!(lb.verdict, crate::feedback::feature_scorecard::FeatureVerdict::InsufficientData);
         assert!(lb.rationale.contains("resets_excluded=17"), "rationale={}", lb.rationale);
+    }
+
+    #[test]
+    fn test_wave5_aopcc_recovery_excludes_self_fulfilling_audit_and_aligns_injection_window() {
+        let mut inputs = empty_inputs();
+        let t0 = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+        let t1 = t0 + Duration::seconds(60);
+
+        // 2 个处方遥测：第 1 个只有 delta-t=0s 的 hook_post_recovery 自证审计（不得匹配）
+        // 第 2 个在 +10s 有真实工具调用成功（应当匹配）
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery",
+            "prescribe",
+            "prescribed",
+            0,
+            0,
+            "cmd_a",
+            t0,
+        ));
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery",
+            "prescribe",
+            "prescribed",
+            0,
+            0,
+            "cmd_b",
+            t1,
+        ));
+        let mut self_ev = mk_audit("run_command", "cmd_a", "recovered", t0, serde_json::json!({}));
+        self_ev.category = "hook_post_recovery".into();
+        inputs.audit_events.push(self_ev);
+        inputs.audit_events.push(mk_audit(
+            "run_command",
+            "cmd_b",
+            "success",
+            t1 + Duration::seconds(10),
+            serde_json::json!({}),
+        ));
+        // 旧窗口（早于 first_telem_ts）的注入税不得计入
+        inputs.injections.push(InjectionRecord {
+            conv_id: "old".into(),
+            injected_at: (t0 - Duration::days(3)).to_rfc3339(),
+            injected_ts: (t0 - Duration::days(3)).timestamp(),
+            bytes: 4000,
+            est_tokens: 1000,
+            source: "aopcc_recovery".into(),
+        });
+        // 窗口内注入税应计入
+        inputs.injections.push(InjectionRecord {
+            conv_id: "cur".into(),
+            injected_at: (t0 + Duration::seconds(5)).to_rfc3339(),
+            injected_ts: (t0 + Duration::seconds(5)).timestamp(),
+            bytes: 400,
+            est_tokens: 100,
+            source: "aopcc_recovery".into(),
+        });
+
+        let card = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "aopcc_recovery")
+            .expect("aopcc_recovery");
+        assert_eq!(card.primary_value, Some(0.5), "rationale={}", card.rationale);
+        assert_eq!(card.injected_tokens, 100, "must exclude pre-window injection tax");
+    }
+
+    #[test]
+    fn test_aopcc_recovery_denominator_uses_prescribed_only_and_dedups_audit_hop() {
+        let mut inputs = empty_inputs();
+        let t0 = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+        let t1 = t0 + Duration::seconds(60);
+
+        // 2 prescribed + 1 explicit recovered (sid-a) + 1 repeat_fail (sid-b)
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery", "aopcc_recovery", "prescribed", 0, 0,
+            "sid=sess-aaa kind=CLI_USAGE target=cli:usage", t0,
+        ));
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery", "aopcc_recovery", "recovered", 0, 0,
+            "sid=sess-aaa kind=CLI_USAGE target=cli:usage", t0 + Duration::seconds(20),
+        ));
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery", "aopcc_recovery", "prescribed", 0, 0,
+            "sid=sess-bbb kind=SQLITE_SCHEMA target=sqlite:schema_sql", t1,
+        ));
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery", "aopcc_recovery", "repeat_fail", 0, 0,
+            "sid=sess-bbb kind=SQLITE_SCHEMA target=sqlite:schema_sql", t1 + Duration::seconds(10),
+        ));
+        // 若 audit_events 里也有同一条成功，不得重复计入分母/分子
+        inputs.audit_events.push(mk_audit(
+            "run_command", "cli:usage", "success", t0 + Duration::seconds(25), serde_json::json!({}),
+        ));
+
+        let card = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "aopcc_recovery")
+            .expect("aopcc_recovery");
+        assert_eq!(card.sample_size, 2, "rationale={}", card.rationale);
+        assert_eq!(card.trigger_count, 2);
+        assert_eq!(card.primary_value, Some(0.5), "rationale={}", card.rationale);
+        assert_eq!(card.counter_value, Some(0.5), "rationale={}", card.rationale);
+
+        // 再加 1 条无 explicit recovered 但有 audit_events 下一跳命中的历史 prescribed
+        let t2 = t1 + Duration::seconds(120);
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "aopcc_recovery", "aopcc_recovery", "prescribed", 0, 0,
+            "cmd_hist", t2,
+        ));
+        inputs.audit_events.push(mk_audit(
+            "run_command", "cmd_hist", "success", t2 + Duration::seconds(15), serde_json::json!({}),
+        ));
+        let card2 = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "aopcc_recovery")
+            .expect("aopcc_recovery");
+        assert_eq!(card2.sample_size, 3, "rationale={}", card2.rationale);
+        assert!(
+            (card2.primary_value.expect("primary") - (2.0 / 3.0)).abs() < 1e-3,
+            "rationale={}",
+            card2.rationale
+        );
+    }
+
+    #[test]
+    fn test_wave5_budget_guard_scopes_by_sid_and_folds_duplicate_asks() {
+        let mut inputs = empty_inputs();
+        let t0 = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
+            .expect("t0")
+            .with_timezone(&Utc);
+        // 会话 A：warn 后未升级（收敛）
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "budget_guard",
+            "budget_warn",
+            "warn",
+            0,
+            0,
+            "sid=sess-aaa calls=8/10",
+            t0,
+        ));
+        // 会话 B：warn 后连发 5 次 ask，应按 sid 折叠为 1 次升级，且不污染会话 A
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "budget_guard",
+            "budget_warn",
+            "warn",
+            0,
+            0,
+            "sid=sess-bbb calls=8/10",
+            t0 + Duration::seconds(5),
+        ));
+        for i in 0..5 {
+            inputs.hook_telemetry_events.push(mk_ht_act(
+                "budget_guard",
+                "budget_ask",
+                "exceeded",
+                0,
+                0,
+                "sid=sess-bbb calls=10/10",
+                t0 + Duration::seconds(10 + i * 20),
+            ));
+        }
+        // 会话 C：仅 ask 但有收敛事件 -> 计 1 收敛
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "budget_guard",
+            "budget_ask",
+            "exceeded",
+            0,
+            0,
+            "sid=sess-ccc calls=10/10",
+            t0 + Duration::seconds(200),
+        ));
+        inputs.hook_telemetry_events.push(mk_ht_act(
+            "budget_guard",
+            "budget_converged",
+            "converged",
+            0,
+            0,
+            "sid=sess-ccc calls=10 reason=reset",
+            t0 + Duration::seconds(260),
+        ));
+
+        let card = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "budget_guard")
+            .expect("budget_guard");
+        assert_eq!(card.primary_value, Some(0.6667), "rationale={}", card.rationale);
+        assert_eq!(card.counter_value, Some(0.3333), "rationale={}", card.rationale);
+        assert!(card.rationale.contains("sid_scoped=3"), "rationale={}", card.rationale);
     }
 }

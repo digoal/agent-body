@@ -240,6 +240,11 @@ pub fn classify_failure(
             "parse error",
             "validation failed",
             "expected ",
+            "target content not found",
+            "no edits were applied",
+            "multiple occurrences",
+            "overlapping",
+            "old_string not found",
         ],
     ) {
         return FailureClass::SchemaArgMismatch;
@@ -251,6 +256,10 @@ pub fn classify_failure(
         &[
             "command not found",
             "no such file or directory",
+            "no such command",
+            "not found in path",
+            "failed to spawn",
+            "os error 2",
             "enoent",
             "module not found",
             "modulenotfounderror",
@@ -302,6 +311,12 @@ pub fn classify_failure(
             "build failed",
             "clippy",
             "lint failed",
+            "make: ***",
+            "test result: failed",
+            "panicked at",
+            "failures:",
+            "code_hygiene",
+            "quality-gate",
         ],
     ) {
         return FailureClass::VerificationFail;
@@ -533,5 +548,35 @@ mod tests {
         let summary = summarize_failure_taxonomy(&kernel_evs);
         assert_eq!(summary.get("permission_policy").copied(), Some(2));
         assert_eq!(summary.get("transient_io_net").copied(), Some(1));
+    }
+
+    #[test]
+    fn wave5_verification_edit_and_env_patterns() {
+        for msg in [
+            "make: *** [Makefile:12: test] Error 2",
+            "test result: FAILED. 1 passed; 1 failed",
+            "thread 'main' panicked at src/main.rs:10:5",
+            "failures:\n    foo_test",
+            "code_hygiene failed: unwrap found",
+            "quality-gate failed",
+        ] {
+            assert_eq!(classify_failure("run_command", None, msg), FailureClass::VerificationFail, "msg={msg}");
+        }
+        for msg in [
+            "target content not found in file",
+            "no edits were applied",
+            "multiple occurrences matched target",
+            "overlapping edits detected",
+            "old_string not found",
+        ] {
+            assert_eq!(classify_failure("edit_file", None, msg), FailureClass::SchemaArgMismatch, "msg={msg}");
+        }
+        for msg in [
+            "binary not found in PATH",
+            "failed to spawn process",
+            "No such command: foo",
+        ] {
+            assert_eq!(classify_failure("run_command", None, msg), FailureClass::EnvContract, "msg={msg}");
+        }
     }
 }

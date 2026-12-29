@@ -36,6 +36,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
 pub mod core_endpoints;
+pub mod enterprise_endpoints;
 pub mod evolution_collect_endpoints;
 pub mod fact_manual_endpoints;
 pub mod gov_body_endpoints;
@@ -52,6 +53,7 @@ pub mod skill_vault_endpoints;
 pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
 pub use core_endpoints::*;
+pub use enterprise_endpoints::*;
 pub use evolution_collect_endpoints::*;
 pub use fact_manual_endpoints::*;
 pub use gov_body_endpoints::*;

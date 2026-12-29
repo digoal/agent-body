@@ -428,6 +428,22 @@ pub struct RuntimeConfig {
     /// Stage 2B: 单会话连续失败次数预算上限（默认 8）
     #[serde(default = "default_budget_max_consecutive_failures")]
     pub budget_max_consecutive_failures: usize,
+
+    /// Wave 5 (RFC 30): 是否启用时序与单调最小权限策略守卫（默认 false，按需开启）
+    #[serde(default = "default_false_flag")]
+    pub temporal_policy_enabled: bool,
+
+    /// Wave 5 (RFC 30): 企业变更冻结窗口规则列表（如 "Mon-Fri 09:00-17:00 UTC:block"）
+    #[serde(default)]
+    pub change_freeze_windows: Vec<String>,
+
+    /// Wave 5 (RFC 30): `task_claim` 默认租约 TTL（秒，默认 300）
+    #[serde(default = "default_task_claim_default_ttl_secs")]
+    pub task_claim_default_ttl_secs: u64,
+
+    /// Wave 5 (RFC 30): 会话关闭时是否自动签发可验工单回执（默认 false）
+    #[serde(default = "default_false_flag")]
+    pub work_receipt_auto_on_close: bool,
 }
 
 impl RuntimeConfig {

@@ -18,6 +18,8 @@ pub const DEFAULT_MAX_CONSECUTIVE_FAILURES: u32 = 8;
 pub const BUDGET_WARN_PERCENT: u32 = 80;
 pub const BUDGET_GUARD_TTL_SECS: i64 = 7200;
 pub const BUDGET_GUARD_PREFIX: &str = "[agent-body 预算护栏]";
+/// 每个预算纪元超 100% 阈值后 `budget_ask` 遥测的最大发射次数（防止无限刷屏）
+pub const MAX_ASK_EMITS_PER_EPOCH: u32 = 3;
 const SUBDIR: &str = "budget_guard";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +72,24 @@ pub struct SessionBudgetState {
     pub last_warned_call: u32,
     #[serde(default)]
     pub last_asked_call: u32,
+    #[serde(default)]
+    pub ask_emits: u32,
+    #[serde(default)]
+    pub had_alert_in_epoch: bool,
+}
+
+fn short_sid(session_id: &str) -> String {
+    let clean: String = session_id
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ',' && *c != ';')
+        .take(12)
+        .collect();
+    if clean.is_empty() {
+        "default".to_string()
+    } else {
+        clean
+    }
 }
 
 fn load_state(cfg: &Config, sid: &str, now: i64) -> Option<SessionBudgetState> {
@@ -151,16 +171,20 @@ pub fn record_tool_outcome(
     state.updated_at_epoch = now;
     let mut decision = evaluate_state(&state, bg_cfg);
     let cadence = (bg_cfg.max_tool_calls / 10).max(5);
-    let detail = format!("calls={}/{} fails={}/{}", state.tool_calls, bg_cfg.max_tool_calls, state.consecutive_failures, bg_cfg.max_consecutive_failures);
+    let sid_tag = short_sid(&state.session_id);
+    let detail = format!("sid={} calls={}/{} fails={}/{}", sid_tag, state.tool_calls, bg_cfg.max_tool_calls, state.consecutive_failures, bg_cfg.max_consecutive_failures);
     match decision.level {
         BudgetLevel::Ask => {
+            let under_cap = state.ask_emits < MAX_ASK_EMITS_PER_EPOCH;
             let first_cross = state.last_asked_call == 0;
             let fail_exact = bg_cfg.max_consecutive_failures > 0
                 && state.consecutive_failures == bg_cfg.max_consecutive_failures;
             let cadence_hit = state.tool_calls.saturating_sub(state.last_asked_call) >= cadence;
-            let emit = first_cross || fail_exact || cadence_hit;
+            let emit = under_cap && (first_cross || fail_exact || cadence_hit);
             if emit {
                 state.last_asked_call = state.tool_calls;
+                state.ask_emits = state.ask_emits.saturating_add(1);
+                state.had_alert_in_epoch = true;
             }
             decision.should_notify = emit;
             save_state(cfg, &state);
@@ -182,6 +206,7 @@ pub fn record_tool_outcome(
             if f80 { state.warned_failures = true; }
             if emit {
                 state.last_warned_call = state.tool_calls;
+                state.had_alert_in_epoch = true;
             }
             decision.should_notify = emit;
             save_state(cfg, &state);
@@ -209,8 +234,43 @@ pub fn inspect_budget_state(cfg: &Config, session_id: &str) -> Option<SessionBud
     load_state(cfg, session_id, Utc::now().timestamp())
 }
 
-/// 清理指定会话的预算状态文件。
+/// 当会话预算纪元曾触发 `Warn`/`Ask` 且正常重置/收尾时，发射收敛遥测事件。
+pub fn record_budget_converged(cfg: &Config, session_id: &str, reason: &str) -> bool {
+    if session_id.trim().is_empty() {
+        return false;
+    }
+    let Some(state) = load_state(cfg, session_id, Utc::now().timestamp()) else {
+        return false;
+    };
+    let had_alert = state.had_alert_in_epoch
+        || state.warned_tool_calls
+        || state.warned_failures
+        || state.last_warned_call > 0
+        || state.last_asked_call > 0
+        || state.ask_emits > 0;
+    if !had_alert {
+        return false;
+    }
+    let detail = format!(
+        "sid={} calls={} reason={}",
+        short_sid(session_id),
+        state.tool_calls,
+        reason.trim()
+    );
+    record_feature_event_best_effort(
+        "budget_guard",
+        &current_client_label(),
+        "budget_guard",
+        "budget_converged",
+        "converged",
+        &detail,
+    );
+    true
+}
+
+/// 清理指定会话的预算状态文件（若本纪元曾触发预警/熔断，则先行记录收敛遥测）。
 pub fn reset_budget_state(cfg: &Config, session_id: &str) -> bool {
+    record_budget_converged(cfg, session_id, "reset");
     remove_session_json(cfg, SUBDIR, session_id, "BudgetGuard")
 }
 
@@ -299,5 +359,25 @@ mod tests {
         let a2 = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
         assert_eq!(a2.level, BudgetLevel::Ask);
         assert!(!a2.should_notify, "consecutive ask must be throttled");
+    }
+
+    #[test]
+    fn wave5_ask_emits_capped_at_max_and_converged_on_reset() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: true, max_tool_calls: 10, max_consecutive_failures: 8 };
+        let mut ask_notifications = 0u32;
+        for _ in 0..80 {
+            let d = record_tool_outcome(&cfg, &bg, "b-cap-epoch-123456", "run_command", true);
+            if d.level == BudgetLevel::Ask && d.should_notify {
+                ask_notifications += 1;
+            }
+        }
+        assert_eq!(ask_notifications, MAX_ASK_EMITS_PER_EPOCH);
+        let st = inspect_budget_state(&cfg, "b-cap-epoch-123456").expect("state");
+        assert_eq!(st.ask_emits, MAX_ASK_EMITS_PER_EPOCH);
+        assert!(st.had_alert_in_epoch);
+        assert!(reset_budget_state(&cfg, "b-cap-epoch-123456"));
+        assert!(inspect_budget_state(&cfg, "b-cap-epoch-123456").is_none());
     }
 }
