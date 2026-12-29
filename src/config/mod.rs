@@ -564,10 +564,8 @@ impl Config {
         ) {
             Ok(p) => p,
             Err(e) => {
-                eprintln!(
-                    "[Config][WARN] 构建记忆后端 '{}' 失败，安全降级为内置 SQLite 引擎: {}",
-                    provider_name, e
-                );
+                let msg = format!("构建记忆后端 '{}' 失败，安全降级为内置 SQLite 引擎: {}", provider_name, e);
+                crate::body::obs_log::emit_obs_log("WARN", "config", None, &msg, None, None);
                 Arc::new(crate::memory::builtin_provider::BuiltinMemoryProvider::new(
                     storage,
                 ))
@@ -934,7 +932,8 @@ pub fn restrict_private_permissions(path: &Path, is_dir: bool) {
             if (perms.mode() & 0o777) != mode {
                 perms.set_mode(mode);
                 if let Err(e) = std::fs::set_permissions(path, perms) {
-                    eprintln!("[Config][WARN] 收敛文件权限 {:?} 失败: {}", path, e);
+                    let msg = format!("收敛文件权限 {:?} 失败: {}", path, e);
+                    crate::body::obs_log::emit_obs_log("WARN", "config", None, &msg, None, None);
                 }
             }
         }
@@ -973,10 +972,8 @@ fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     for (section, key) in misplaced {
         if guard.insert((config_path.to_path_buf(), section.clone(), key)) {
-            eprintln!(
-                "[config][WARN] {:?} 中 [{}] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
-                config_path, section, key
-            );
+            let msg = format!("{:?} 中 [{}] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层", config_path, section, key);
+            crate::body::obs_log::emit_obs_log("WARN", "config", None, &msg, None, None);
         }
     }
 }

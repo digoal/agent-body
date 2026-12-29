@@ -125,6 +125,12 @@ pub(crate) fn handle_pre_tool_storage_unavailable(payload: &Value, err: &anyhow:
                 )
             });
         }
+        if crate::hooks::shell_guard::is_egress_command_with_plaintext_secret(cmd) {
+            return json!({
+                "decision": "deny",
+                "reason": "[agent-body 阻断] 检测到外发命令携带疑似明文密钥或凭证（存储降级模式下仍执行强安全守卫）"
+            });
+        }
         if analysis.requires_guard() {
             return json!({
                 "decision": "ask",

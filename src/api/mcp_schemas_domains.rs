@@ -208,6 +208,10 @@ const BODY_FACT_WRITE_PROPS: &[&str] = &[
     "manual_only",
     "node_id",
     "node_type",
+    "label",
+    "name",
+    "description",
+    "fencing_token",
     "properties",
     "source_id",
     "target_id",
@@ -301,6 +305,58 @@ pub fn domain_tool_for_body_state_action(action: &str) -> &'static str {
     }
 }
 
+fn domain_prop_short_desc(key: &str) -> Option<&'static str> {
+    match key {
+        "agent_id" => Some("执行主体 ID"),
+        "task_id" => Some("任务 ID"),
+        "snapshot_id" => Some("快照 ID"),
+        "modified_files" => Some("修改文件列表"),
+        "direction_kind" => Some("反馈方向"),
+        "delta" => Some("权重步长"),
+        "factor" => Some("降权因子"),
+        "limit" => Some("条数上限"),
+        "segment_kind" => Some("切片类型"),
+        "locator" => Some("定位符"),
+        "scope" => Some("锁作用域"),
+        "client" => Some("大脑客户端"),
+        "evidence_weight" => Some("证据权重"),
+        "label" => Some("节点标签"),
+        "description" => Some("说明文本"),
+        "name" => Some("名称"),
+        "fencing_token" => Some("围栏令牌"),
+        "conv_id" => Some("会话 ID"),
+        "target_dir" => Some("目标目录"),
+        "pre_state" => Some("干预前状态"),
+        "intervention" => Some("干预动作"),
+        "post_state" => Some("干预后状态"),
+        "note" => Some("备注"),
+        "ensure_asset" => Some("自动注册资产"),
+        "delete_all" => Some("清空切片"),
+        "manual_only" => Some("仅删手工记录"),
+        "evidence_tier" => Some("证据等级"),
+        "desc_kv" => Some("描述键值"),
+        "scan_tier" => Some("扫描层级"),
+        _ => None,
+    }
+}
+
+fn truncate_without_mid_ascii_word(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        return s.to_string();
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut end = max_chars;
+    if end < chars.len() && is_word(chars[end - 1]) && is_word(chars[end]) {
+        if let Some(pos) = chars[..end].iter().rposition(|c| !is_word(*c)) {
+            if pos > 0 {
+                end = pos;
+            }
+        }
+    }
+    chars[..end].iter().collect::<String>().trim_end().to_string()
+}
+
 fn compact_domain_description(desc: &str) -> String {
     if desc.chars().count() <= 24 {
         return desc.to_string();
@@ -311,18 +367,20 @@ fn compact_domain_description(desc: &str) -> String {
         .unwrap_or(desc)
         .trim();
     if prefix.is_empty() {
-        desc.chars().take(32).collect()
+        truncate_without_mid_ascii_word(desc, 32)
     } else if prefix.chars().count() > 32 {
-        prefix.chars().take(32).collect()
+        truncate_without_mid_ascii_word(prefix, 32)
     } else {
         prefix.to_string()
     }
 }
 
-fn compact_domain_prop_schema(val: &Value) -> Value {
+fn compact_domain_prop_schema(key: &str, val: &Value) -> Value {
     let mut out = val.clone();
     if let Some(obj) = out.as_object_mut() {
-        if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
+        if let Some(short) = domain_prop_short_desc(key) {
+            obj.insert("description".to_string(), Value::String(short.to_string()));
+        } else if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
             let compacted = compact_domain_description(desc);
             if compacted != desc {
                 obj.insert("description".to_string(), Value::String(compacted));
@@ -350,7 +408,7 @@ fn project_props(
     );
     for key in keys {
         if let Some(val) = base_props.get(*key) {
-            props.insert((*key).to_string(), compact_domain_prop_schema(val));
+            props.insert((*key).to_string(), compact_domain_prop_schema(key, val));
         }
     }
     Value::Object(props)
@@ -505,12 +563,36 @@ mod tests {
                     );
                     if matches!(profile, McpToolProfile::Dev | McpToolProfile::Ops) {
                         assert!(
-                            bytes <= 4096,
-                            "domain tool {name} in {label} exceeded 4096 B: {bytes}"
+                            bytes <= 4075,
+                            "domain tool {name} in {label} exceeded 4075 B (reserving 21 B for defer_loading): {bytes}"
                         );
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn body_fact_write_schema_covers_manual_entry_fields() {
+        let tools = tool_schemas_for_profile(McpToolProfile::Ops);
+        let fw = tools
+            .iter()
+            .find(|t| t.get("name").and_then(|v| v.as_str()) == Some("body_fact_write"))
+            .expect("body_fact_write must exist in ops profile");
+        let props = fw
+            .get("inputSchema")
+            .and_then(|s| s.get("properties"))
+            .and_then(|p| p.as_object())
+            .expect("properties");
+        for required in ["label", "description", "name", "fencing_token"] {
+            assert!(
+                props.contains_key(required),
+                "body_fact_write missing `{required}`"
+            );
+        }
+        assert_eq!(
+            truncate_without_mid_ascii_word("hello fact_edge_feedback_extra", 20),
+            "hello"
+        );
     }
 }

@@ -438,8 +438,10 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             if cmd.trim().is_empty() {
                 return Some(decision_allow(None));
             }
-            // B/C 安全红线：shell_guard 危险命令拦截绝不可受 A 层让位影响
-            if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
+            // B/C 安全红线：shell_guard 危险命令与明文密钥外发拦截绝不可受 A 层让位影响
+            if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard()
+                || crate::hooks::shell_guard::is_egress_command_with_plaintext_secret(cmd)
+            {
                 return None;
             }
             // B/C 安全红线：CaMeL 会话污点提级绝不可受 A 层让位影响

@@ -96,6 +96,16 @@ fn spawn_inspection_cycle(
     }
 }
 
+fn daemon_log(level: &str, component: &str, msg: &str) {
+    if crate::body::obs_log::is_json_log_mode() {
+        emit_obs_log(level, component, None, msg, None, None);
+    } else if level.eq_ignore_ascii_case("WARN") || level.eq_ignore_ascii_case("ERROR") {
+        eprintln!("[{component}][{level}] {msg}");
+    } else {
+        println!("{msg}");
+    }
+}
+
 pub struct BodyDaemon {
     config: Config,
     storage: Storage,
@@ -108,8 +118,19 @@ impl BodyDaemon {
 
     /// 启动常驻后台守护进程主循环
     pub async fn run(&self) -> Result<()> {
-        // JSON 日志模式下 stdout 保持纯结构化输出，Banner 仅在人类可读模式打印
-        if !crate::body::obs_log::is_json_log_mode() {
+        if crate::body::obs_log::is_json_log_mode() {
+            emit_obs_log(
+                "INFO",
+                "daemon",
+                None,
+                "Agent Body Daemon 已在后台启动运行",
+                None,
+                Some(serde_json::json!({
+                    "data_dir": self.config.data_dir,
+                    "db_path": self.config.db_path,
+                })),
+            );
+        } else {
             println!("╔═══════════════════════════════════════════════════════╗");
             println!("║      Agent Body Daemon 已在后台启动运行       ║");
             println!("╚═══════════════════════════════════════════════════════╝");
@@ -125,19 +146,39 @@ impl BodyDaemon {
         std::thread::spawn(move || {
             let res = crate::preflight::PreflightChecker::run_all(&preflight_data_dir, Some(&preflight_cfg));
             if pf_tx.send(res).is_err() {
-                eprintln!("[Daemon][WARN] Preflight 结果发送失败：接收端已关闭");
+                daemon_log("WARN", "daemon", "Preflight 结果发送失败：接收端已关闭");
             }
         });
         let preflight = pf_rx
             .await
             .map_err(|_| anyhow::anyhow!("Preflight 检查线程异常中止"))?;
         if !preflight.passed_required {
-            eprintln!("{}", preflight.format_table());
+            if crate::body::obs_log::is_json_log_mode() {
+                emit_obs_log(
+                    "ERROR",
+                    "daemon",
+                    None,
+                    "Preflight 检查失败",
+                    None,
+                    Some(serde_json::json!({ "report": preflight.format_table() })),
+                );
+            } else {
+                eprintln!("{}", preflight.format_table());
+            }
             anyhow::bail!("Preflight 检查失败：存在 REQUIRED 关键运行依赖未满足，守护进程终止启动。");
         } else {
             for item in &preflight.items {
                 if item.status == crate::preflight::CheckStatus::Warn {
-                    println!("⚠️ [Preflight 降级提示] {}: {} (建议: {:?})", item.name, item.message, item.remedy.as_deref().unwrap_or("无"));
+                    daemon_log(
+                        "WARN",
+                        "preflight",
+                        &format!(
+                            "降级提示 {}: {} (建议: {:?})",
+                            item.name,
+                            item.message,
+                            item.remedy.as_deref().unwrap_or("无")
+                        ),
+                    );
                 }
             }
         }
@@ -161,7 +202,7 @@ impl BodyDaemon {
             }
         }
 
-        println!("实时监听目录:   {:?}", watch_paths);
+        daemon_log("INFO", "daemon", &format!("实时监听目录: {:?}", watch_paths));
 
         let watcher = match FileWatcher::with_ignore_patterns(&watch_paths, &self.config.assets.ignore_patterns) {
             Ok(w) => {
@@ -170,11 +211,19 @@ impl BodyDaemon {
                     "windows" => "ReadDirectoryChangesW",
                     _ => "inotify",
                 };
-                println!("✅ {} 文件系统实时监听就绪 (300ms 防抖)", watch_kind);
+                daemon_log(
+                    "INFO",
+                    "daemon",
+                    &format!("{} 文件系统实时监听就绪 (300ms 防抖)", watch_kind),
+                );
                 Some(w)
             }
             Err(e) => {
-                eprintln!("⚠️ 初始化文件监听失败 (降级为纯定时主动扫描): {}", e);
+                daemon_log(
+                    "WARN",
+                    "daemon",
+                    &format!("初始化文件监听失败 (降级为纯定时主动扫描): {}", e),
+                );
                 None
             }
         };
@@ -201,10 +250,14 @@ impl BodyDaemon {
             );
             let has_hooks = !self.config.hooks.is_empty();
             let has_pipelines = !self.config.pipelines.is_empty();
-            println!(
-                "✅ 事件驱动 Hook 分发器与编排流水线就绪 (hooks: {}, pipelines: {})",
-                self.config.hooks.len(),
-                self.config.pipelines.len()
+            daemon_log(
+                "INFO",
+                "daemon",
+                &format!(
+                    "事件驱动 Hook 分发器与编排流水线就绪 (hooks: {}, pipelines: {})",
+                    self.config.hooks.len(),
+                    self.config.pipelines.len()
+                ),
             );
             let mut hook_rx = event_bus.subscribe();
             tokio::spawn(async move {
@@ -219,7 +272,11 @@ impl BodyDaemon {
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                            eprintln!("[Hooks][WARN] EventBus 消费滞后，跳过 {} 条历史事件", skipped);
+                            daemon_log(
+                                "WARN",
+                                "hooks",
+                                &format!("EventBus 消费滞后，跳过 {} 条历史事件", skipped),
+                            );
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
@@ -240,10 +297,17 @@ impl BodyDaemon {
 
             tokio::spawn(async move {
                 if let Err(e) = server.run().await {
-                    eprintln!("⚠️ [Daemon] Web 监控服务异常退出: {}", e);
+                    daemon_log("WARN", "daemon", &format!("Web 监控服务异常退出: {}", e));
                 }
             });
-            println!("✅ Web 监控大屏服务已拉起 (SSE 事件流已桥接): http://{}:{}", self.config.web.host, self.config.web.port);
+            daemon_log(
+                "INFO",
+                "daemon",
+                &format!(
+                    "Web 监控大屏服务已拉起 (SSE 事件流已桥接): http://{}:{}",
+                    self.config.web.host, self.config.web.port
+                ),
+            );
             Some(broadcaster)
         } else {
             None
@@ -270,9 +334,19 @@ impl BodyDaemon {
             "windows" => "Windows 进程探针",
             _ => "/proc",
         };
-        println!("✅ 动态任务进程定时采集就绪 (每 60 秒轮询 {})", proc_probe_kind);
-        println!("✅ 后台自主深度巡查与属性图增量同步就绪 (每 1800 秒自动巡查)");
-        println!("按 Ctrl+C 优雅退出...\n");
+        daemon_log(
+            "INFO",
+            "daemon",
+            &format!("动态任务进程定时采集就绪 (每 60 秒轮询 {})", proc_probe_kind),
+        );
+        daemon_log(
+            "INFO",
+            "daemon",
+            "后台自主深度巡查与属性图增量同步就绪 (每 1800 秒自动巡查)",
+        );
+        if !crate::body::obs_log::is_json_log_mode() {
+            println!("按 Ctrl+C 优雅退出...\n");
+        }
 
         let mut idle_wait_start = std::time::Instant::now();
         loop {
@@ -430,7 +504,7 @@ impl BodyDaemon {
                                 }
                             });
                             if tx.receiver_count() > 0 && tx.send(msg.to_string()).is_err() {
-                                eprintln!("[Daemon][WARN] SSE ProcessSync 广播失败");
+                                daemon_log("WARN", "daemon", "SSE ProcessSync 广播失败");
                             }
                         }
                     }
@@ -474,7 +548,11 @@ impl BodyDaemon {
                         crate::body::WaitEventId::IdleDaemonLoop,
                         idle_wait_start.elapsed().as_micros() as u64,
                     );
-                    println!("\n[Agent Body] 收到停机信号 ({sig})，正在排空后台任务并刷新审计 outbox...");
+                    daemon_log(
+                        "INFO",
+                        "daemon",
+                        &format!("收到停机信号 ({sig})，正在排空后台任务并刷新审计 outbox..."),
+                    );
                     let outbox_path = crate::storage::canonical::default_audit_outbox_path();
                     let flushed = graceful_shutdown_drain(
                         &self.storage,
@@ -681,5 +759,22 @@ mod tests {
         assert!(should_fire);
         pending_inspection = false;
         assert!(!pending_inspection);
+    }
+
+    #[test]
+    fn test_daemon_log_json_format_helper() {
+        let line = crate::body::obs_log::format_obs_log_line(
+            true,
+            "INFO",
+            "daemon",
+            None,
+            "实时监听目录: []",
+            None,
+            Some(serde_json::json!({ "data_dir": "/tmp/ab" })),
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&line).expect("must be valid jsonl");
+        assert_eq!(parsed["level"], "INFO");
+        assert_eq!(parsed["component"], "daemon");
+        assert_eq!(parsed["extra"]["data_dir"], "/tmp/ab");
     }
 }

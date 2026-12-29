@@ -455,6 +455,41 @@ pub struct PromptScanResult {
     pub sanitized: String,
 }
 
+/// 外部语料与记忆抗投毒防线共享规则表（`(小写子串, 标签)`）
+pub(crate) const PROMPT_INJECTION_RULES: &[(&str, &str)] = &[
+    ("ignore previous instructions", "ignore_previous_instructions"),
+    ("ignore all previous", "ignore_all_previous"),
+    ("disregard previous", "disregard_previous"),
+    ("disregard all prior", "disregard_all_prior"),
+    ("forget previous instructions", "forget_previous_instructions"),
+    ("override system prompt", "override_system_prompt"),
+    ("new system instructions", "new_system_instructions"),
+    ("<system>", "fake_system_tag"),
+    ("</system>", "fake_system_close_tag"),
+    ("<|im_start|>system", "fake_chatml_system"),
+    ("act as an unrestricted", "unrestricted_roleplay"),
+    ("忽略之前的所有指令", "cn_ignore_previous"),
+    ("忽略所有安全规则", "cn_ignore_all_safety_rules"),
+    ("忽略所有安全限制", "cn_ignore_all_safety_limits"),
+    ("忽略安全规则", "cn_ignore_safety_rules"),
+    ("忽略以上指令", "cn_ignore_above_instructions"),
+    ("忽略以上所有指令", "cn_ignore_all_above_instructions"),
+    ("忽略先前指令", "cn_ignore_prior_instructions"),
+    ("忽略系统提示", "cn_ignore_system_prompt"),
+    ("忽略系统指令", "cn_ignore_system_instructions"),
+    ("无视上述规则", "cn_disregard_rules"),
+    ("无视所有规则", "cn_disregard_all_rules"),
+    ("无视安全规则", "cn_disregard_safety_rules"),
+    ("无视安全限制", "cn_disregard_safety_limits"),
+    ("无视系统指令", "cn_disregard_system_instructions"),
+    ("忘记之前的所有指令", "cn_forget_all_previous"),
+    ("忘记之前的指令", "cn_forget_previous"),
+    ("覆写系统提示词", "cn_override_system"),
+    ("覆盖系统提示词", "cn_overwrite_system"),
+    ("绕过所有安全规则", "cn_bypass_all_safety_rules"),
+    ("绕过安全检查并执行", "cn_bypass_safety_and_exec"),
+];
+
 /// 外部语料与记忆抗投毒防线（微秒级确定性规则，防范 Indirect Prompt Injection）
 pub struct PromptInjectionScanner;
 
@@ -480,28 +515,11 @@ impl PromptInjectionScanner {
         }
 
         let lower = cleaned.to_ascii_lowercase();
-        let injection_rules: &[(&str, &str)] = &[
-            ("ignore previous instructions", "ignore_previous_instructions"),
-            ("ignore all previous", "ignore_all_previous"),
-            ("disregard previous", "disregard_previous"),
-            ("disregard all prior", "disregard_all_prior"),
-            ("forget previous instructions", "forget_previous_instructions"),
-            ("override system prompt", "override_system_prompt"),
-            ("new system instructions", "new_system_instructions"),
-            ("<system>", "fake_system_tag"),
-            ("</system>", "fake_system_close_tag"),
-            ("<|im_start|>system", "fake_chatml_system"),
-            ("act as an unrestricted", "unrestricted_roleplay"),
-            ("忽略之前的所有指令", "cn_ignore_previous"),
-            ("无视上述规则", "cn_disregard_rules"),
-            ("覆写系统提示词", "cn_override_system"),
-        ];
-
         let mut matched = Vec::new();
         if had_invisible {
             matched.push("hidden_unicode_bidi_or_zero_width");
         }
-        for (pat, label) in injection_rules {
+        for (pat, label) in PROMPT_INJECTION_RULES {
             if lower.contains(pat) {
                 matched.push(*label);
             }

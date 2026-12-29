@@ -634,7 +634,7 @@ pub fn tool_input_examples(tool_name: &str) -> Option<Vec<Value>> {
         ]),
         "body_fact_write" => Some(vec![
             serde_json::json!({ "action": "fact_nodes_list", "limit": 20 }),
-            serde_json::json!({ "action": "fact_node_upsert", "node_type": "project", "summary": "demo" }),
+            serde_json::json!({ "action": "fact_node_upsert", "node_type": "project", "label": "agent-body", "summary": "demo" }),
         ]),
         "body_ops_state" => Some(vec![
             serde_json::json!({ "action": "vitals" }),

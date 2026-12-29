@@ -63,16 +63,38 @@ pub fn detect_destructive_command(cmd: &str) -> Option<&'static str> {
 /// Detects egress network commands (curl/wget/nc/scp/rsync/ssh/git push, etc.)
 /// carrying suspected plaintext secrets or credentials on the command line.
 pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
-    if crate::hooks::session_taint::classify_egress_or_mutation(cmd_str).is_none() {
+    let lower = cmd_str.to_ascii_lowercase();
+    let has_non_loopback_http = lower
+        .split([';', '|', '\n'])
+        .flat_map(|s| s.split("&&"))
+        .flat_map(|s| s.split("||"))
+        .any(|seg| {
+            let first = seg.split_whitespace().next().unwrap_or("");
+            matches!(cmd_basename(first).as_str(), "curl" | "wget")
+                && !seg.contains("127.0.0.1")
+                && !seg.contains("localhost")
+                && !seg.contains("[::1]")
+        });
+    if crate::hooks::session_taint::classify_egress_or_mutation(cmd_str).is_none()
+        && !has_non_loopback_http
+    {
         return false;
     }
-    let lower = cmd_str.to_ascii_lowercase();
     const HIGH_CONF_PREFIXES: &[&str] = &[
         "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xoxa-",
         "xoxr-", "sk-proj-", "sk-ant-", "aiza",
     ];
     if HIGH_CONF_PREFIXES.iter().any(|p| lower.contains(p)) {
         return true;
+    }
+    for hdr in ["authorization: bearer ", "authorization: token "] {
+        if let Some(pos) = lower.find(hdr) {
+            let val = lower[pos + hdr.len()..].trim_start().trim_start_matches(['"', '\'', '\\']);
+            let tok = val.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ';')).next().unwrap_or("");
+            if tok.len() >= 12 && !tok.starts_with('$') {
+                return true;
+            }
+        }
     }
     const SECRET_KEYS: &[&str] = &[
         "aws_secret_access_key", "aws_access_key_id", "api_key", "apikey", "secret_key",

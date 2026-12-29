@@ -110,10 +110,20 @@ pub(super) fn try_handle_body_guardrails(
         BodyCommands::Receipt(args) => {
             if let Some(path) = args.verify_file.as_deref() {
                 let res = agent_body::body::work_receipt::verify_work_receipt_file(path)?;
+                let valid = res.valid;
+                let reason = res.reason.clone();
                 print_value(&serde_json::to_value(res)?, args.json, "work receipt file verification")?;
+                if !valid {
+                    anyhow::bail!("工单回执验真失败: {}", reason);
+                }
             } else if let Some(receipt_id) = args.verify.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 let res = agent_body::body::work_receipt::verify_work_receipt(storage, receipt_id)?;
+                let valid = res.valid;
+                let reason = res.reason.clone();
                 print_value(&serde_json::to_value(res)?, args.json, "work receipt verification")?;
+                if !valid {
+                    anyhow::bail!("工单回执验真失败: {}", reason);
+                }
             } else if args.list || args.session_id.is_none() && args.ticket_ref.is_none() && args.files.is_empty() {
                 let items = agent_body::body::work_receipt::list_work_receipts(storage, args.limit.clamp(1, 200));
                 let val = serde_json::json!({ "count": items.len(), "receipts": items });
