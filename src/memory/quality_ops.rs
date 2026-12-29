@@ -729,4 +729,46 @@ mod tests {
         }).is_err());
         Ok(())
     }
+
+    #[test]
+    fn test_boost_memory_succeeds_on_conflicted_active_memory() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage.clone());
+        let id_a = mm.add(
+            "fact",
+            "定时报表任务默认使用 SQLite 作为本地存储后端。",
+            None,
+            Some("test"),
+            vec![],
+        )?;
+        let res_b = mm.add_with_options(
+            "fact",
+            "定时报表任务禁止使用 SQLite 作为本地存储后端，必须使用 DuckDB。",
+            None,
+            Some("test"),
+            vec![],
+            crate::memory::MemoryAddOptions::default(),
+        )?;
+        assert!(
+            res_b.contradiction_ids.contains(&id_a),
+            "expected contradiction with {id_a}, got {:?}",
+            res_b.contradiction_ids
+        );
+        let before = storage.get_memory_by_id(&res_b.id)?.expect("mem b exists");
+        assert_eq!(before.status, "active");
+        let boosted = boost_memory(
+            &storage,
+            &MemoryBoostRequest {
+                memory_id: res_b.id.clone(),
+                delta: Some(0.4),
+                pin: None,
+                trust_level: None,
+                reason: Some("authority override".to_string()),
+                actor: Some("test".to_string()),
+            },
+        )?;
+        assert!(boosted.new_weight > before.weight);
+        assert!(boosted.new_confidence >= before.confidence);
+        Ok(())
+    }
 }

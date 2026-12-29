@@ -27,11 +27,12 @@ impl TuiDashboard {
         let procs = self.storage.list_active_processes().unwrap_or_default();
         let audit = self.auditor.audit_links(false).unwrap_or(crate::links::audit::LinkAuditReport {
             total_links: 0,
-            health_score: 100,
+            health_score: 0,
+            status: "no_edges".to_string(),
             dangling_count: 0,
             fixed_count: 0,
             issues: vec![],
-            summary: "正常".to_string(),
+            summary: "尚未发现任何依赖关系边".to_string(),
             truncated: false,
             scan_limit: crate::links::audit::LINK_AUDIT_SCAN_LIMIT,
         });

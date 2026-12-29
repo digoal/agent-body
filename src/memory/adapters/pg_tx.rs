@@ -681,17 +681,41 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
                 hits: snap.hits.into_iter().map(convert_row).collect(),
             });
         }
-        // SQLite 降级快照检索（过滤隔离/低可信/存在冲突引用的记忆）
-        let local: Vec<MemoryRecord> = if query.trim().is_empty() {
-            self.storage.list_all_active_memories(opts.limit)?
+        // SQLite 降级快照检索（include_history=true 时包含 outdated/archived 历史版本）
+        let trimmed_q = query.trim();
+        let local: Vec<MemoryRecord> = if opts.include_history {
+            let ql = trimmed_q.to_ascii_lowercase();
+            let tokens: Vec<&str> = ql.split_whitespace().collect();
+            self.storage
+                .list_all_memories(opts.limit.max(200))?
+                .into_iter()
+                .filter(|m| {
+                    if ql.is_empty() {
+                        return true;
+                    }
+                    let hay = format!(
+                        "{} {} {}",
+                        m.content,
+                        m.summary.as_deref().unwrap_or(""),
+                        m.tags.join(" ")
+                    )
+                    .to_ascii_lowercase();
+                    hay.contains(&ql) || tokens.iter().all(|t| hay.contains(t))
+                })
+                .take(opts.limit)
+                .collect()
         } else {
-            self.storage.search_memories_fts(query, opts.limit)?
-        }
-        .into_iter()
-        .filter(|m| m.is_recallable() && !m.tags.iter().any(|t| t == "quarantined"))
-        .collect();
+            if trimmed_q.is_empty() {
+                self.storage.list_all_active_memories(opts.limit)?
+            } else {
+                self.storage.search_memories_fts(trimmed_q, opts.limit)?
+            }
+            .into_iter()
+            .filter(|m| m.is_recallable() && !m.tags.iter().any(|t| t == "quarantined"))
+            .collect()
+        };
         let now = Utc::now().to_rfc3339();
-        if !query.trim().is_empty() && !local.is_empty() {
+        if !trimmed_q.is_empty() && !local.is_empty() {
             let ids: Vec<&str> = local.iter().map(|m| m.id.as_str()).collect();
             if let Err(e) = self.storage.touch_memories_accessed(&ids) {
                 eprintln!("[PgTxMemoryAdapter][WARN] 降级检索命中记忆热度回写失败: {}", e);
@@ -700,25 +724,34 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
         let hits = local
             .into_iter()
             .enumerate()
-            .map(|(idx, m)| TxMemoryEvent {
-                event_id: (idx as i64) + 1,
-                body_id: compute_body_id(),
-                tenant_scope: opts.tenant_scope.clone(),
-                fact_key: m.id,
-                memory_type: m.memory_type,
-                content: m.content,
-                summary: m.summary,
-                tags: m.tags,
-                evidence_tier: "L3_SEMANTIC".to_string(),
-                evidence_sha256: String::new(),
-                valid_from: now.clone(),
-                valid_to: None,
-                tx_epoch: 0,
-                embedding_status: "fresh".to_string(),
-                salience_score: m.weight,
-                consolidation_st: "raw".to_string(),
-                created_at: now.clone(),
-                score: Some(m.weight as f64),
+            .map(|(idx, m)| {
+                let fact_key = m
+                    .tags
+                    .iter()
+                    .find_map(|t| t.strip_prefix("fact_key:").map(str::to_string))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| m.id.clone());
+                let status = m.status.clone();
+                TxMemoryEvent {
+                    event_id: (idx as i64) + 1,
+                    body_id: compute_body_id(),
+                    tenant_scope: opts.tenant_scope.clone(),
+                    fact_key,
+                    memory_type: m.memory_type,
+                    content: m.content,
+                    summary: m.summary,
+                    tags: m.tags,
+                    evidence_tier: "L3_SQLITE_FALLBACK".to_string(),
+                    evidence_sha256: String::new(),
+                    valid_from: now.clone(),
+                    valid_to: None,
+                    tx_epoch: 0,
+                    embedding_status: status,
+                    salience_score: m.weight,
+                    consolidation_st: "raw".to_string(),
+                    created_at: now.clone(),
+                    score: Some(m.weight as f64),
+                }
             })
             .collect();
         Ok(TxMemorySnapshot {
@@ -994,5 +1027,81 @@ mod tests {
         );
         assert_eq!(ctx.key_decisions.len(), 1);
         assert_eq!(ctx.key_decisions[0].id, "m-s1");
+    }
+
+    #[test]
+    fn sqlite_fallback_honors_include_history_and_reports_real_status() {
+        let storage = Storage::open_in_memory().expect("mem storage");
+        let make = |id: &str, status: &str, content: &str, fact_key: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "fact".to_string(),
+            content: content.to_string(),
+            summary: Some(content.to_string()),
+            source_agent: Some("agent-a".to_string()),
+            source_session: Some("sess-h".to_string()),
+            tags: vec![format!("fact_key:{fact_key}")],
+            weight: 1.0,
+            pinned: false,
+            status: status.to_string(),
+            embedding: vec![],
+            provenance: "test".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage
+            .insert_memory(&make("m-old", "outdated", "billing backend sqlite legacy", "billing_db"))
+            .expect("insert old");
+        storage
+            .insert_memory(&make("m-new", "active", "billing backend duckdb current", "billing_db"))
+            .expect("insert new");
+
+        let adapter = PgTxMemoryAdapter::connect_or_fallback(
+            PgTxAdapterConfig {
+                pg_url: String::new(),
+                fallback_to_sqlite: true,
+                ..Default::default()
+            },
+            storage,
+        )
+        .expect("fallback adapter");
+
+        let active_only = adapter
+            .search_tx(
+                "billing",
+                &TxSearchOptions {
+                    include_history: false,
+                    limit: 10,
+                    ..Default::default()
+                },
+            )
+            .expect("active only");
+        assert!(active_only.hits.iter().all(|h| h.embedding_status != "outdated"));
+
+        let with_hist = adapter
+            .search_tx(
+                "billing",
+                &TxSearchOptions {
+                    include_history: true,
+                    limit: 10,
+                    ..Default::default()
+                },
+            )
+            .expect("with history");
+        let old_hit = with_hist
+            .hits
+            .iter()
+            .find(|h| h.content.contains("sqlite legacy"))
+            .expect("outdated history must be included");
+        assert_eq!(old_hit.embedding_status, "outdated");
+        assert_eq!(old_hit.evidence_tier, "L3_SQLITE_FALLBACK");
+        assert_eq!(old_hit.fact_key, "billing_db");
     }
 }

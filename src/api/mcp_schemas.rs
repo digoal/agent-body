@@ -470,7 +470,14 @@ pub fn tool_schemas_with_defer_loading(profile: McpToolProfile, defer_loading: b
         let is_core = schema
             .get("name")
             .and_then(|n| n.as_str())
-            .map(|name| CORE_TOOL_NAMES.contains(&name))
+            .map(|name| {
+                // full 档位下将已弃用的 body_state 大一统入口标为 defer_loading: true，core 档位保持全热加载
+                if profile != McpToolProfile::Core && name == "body_state" {
+                    false
+                } else {
+                    CORE_TOOL_NAMES.contains(&name)
+                }
+            })
             .unwrap_or(false);
         if !is_core {
             if let Some(obj) = schema.as_object_mut() {
@@ -1311,8 +1318,13 @@ mod tests {
             .iter()
             .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
             .count();
-        assert_eq!(core_count, CORE_TOOL_NAMES.len());
-        assert_eq!(deferred_count, 47 - CORE_TOOL_NAMES.len());
+        assert_eq!(core_count, CORE_TOOL_NAMES.len() - 1);
+        assert_eq!(deferred_count, 47 - (CORE_TOOL_NAMES.len() - 1));
+        let body_state = full
+            .iter()
+            .find(|s| s.get("name").and_then(|n| n.as_str()) == Some("body_state"))
+            .expect("body_state in full");
+        assert_eq!(body_state.get("defer_loading"), Some(&Value::Bool(true)));
 
         let dev = tool_schemas_with_defer_loading(McpToolProfile::Dev, true);
         assert_eq!(

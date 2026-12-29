@@ -3,6 +3,7 @@ use crate::storage::Storage;
 use crate::storage::models::MemoryRecord;
 
 pub mod contradiction;
+mod contradiction_clause;
 pub mod demote;
 pub mod hybrid;
 pub mod jit_pack;
@@ -580,14 +581,63 @@ impl MemoryManager {
         (matched, matched_ids, reasons)
     }
 
-    /// 全文检索记忆
+    /// 全文检索记忆（离线 FTS 不足时自动触发 DB Fuzzy + 文本 Fuzzy 兜底）
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
-        let hits: Vec<MemoryRecord> = self
+        let mut hits: Vec<MemoryRecord> = self
             .storage
             .search_memories_fts(query, limit)?
             .into_iter()
             .filter(|m| !m.is_demoted())
             .collect();
+        if hits.len() < limit && !query.trim().is_empty() {
+            let mut seen: std::collections::HashSet<String> =
+                hits.iter().map(|m| m.id.clone()).collect();
+            if let Ok(fuzzy_db) = self.storage.search_memories_fuzzy_db(query, limit) {
+                for m in fuzzy_db {
+                    if hits.len() >= limit {
+                        break;
+                    }
+                    if m.is_recallable() && !m.is_demoted() && seen.insert(m.id.clone()) {
+                        hits.push(m);
+                    }
+                }
+            }
+            if hits.len() < limit {
+                if let Ok(candidates) = self.storage.list_all_active_memories(200) {
+                    let mut scored: Vec<(f64, MemoryRecord)> = candidates
+                        .into_iter()
+                        .filter(|m| m.is_recallable() && !m.is_demoted() && !seen.contains(&m.id))
+                        .filter_map(|m| {
+                            let hay = format!(
+                                "{} {} {}",
+                                m.content,
+                                m.summary.as_deref().unwrap_or(""),
+                                m.tags.join(" ")
+                            );
+                            let sc = crate::scanner::asset_search::fuzzy_text_score(query, &hay);
+                            if sc >= 0.45 {
+                                Some((sc, m))
+                            } else if is_single_damerau_typo_match(query, &hay) {
+                                Some((0.50, m))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    scored.sort_by(|a, b| {
+                        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    for (_, m) in scored {
+                        if hits.len() >= limit {
+                            break;
+                        }
+                        if seen.insert(m.id.clone()) {
+                            hits.push(m);
+                        }
+                    }
+                }
+            }
+        }
         let ids: Vec<&str> = hits.iter().map(|m| m.id.as_str()).collect();
         if !ids.is_empty() {
             if let Err(e) = self.storage.touch_memories_accessed(&ids) {
@@ -663,6 +713,45 @@ impl MemoryManager {
         }
         Ok(updated)
     }
+}
+
+/// 对 ASCII 词元（len >= 5）允许 1 次相邻换位（OSA/Damerau-Levenshtein <= 1），补足 `kuebctl` <-> `kubectl`。
+fn is_single_damerau_typo_match(query: &str, haystack: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    if !q.is_ascii() || q.len() < 5 || q.contains(' ') {
+        return false;
+    }
+    let qb = q.as_bytes();
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .any(|w| {
+            if w.len() < 5 || w.len().abs_diff(qb.len()) > 1 {
+                return false;
+            }
+            let wl = w.to_ascii_lowercase();
+            let wb = wl.as_bytes();
+            let (m, n) = (qb.len(), wb.len());
+            let mut dp = vec![vec![0usize; n + 1]; m + 1];
+            for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+                row[0] = i;
+            }
+            for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+                *cell = j;
+            }
+            for i in 1..=m {
+                for j in 1..=n {
+                    let cost = usize::from(qb[i - 1] != wb[j - 1]);
+                    let mut best = (dp[i - 1][j] + 1)
+                        .min(dp[i][j - 1] + 1)
+                        .min(dp[i - 1][j - 1] + cost);
+                    if i > 1 && j > 1 && qb[i - 1] == wb[j - 2] && qb[i - 2] == wb[j - 1] {
+                        best = best.min(dp[i - 2][j - 2] + 1);
+                    }
+                    dp[i][j] = best;
+                }
+            }
+            dp[m][n] <= 1
+        })
 }
 
 #[cfg(test)]
@@ -973,6 +1062,24 @@ mod tests {
         assert!(r1.contradiction_ids.is_empty());
         assert!(r2.contradiction_ids.is_empty());
         assert!(mm.list_quarantined(10, None)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_offline_search_fuzzy_fallback_hits_typos() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage);
+        mm.add(
+            "fact",
+            "PostgreSQL WAL 归档与 kubectl 巡检流程规范",
+            Some("PG 与 k8s 巡检"),
+            Some("test"),
+            vec!["ops".to_string()],
+        )?;
+        let pg_hits = mm.search("PostgrSQL", 5)?;
+        assert!(!pg_hits.is_empty(), "fuzzy fallback should match PostgrSQL");
+        let k8s_hits = mm.search("kuebctl", 5)?;
+        assert!(!k8s_hits.is_empty(), "fuzzy fallback should match kuebctl");
         Ok(())
     }
 }

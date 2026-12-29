@@ -695,8 +695,21 @@ pub fn build_async_http_client(
     builder.build()
 }
 
-pub fn default_data_dir() -> PathBuf {
+pub(crate) fn default_data_dir_with(data_dir_env: Option<&str>, home_env: Option<&str>) -> PathBuf {
+    for raw in [data_dir_env, home_env].into_iter().flatten() {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return expand_tilde_path(Path::new(trimmed));
+        }
+    }
     home_dir().join(".agent-body")
+}
+
+pub fn default_data_dir() -> PathBuf {
+    default_data_dir_with(
+        std::env::var("AGENT_BODY_DATA_DIR").ok().as_deref(),
+        std::env::var("AGENT_BODY_HOME").ok().as_deref(),
+    )
 }
 
 pub fn default_db_path() -> PathBuf {
@@ -805,6 +818,29 @@ mod tests {
         ] {
             assert!(is_loopback_url(url), "expected loopback: {url}");
         }
+    }
+
+    #[test]
+    fn default_data_dir_with_respects_env_precedence_and_ignores_blank() {
+        use super::default_data_dir_with;
+        use std::path::PathBuf;
+
+        assert_eq!(
+            default_data_dir_with(None, Some("/tmp/ab-home-only")),
+            PathBuf::from("/tmp/ab-home-only")
+        );
+        assert_eq!(
+            default_data_dir_with(Some("/tmp/ab-data-dir"), Some("/tmp/ab-home-only")),
+            PathBuf::from("/tmp/ab-data-dir")
+        );
+        assert_eq!(
+            default_data_dir_with(Some("   "), Some("/tmp/ab-home-only")),
+            PathBuf::from("/tmp/ab-home-only")
+        );
+        assert_eq!(
+            default_data_dir_with(Some(""), Some("  ")),
+            super::home_dir().join(".agent-body")
+        );
     }
 
     #[test]

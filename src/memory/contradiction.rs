@@ -16,23 +16,19 @@ pub struct ContradictionMatch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PolaritySign {
+pub(super) enum PolaritySign {
     Negative,
     Positive,
 }
 
 #[derive(Debug, Clone)]
-struct PolarityHit {
-    sign: PolaritySign,
-    term: String,
-    byte_idx: usize,
+pub(super) struct PolarityHit {
+    pub(super) sign: PolaritySign,
+    pub(super) term: String,
+    pub(super) byte_idx: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EnvScope {
-    Prod,
-    DevTest,
-}
+use super::contradiction_clause::has_disjoint_env_scope;
 
 /// Detect a deterministic contradiction between two memory texts.
 ///
@@ -231,9 +227,16 @@ fn detect_polarity_conflict(
     shared_strong: &[String],
     shared_bigrams: &[String],
 ) -> Option<ContradictionMatch> {
-    // At least one strong shared anchor (port/id/path) OR >= 2 shared CJK content bigrams
-    // OR (>= 1 shared CJK bigram + >= 1 strong anchor) is required to prevent random matches.
-    let anchor_grounded = !shared_strong.is_empty() || shared_bigrams.len() >= 2;
+    // At least one strong shared anchor (port/id/path) OR >= 2 shared non-env CJK content bigrams
+    // is required to prevent random matches (e.g. sharing only "开发环境").
+    if super::contradiction_clause::has_disjoint_role_scope(a, b) {
+        return None;
+    }
+    let non_env_bg_count = shared_bigrams
+        .iter()
+        .filter(|bg| !super::contradiction_clause::is_env_scope_bigram(bg))
+        .count();
+    let anchor_grounded = !shared_strong.is_empty() || non_env_bg_count >= 2;
     if !anchor_grounded {
         return None;
     }
@@ -246,8 +249,17 @@ fn detect_polarity_conflict(
         return None;
     }
 
-    let pol_a = extract_polarity(a)?;
-    let pol_b = extract_polarity(b)?;
+    let (pol_a, pol_b) = match (extract_polarity(a), extract_polarity(b)) {
+        (Some(pa), Some(pb)) => (pa, pb),
+        _ => {
+            return super::contradiction_clause::detect_clause_pair_conflict(
+                a,
+                b,
+                shared_strong,
+                shared_bigrams,
+            );
+        }
+    };
     if pol_a.sign == pol_b.sign {
         return None;
     }
@@ -307,7 +319,7 @@ fn detect_polarity_conflict(
     })
 }
 
-fn extract_polarity(text: &str) -> Option<PolarityHit> {
+pub(super) fn extract_polarity(text: &str) -> Option<PolarityHit> {
     let lower = text.to_lowercase();
 
     // Order from longest/most-specific phrases to shorter keywords.
@@ -339,6 +351,12 @@ fn extract_polarity(text: &str) -> Option<PolarityHit> {
         ("需要", PolaritySign::Positive),
         ("采用", PolaritySign::Positive),
         ("保留", PolaritySign::Positive),
+        ("默认使用", PolaritySign::Positive),
+        ("默认采用", PolaritySign::Positive),
+        ("优先使用", PolaritySign::Positive),
+        ("固定使用", PolaritySign::Positive),
+        ("统一使用", PolaritySign::Positive),
+        ("一律使用", PolaritySign::Positive),
         ("推荐", PolaritySign::Positive),
     ];
 
@@ -347,6 +365,8 @@ fn extract_polarity(text: &str) -> Option<PolarityHit> {
         ("don't use", PolaritySign::Negative),
         ("must not", PolaritySign::Negative),
         ("should not", PolaritySign::Negative),
+        ("use by default", PolaritySign::Positive),
+        ("default to", PolaritySign::Positive),
         ("forbidden", PolaritySign::Negative),
         ("forbid", PolaritySign::Negative),
         ("prohibit", PolaritySign::Negative),
@@ -440,6 +460,24 @@ fn extract_polarity(text: &str) -> Option<PolarityHit> {
                 })
             }
         }
+        (Some((neg_idx, n)), Some((pos_idx, p))) if pos_idx < neg_idx => {
+            let span = lower.get(pos_idx..neg_idx).unwrap_or("");
+            let has_clause_break = [
+                "，", ",", "；", ";", "。", ".", "但", "不过", "除非", "except", "however",
+                "unless",
+            ]
+            .iter()
+            .any(|sep| span.contains(sep));
+            if !has_clause_break && super::contradiction_clause::is_deontic_modal(&p) {
+                Some(PolarityHit {
+                    sign: PolaritySign::Negative,
+                    term: n,
+                    byte_idx: neg_idx,
+                })
+            } else {
+                None
+            }
+        }
         (Some(_), Some(_)) | (None, None) => None,
     }
 }
@@ -507,7 +545,7 @@ fn slice_with_neg_prefix(text: &str, byte_idx: usize, kw: &str) -> String {
     kw.to_string()
 }
 
-fn find_ascii_word(lower_text: &str, word: &str) -> Option<usize> {
+pub(super) fn find_ascii_word(lower_text: &str, word: &str) -> Option<usize> {
     let mut start = 0usize;
     while let Some(rel) = lower_text[start..].find(word) {
         let abs = start + rel;
@@ -530,36 +568,7 @@ fn find_ascii_word(lower_text: &str, word: &str) -> Option<usize> {
     None
 }
 
-fn has_disjoint_env_scope(a: &str, b: &str) -> bool {
-    match (detect_env_scope(a), detect_env_scope(b)) {
-        (Some(sa), Some(sb)) => sa != sb,
-        _ => false,
-    }
-}
 
-fn detect_env_scope(text: &str) -> Option<EnvScope> {
-    let lower = text.to_lowercase();
-    let is_prod = text.contains("生产环境")
-        || text.contains("线上环境")
-        || text.contains("生产库")
-        || find_ascii_word(&lower, "production").is_some()
-        || find_ascii_word(&lower, "prod").is_some();
-    let is_dev = text.contains("开发环境")
-        || text.contains("本地开发")
-        || text.contains("测试环境")
-        || text.contains("测试服务")
-        || text.contains("本地调试")
-        || find_ascii_word(&lower, "development").is_some()
-        || find_ascii_word(&lower, "dev").is_some()
-        || find_ascii_word(&lower, "staging").is_some()
-        || find_ascii_word(&lower, "localhost").is_some();
-
-    match (is_prod, is_dev) {
-        (true, false) => Some(EnvScope::Prod),
-        (false, true) => Some(EnvScope::DevTest),
-        _ => None,
-    }
-}
 
 fn extract_kv_pairs(text: &str) -> BTreeMap<String, Vec<String>> {
     let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -747,7 +756,7 @@ fn normalize_config_value(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn extract_explicit_ports(text: &str) -> BTreeSet<String> {
+pub(super) fn extract_explicit_ports(text: &str) -> BTreeSet<String> {
     let mut ports = BTreeSet::new();
     let lower = text.to_lowercase();
 
@@ -785,7 +794,7 @@ fn extract_explicit_ports(text: &str) -> BTreeSet<String> {
     ports
 }
 
-fn extract_strong_anchors(text: &str) -> BTreeSet<String> {
+pub(super) fn extract_strong_anchors(text: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     let lower = text.to_lowercase();
     let mut current = String::new();
@@ -849,7 +858,7 @@ fn is_significant_value_anchor(val: &str) -> bool {
     val.len() >= 2 && !matches!(val, "0" | "1" | "on" | "off" | "yes" | "no")
 }
 
-fn extract_cjk_content_bigrams(text: &str) -> BTreeSet<String> {
+pub(super) fn extract_cjk_content_bigrams(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut run: Vec<char> = Vec::new();
     for ch in text.chars().chain(std::iter::once(' ')) {
@@ -1129,5 +1138,36 @@ mod tests {
             detect_contradiction_match(a, b).is_none(),
             "forbidding port 5432 and requiring TLS on port 5433 must not conflict"
         );
+    }
+
+    #[test]
+    fn detects_default_vs_mixed_clause_sqlite_duckdb_and_compound_deontic_negation() {
+        let m_a = "定时报表任务默认使用 SQLite 作为本地存储后端。";
+        let m_b = "定时报表任务禁止使用 SQLite 作为本地存储后端，必须使用 DuckDB。";
+        assert!(
+            detect_contradiction_match(m_a, m_b).is_some(),
+            "default SQLite vs mixed-clause forbid SQLite must be detected"
+        );
+        assert!(
+            detect_contradiction_match("生产库必须开启 WAL 归档", "生产库必须关闭 WAL 归档").is_some(),
+            "compound deontic negation (必须关闭) must conflict with 必须开启"
+        );
+    }
+
+    #[test]
+    fn guards_all_five_d2_false_positive_pairs() {
+        let pairs = [
+            ("API 监听端口 8080 禁止公网暴露", "监控面板监听端口 9090 允许内网开放"),
+            ("开发环境禁止直连生产库", "开发环境允许连接本地 Docker PostgreSQL"),
+            ("旧版 v1 接口已废弃禁用", "新版 v2 接口推荐启用"),
+            ("分析只读副本禁止执行写入", "主库节点允许执行写入"),
+            ("不推荐在热路径使用全表扫描", "禁止在热路径使用无索引排序"),
+        ];
+        for (a, b) in pairs {
+            assert!(
+                detect_contradiction_match(a, b).is_none(),
+                "false positive on pair: {a} <> {b}"
+            );
+        }
     }
 }

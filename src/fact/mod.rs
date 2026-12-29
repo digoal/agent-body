@@ -87,7 +87,7 @@ impl FactFacade {
             "automation" => {
                 let services = AutomationTopology::scan_systemd_services()?;
                 let cron_jobs = AutomationTopology::scan_cron_jobs()?;
-                Ok(AutomationTopology::format_automation_overview(&services, &cron_jobs))
+                Ok(Self::format_filtered_automation_report(trimmed_query, &services, &cron_jobs))
             }
             "impact" => {
                 let report = AutomationTopology::find_impact_on_file(trimmed_query)?;
@@ -233,14 +233,87 @@ impl FactFacade {
         }
     }
 
+    /// 判断是否为自动化总览泛查词；非泛查词时按关键词过滤并诚实拒答空命中。
+    pub(crate) fn is_generic_automation_query(query: &str) -> bool {
+        let q = query.trim().to_ascii_lowercase();
+        matches!(
+            q.as_str(),
+            "" | "all"
+                | "overview"
+                | "automation"
+                | "systemd"
+                | "cron"
+                | "crontab"
+                | "定时任务"
+                | "计划任务"
+                | "系统服务"
+                | "守护服务"
+                | "后台服务"
+                | "服务"
+                | "所有服务"
+                | "全部服务"
+        )
+    }
+
+    pub(crate) fn format_filtered_automation_report(
+        query: &str,
+        services: &[SystemdServiceFact],
+        cron_jobs: &[CronJobFact],
+    ) -> String {
+        let trimmed = query.trim();
+        if Self::is_generic_automation_query(trimmed) {
+            return AutomationTopology::format_automation_overview(services, cron_jobs);
+        }
+        let needle = trimmed.to_ascii_lowercase();
+        let matched_services: Vec<SystemdServiceFact> = services
+            .iter()
+            .filter(|s| {
+                s.service_name.to_ascii_lowercase().contains(&needle)
+                    || s.exec_start.to_ascii_lowercase().contains(&needle)
+                    || s.description.to_ascii_lowercase().contains(&needle)
+            })
+            .cloned()
+            .collect();
+        let matched_crons: Vec<CronJobFact> = cron_jobs
+            .iter()
+            .filter(|c| {
+                c.command.to_ascii_lowercase().contains(&needle)
+                    || c.user.to_ascii_lowercase().contains(&needle)
+                    || c.source_file.to_ascii_lowercase().contains(&needle)
+                    || c.target_script
+                        .as_deref()
+                        .map(|t| t.to_ascii_lowercase().contains(&needle))
+                        .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        if matched_services.is_empty() && matched_crons.is_empty() {
+            return format!(
+                "ℹ️ 未找到与 \"{}\" 匹配的 Systemd 服务或 Cron 定时任务。",
+                trimmed
+            );
+        }
+        AutomationTopology::format_automation_overview(&matched_services, &matched_crons)
+    }
+
     /// 根据用户输入的内容智能推测事实查询类型
     fn infer_fact_type(query: &str) -> String {
         let q = query.trim();
-        if q.contains("依赖图") || q.contains("关系图") || q.contains("拓扑图") || q.contains("架构图") || q.contains("拓扑") || q.contains("图谱") || q.contains("graph") || q.contains("topology") {
+        let ql = q.to_ascii_lowercase();
+        if q.contains("依赖图") || q.contains("关系图") || q.contains("拓扑图") || q.contains("架构图") || q.contains("拓扑") || q.contains("图谱") || ql.contains("graph") || ql.contains("topology") {
             "graph".to_string()
-        } else if q.parse::<u16>().is_ok() || q.contains("端口") || q.contains("port") {
+        } else if q.parse::<u16>().is_ok() || q.contains("端口") || ql.contains("port") {
             "port".to_string()
-        } else if q.contains("systemd") || q.contains("cron") || q.contains("定时任务") || q.contains("服务") {
+        } else if ql.contains("systemd")
+            || ql.contains("cron")
+            || ql.contains("crontab")
+            || q.contains("定时任务")
+            || q.contains("计划任务")
+            || q.contains("守护服务")
+            || q.contains("系统服务")
+            || q.contains("后台服务")
+            || matches!(ql.as_str(), "服务" | "所有服务" | "全部服务" | "automation")
+        {
             "automation".to_string()
         } else if q.starts_with('/') && (q.ends_with(".conf") || q.ends_with(".toml") || q.ends_with(".sh") || q.ends_with(".service")) {
             "impact".to_string()
@@ -258,7 +331,7 @@ impl FactFacade {
         } else if q == "all" || q == "overview" || q == "全景" {
             "all".to_string()
         } else {
-            "capability".to_string()
+            "general".to_string()
         }
     }
 
@@ -283,5 +356,49 @@ impl FactFacade {
         } else {
             AssetsCatalogEngine::query_repos(query, None)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_infer_fact_type_does_not_overmatch_arbitrary_service_word() {
+        assert_eq!(FactFacade::infer_fact_type("不存在的量子服务ZZZ"), "general");
+        assert_eq!(FactFacade::infer_fact_type("定时任务"), "automation");
+        assert_eq!(FactFacade::infer_fact_type("systemd"), "automation");
+        assert_eq!(FactFacade::infer_fact_type("所有服务"), "automation");
+        assert_eq!(FactFacade::infer_fact_type("守护服务"), "automation");
+        assert_eq!(FactFacade::infer_fact_type("crontab"), "automation");
+    }
+
+    #[test]
+    fn test_query_facts_automation_filters_specific_query_and_honestly_refuses_miss() {
+        let services = vec![SystemdServiceFact {
+            service_name: "pg-backup.service".to_string(),
+            unit_file_path: "/etc/systemd/system/pg-backup.service".to_string(),
+            description: "PostgreSQL nightly backup".to_string(),
+            exec_start: "/usr/local/bin/pg-backup.sh".to_string(),
+            working_directory: None,
+            user: Some("postgres".to_string()),
+            environment_files: vec![],
+            referenced_files: vec![],
+        }];
+        let crons = vec![];
+
+        let miss = FactFacade::format_filtered_automation_report(
+            "不存在的量子服务ZZZ",
+            &services,
+            &crons,
+        );
+        assert!(miss.contains("未找到与"));
+        assert!(!miss.contains("pg-backup.service"));
+
+        let hit = FactFacade::format_filtered_automation_report("pg-backup", &services, &crons);
+        assert!(hit.contains("pg-backup.service"));
+
+        let overview = FactFacade::format_filtered_automation_report("systemd", &services, &crons);
+        assert!(overview.contains("pg-backup.service"));
     }
 }

@@ -2201,8 +2201,13 @@ mod tests {
                 .iter()
                 .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
-            37
+            38
         );
+        let body_state = full_tools
+            .iter()
+            .find(|t| t.get("name").and_then(|n| n.as_str()) == Some("body_state"))
+            .expect("body_state present in full");
+        assert_eq!(body_state.get("defer_loading"), Some(&Value::Bool(true)));
 
         let full_plain_raw = full_server
             .handle_message(

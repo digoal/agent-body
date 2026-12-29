@@ -494,7 +494,11 @@ impl DemoEngine {
                     intent_summary: "修改或迁移任何代码与配置前，先像 X 光一样透视它会牵连哪些后台服务与定时任务，并自动推演断链修复补丁。".into(),
                     hero_metrics: vec![
                         serde_json::json!({"label": "后台依赖实时看护", "value": format!("{} 服务 / {} Cron", svcs.len(), crons.len()), "tone": "info"}),
-                        serde_json::json!({"label": "宏观链路健康度", "value": format!("{}/100", audit.health_score), "tone": "ok"}),
+                        if audit.total_links == 0 {
+                            serde_json::json!({"label": "宏观链路健康度", "value": "N/A (0 条边)", "tone": "warn"})
+                        } else {
+                            serde_json::json!({"label": "宏观链路健康度", "value": format!("{}/100", audit.health_score), "tone": "ok"})
+                        },
                         serde_json::json!({"label": "CodeGraph 微观联邦", "value": cg_label, "tone": "warn"}),
                     ],
                     elapsed_us: t0.elapsed().as_micros(),

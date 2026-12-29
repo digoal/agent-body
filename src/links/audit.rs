@@ -27,6 +27,8 @@ fn default_link_audit_scan_limit() -> usize {
 pub struct LinkAuditReport {
     pub total_links: usize,
     pub health_score: u32,
+    #[serde(default)]
+    pub status: String, // "no_edges" | "healthy" | "degraded"
     pub dangling_count: usize,
     pub fixed_count: usize,
     pub issues: Vec<LinkAuditIssue>,
@@ -189,17 +191,30 @@ impl LinkAuditor {
                 _ => penalty += 2,
             }
         }
-        let health_score = 100_u32.saturating_sub(penalty);
-
-        let mut summary = if dangling_count == 0 {
-            format!("✅ 全局依赖拓扑健康！共审计 {} 条关系，无任何悬空断链 (Health: 100/100)。", total_links)
+        let (health_score, status, mut summary) = if total_links == 0 {
+            (
+                0,
+                "no_edges".to_string(),
+                "ℹ️ 尚未发现任何依赖关系边 (total_links=0, Status: N/A)，请先运行 asset scan / links scan 建立拓扑后再审计。".to_string(),
+            )
+        } else if dangling_count == 0 {
+            (
+                100,
+                "healthy".to_string(),
+                format!("✅ 全局依赖拓扑健康！共审计 {} 条关系，无任何悬空断链 (Health: 100/100)。", total_links),
+            )
         } else {
-            format!(
-                "⚠️ 依赖拓扑存在 {} 处异常断链 (健康分: {}/100)。其中包含 {} 处文件缺失与离线服务。{}",
-                dangling_count,
-                health_score,
-                issues.iter().filter(|i| i.issue_type == "MISSING_ASSET").count(),
-                if fix_dangling { format!("已自动清理 {} 条死链。", fixed_count) } else { "建议使用 --fix 参数清理废弃链接。".to_string() }
+            let score = 100_u32.saturating_sub(penalty);
+            (
+                score,
+                "degraded".to_string(),
+                format!(
+                    "⚠️ 依赖拓扑存在 {} 处异常断链 (健康分: {}/100)。其中包含 {} 处文件缺失与离线服务。{}",
+                    dangling_count,
+                    score,
+                    issues.iter().filter(|i| i.issue_type == "MISSING_ASSET").count(),
+                    if fix_dangling { format!("已自动清理 {} 条死链。", fixed_count) } else { "建议使用 --fix 参数清理废弃链接。".to_string() }
+                ),
             )
         };
         if truncated {
@@ -209,6 +224,7 @@ impl LinkAuditor {
         Ok(LinkAuditReport {
             total_links,
             health_score,
+            status,
             dangling_count,
             fixed_count,
             issues,
@@ -256,8 +272,45 @@ mod tests {
         assert_eq!(fix_report.fixed_count, 1);
 
         let final_report = auditor.audit_links(false).unwrap();
+        assert_eq!(final_report.total_links, 0);
         assert_eq!(final_report.dangling_count, 0);
-        assert_eq!(final_report.health_score, 100);
+        assert_eq!(final_report.status, "no_edges");
+        assert_eq!(final_report.health_score, 0);
+    }
+
+    #[test]
+    fn test_audit_links_zero_edges_reports_no_edges_not_100() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let auditor = LinkAuditor::new(storage.clone());
+
+        let empty_report = auditor.audit_links(false).unwrap();
+        assert_eq!(empty_report.total_links, 0);
+        assert_eq!(empty_report.status, "no_edges");
+        assert_eq!(empty_report.health_score, 0);
+        assert!(empty_report.summary.contains("total_links=0"));
+        assert!(!empty_report.summary.contains("100/100"));
+
+        // 存在 1 条有效边时应恢复 healthy / 100
+        let existing_a = std::env::current_exe().expect("current_exe");
+        let existing_a_str = existing_a.to_string_lossy().to_string();
+        storage.add_link(&LinkRecord {
+            id: None,
+            source_type: "asset".to_string(),
+            source_id: existing_a_str.clone(),
+            target_type: "asset".to_string(),
+            target_id: existing_a_str,
+            relation: "references".to_string(),
+            confidence: 1.0,
+            auto_discovered: false,
+            line_number: None,
+            snippet: None,
+            provenance: Some("manual".to_string()),
+            created_at: None,
+        }).unwrap();
+        let healthy_report = auditor.audit_links(false).unwrap();
+        assert_eq!(healthy_report.total_links, 1);
+        assert_eq!(healthy_report.status, "healthy");
+        assert_eq!(healthy_report.health_score, 100);
     }
 
     #[test]

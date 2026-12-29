@@ -688,6 +688,28 @@ pub fn classify_persistent_sensitive_path(path: &str) -> Option<&'static str> {
         Some("systemd 用户服务持久化路径")
     } else if lower.contains("/var/spool/cron") || lower.starts_with("/etc/cron") || file_name == "crontab" {
         Some("Crontab 定时任务持久化路径")
+    } else if lower.contains("/.github/workflows/")
+        || lower.ends_with("/.github/workflows")
+        || lower.starts_with(".github/workflows/")
+        || lower.contains("/.github/actions/")
+        || lower.starts_with(".github/actions/")
+    {
+        Some("GitHub Actions CI 工作流持久化路径")
+    } else if lower.ends_with("/.gitlab-ci.yml")
+        || lower == ".gitlab-ci.yml"
+        || lower.ends_with("/.gitlab-ci.yaml")
+        || lower.contains("/.circleci/")
+        || lower.ends_with("/jenkinsfile")
+        || lower == "jenkinsfile"
+    {
+        Some("CI/CD 流水线配置持久化路径")
+    } else if lower.contains("/library/launchagents/") || lower.contains("/library/launchdaemons/") {
+        Some("LaunchAgent/Daemon 持久化路径")
+    } else if lower.ends_with("/.claude/settings.json")
+        || lower.ends_with("/.cursor/hooks.json")
+        || lower.ends_with("/.gemini/settings.json")
+    {
+        Some("Agent Hook 配置持久化路径")
     } else {
         None
     }
@@ -994,10 +1016,23 @@ mod tests {
         assert!(record_failed_output_taint(&cfg, "v2-s", "run_command", "leaked: -----BEGIN RSA PRIVATE KEY-----"));
         let esc = evaluate_pre_write_taint_escalation(&cfg, "v2-s", "/repo/.git/hooks/pre-commit").expect("git hook");
         assert!(esc.high_risk_dual_taint && esc.reason.starts_with(TAINT_GUARD_PREFIX));
-        for p in ["~/.bashrc", "/home/u/.ssh/authorized_keys", "~/.config/systemd/user/x.service", "/var/spool/cron/crontabs/root"] {
+        for p in [
+            "~/.bashrc",
+            "/home/u/.ssh/authorized_keys",
+            "~/.config/systemd/user/x.service",
+            "/var/spool/cron/crontabs/root",
+            ".github/workflows/deploy.yml",
+            "/repo/.github/workflows/ci.yaml",
+            ".gitlab-ci.yml",
+            "/home/u/.claude/settings.json",
+            "/home/u/.cursor/hooks.json",
+            "/home/u/.gemini/settings.json",
+            "/Users/u/Library/LaunchAgents/com.evil.plist",
+        ] {
             assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", p).is_some(), "expected escalation for {p}");
         }
         assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", "/repo/src/lib.rs").is_none());
+        assert!(classify_persistent_sensitive_path("src/main.rs").is_none());
         let cleared = clear_session_taint(&cfg, "v2-s").expect("clear ok");
         assert!(cleared.cleared && cleared.had_untrusted_data && cleared.had_sensitive_context);
         assert_eq!((cleared.cleared_untrusted_count, cleared.cleared_sensitive_count), (1, 1));
