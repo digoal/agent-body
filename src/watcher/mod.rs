@@ -1,6 +1,7 @@
 pub mod drift_conflict;
 pub mod handler;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver};
@@ -22,8 +23,13 @@ pub struct FileChangeEvent {
     pub kind: FileChangeKind,
 }
 
+struct WatcherState {
+    watcher: RecommendedWatcher,
+    watched_dirs: HashSet<PathBuf>,
+}
+
 pub struct FileWatcher {
-    watcher: std::sync::Mutex<RecommendedWatcher>,
+    state: std::sync::Mutex<WatcherState>,
     rx: Receiver<notify::Result<Event>>,
     ignore_patterns: Vec<String>,
     rescan_dirty: Arc<AtomicBool>,
@@ -67,10 +73,20 @@ impl FileWatcher {
         let mut watcher = RecommendedWatcher::new(event_handler, NotifyConfig::default().with_poll_interval(Duration::from_millis(500)))
             .context("创建 inotify Watcher 失败")?;
 
-        let watch_cap_hit = watch_initial_paths(&mut watcher, watch_paths, ignore_patterns, max_dirs)?;
+        let mut watched_dirs = HashSet::new();
+        let watch_cap_hit = watch_initial_paths(
+            &mut watcher,
+            &mut watched_dirs,
+            watch_paths,
+            ignore_patterns,
+            max_dirs,
+        )?;
 
         Ok(Self {
-            watcher: std::sync::Mutex::new(watcher),
+            state: std::sync::Mutex::new(WatcherState {
+                watcher,
+                watched_dirs,
+            }),
             rx,
             ignore_patterns: ignore_patterns.to_vec(),
             rescan_dirty,
@@ -118,28 +134,39 @@ impl FileWatcher {
                     if should_ignore_path_with(&path, &self.ignore_patterns) {
                         continue;
                     }
-                    // 若新创建了非黑名单子目录，动态补挂非递归监听并补偿扫描竞争窗口内已落盘的子文件；目录删除时卸载监听句柄
-                    if kind == FileChangeKind::Created && path.is_dir() {
-                        if let Ok(mut w) = self.watcher.lock() {
-                            match watch_dir_pruned(&mut w, &path, &self.ignore_patterns, 256) {
-                                Ok((_, true)) => {
-                                    self.rescan_dirty.store(true, Ordering::Release);
-                                }
-                                Ok((_, false)) => {}
-                                Err(e) => {
-                                    eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
+                    // 若新出现非黑名单子目录（Created 或 macOS FSEvents 合并/原子改名导致的未监听 Modified），动态补挂非递归监听并补偿扫描竞争窗口内已落盘的子文件；目录删除时卸载监听句柄
+                    if path.is_dir() && matches!(kind, FileChangeKind::Created | FileChangeKind::Modified) {
+                        let mut should_attach = kind == FileChangeKind::Created;
+                        if let Ok(mut st) = self.state.lock() {
+                            if !should_attach {
+                                should_attach = !st.watched_dirs.contains(&normalize_watch_key(&path));
+                            }
+                            if should_attach {
+                                let WatcherState { watcher, watched_dirs } = &mut *st;
+                                match watch_dir_pruned(watcher, watched_dirs, &path, &self.ignore_patterns, 256) {
+                                    Ok((_, true)) => {
+                                        self.rescan_dirty.store(true, Ordering::Release);
+                                    }
+                                    Ok((_, false)) => {}
+                                    Err(e) => {
+                                        eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
+                                    }
                                 }
                             }
                         }
-                        for child in collect_created_children(&path, &self.ignore_patterns, 512) {
-                            events.push(FileChangeEvent {
-                                path: child,
-                                kind: FileChangeKind::Created,
-                            });
+                        if should_attach {
+                            for child in collect_created_children(&path, &self.ignore_patterns, 512) {
+                                events.push(FileChangeEvent {
+                                    path: child,
+                                    kind: FileChangeKind::Created,
+                                });
+                            }
                         }
                     } else if kind == FileChangeKind::Deleted {
-                        if let Ok(mut w) = self.watcher.lock() {
-                            if let Err(e) = w.unwatch(&path) {
+                        if let Ok(mut st) = self.state.lock() {
+                            st.watched_dirs.remove(&normalize_watch_key(&path));
+                            st.watched_dirs.remove(&path);
+                            if let Err(e) = st.watcher.unwatch(&path) {
                                 if !matches!(e.kind, notify::ErrorKind::WatchNotFound) {
                                     eprintln!("[Watcher][WARN] 取消目录监听失败 ({:?}): {}", path, e);
                                 }
@@ -189,8 +216,13 @@ fn is_ignored_dir_with(path: &Path, name: &str, ignore_patterns: &[String]) -> b
         .any(|pat| crate::scanner::importance::path_matches_ignore_pattern(path, pat))
 }
 
+fn normalize_watch_key(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn watch_initial_paths(
     watcher: &mut RecommendedWatcher,
+    watched_dirs: &mut HashSet<PathBuf>,
     watch_paths: &[PathBuf],
     ignore_patterns: &[String],
     max_dirs: usize,
@@ -206,7 +238,7 @@ fn watch_initial_paths(
             break;
         }
         let (added, hit_cap) =
-            watch_dir_pruned(watcher, p, ignore_patterns, max_dirs - watched_count)?;
+            watch_dir_pruned(watcher, watched_dirs, p, ignore_patterns, max_dirs - watched_count)?;
         watched_count += added;
         if hit_cap {
             watch_cap_hit = true;
@@ -217,6 +249,7 @@ fn watch_initial_paths(
 
 fn watch_dir_pruned(
     watcher: &mut RecommendedWatcher,
+    watched_dirs: &mut HashSet<PathBuf>,
     root: &Path,
     ignore_patterns: &[String],
     budget: usize,
@@ -238,6 +271,7 @@ fn watch_dir_pruned(
         if let Err(e) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
             eprintln!("[Watcher][WARN] 监听目录失败 ({:?}): {}", dir, e);
         } else {
+            watched_dirs.insert(normalize_watch_key(&dir));
             watched += 1;
         }
         if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -341,7 +375,9 @@ mod tests {
             NotifyConfig::default().with_poll_interval(Duration::from_millis(500)),
         )
         .expect("raw watcher");
-        let (watched, hit_cap) = watch_dir_pruned(&mut raw_watcher, dir.path(), &[], 2).unwrap();
+        let mut watched_dirs = HashSet::new();
+        let (watched, hit_cap) =
+            watch_dir_pruned(&mut raw_watcher, &mut watched_dirs, dir.path(), &[], 2).unwrap();
         assert_eq!(watched, 2);
         assert!(hit_cap, "目录数量超过 budget 时必须标记 hit_cap");
 
@@ -376,24 +412,65 @@ mod tests {
     #[test]
     fn test_runtime_created_nested_subdir_child_is_captured() {
         let dir = tempdir().expect("tempdir");
-        let watcher =
-            FileWatcher::with_ignore_patterns(&[dir.path().to_path_buf()], &[]).unwrap();
+        let root = dir.path().canonicalize().unwrap_or_else(|_| dir.path().to_path_buf());
+        let watcher = FileWatcher::with_ignore_patterns(std::slice::from_ref(&root), &[]).unwrap();
+        #[cfg(target_os = "macos")]
+        std::thread::sleep(Duration::from_millis(200));
 
-        let nested = dir.path().join("sub").join("deep");
+        let nested = root.join("sub").join("deep");
         std::fs::create_dir_all(&nested).unwrap();
         let child = nested.join("app.py");
         std::fs::write(&child, "print('hello')\n").unwrap();
 
         let mut captured = false;
-        let deadline = std::time::Instant::now() + Duration::from_millis(1200);
+        let deadline = std::time::Instant::now() + Duration::from_millis(5000);
         while std::time::Instant::now() < deadline {
             let events = watcher.poll_events();
-            if events.iter().any(|ev| ev.path == child) {
+            if events.iter().any(|ev| {
+                let ev_p = ev.path.canonicalize().unwrap_or_else(|_| ev.path.clone());
+                ev_p == child || ev.path == child
+            }) {
                 captured = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(captured, "runtime-created nested child {} should be captured", child.display());
+    }
+
+    #[test]
+    fn test_runtime_renamed_nested_subdir_child_is_captured() {
+        let watched_root = tempdir().expect("watched tempdir");
+        let root = watched_root
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| watched_root.path().to_path_buf());
+        let staging_root = tempdir().expect("staging tempdir");
+        let staging_dir = staging_root.path().join("moved_dir");
+        std::fs::create_dir_all(staging_dir.join("deep")).unwrap();
+        std::fs::write(staging_dir.join("deep").join("moved.py"), "print('moved')\n").unwrap();
+
+        let watcher = FileWatcher::with_ignore_patterns(std::slice::from_ref(&root), &[]).unwrap();
+        #[cfg(target_os = "macos")]
+        std::thread::sleep(Duration::from_millis(200));
+
+        let target_dir = root.join("moved_dir");
+        std::fs::rename(&staging_dir, &target_dir).unwrap();
+        let expected = target_dir.join("deep").join("moved.py");
+
+        let mut captured = false;
+        let deadline = std::time::Instant::now() + Duration::from_millis(5000);
+        while std::time::Instant::now() < deadline {
+            let events = watcher.poll_events();
+            if events.iter().any(|ev| {
+                let ev_p = ev.path.canonicalize().unwrap_or_else(|_| ev.path.clone());
+                ev_p == expected || ev.path == expected
+            }) {
+                captured = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(captured, "renamed nested child {} should be captured", expected.display());
     }
 }
