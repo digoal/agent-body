@@ -49,7 +49,8 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 44 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与 RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理套件
+├── tests/                   # 45 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理及 WebUI FDE/Workforce 一等公民对齐套件
+│   ├── webui_fde_workforce_first_class.rs # RFC 31/32 WebUI 一等公民对齐（overview KPI、Web 原生 FDE 建档/资产录入/考卷晋升与 fail-closed 拦截）
 │   ├── digital_employee_identity_and_ops_integration.rs # RFC 32 M1 数字员工 DEID 身份、生命周期 FSM、换脑不断账、OKR 强制反指标一票否决、零 Token 日报/周报与 XSS 防护回归
 │   ├── digital_employee_m2_workforce_webui.rs # RFC 32 M2 数字员工 REST 端点全生命周期、鉴权与 XSS 转义、FEATURE_CATALOG #24 digital_employee_ops 回归
 │   ├── digital_employee_m3_fleet_and_governance.rs # RFC 32 M3 舰队聚合、安全优先排序、跨脑 A/B 对比、HTML XSS 转义、HITL 提案无静默改态、定时报告幂等巡检与 FEATURE_CATALOG #24 回归

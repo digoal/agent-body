@@ -37,6 +37,8 @@
         <div class="kpi-pill"><span class="k-label">图谱</span><strong id="k-facts" class="c-cyan">-</strong></div>
         <div class="kpi-pill"><span class="k-label">协作锁</span><strong id="k-locks" class="c-orange">-</strong></div>
         <div class="kpi-pill"><span class="k-label">生态</span><strong id="k-eco" class="c-green">-</strong></div>
+        <div class="kpi-pill" id="kpi-pill-workforce" style="cursor:pointer;" title="点击进入数字员工与绩效指挥台"><span class="k-label">员工</span><strong id="k-workforce" class="c-cyan">-</strong></div>
+        <div class="kpi-pill" id="kpi-pill-fde" style="cursor:pointer;" title="点击进入 FDE 岗位与资产录入台"><span class="k-label">岗位</span><strong id="k-fde" class="c-green">-</strong></div>
         <div class="kpi-pill"><span class="k-label">平台</span><strong id="k-os" class="c-purple">-</strong></div>
       </div>
 
@@ -95,6 +97,16 @@
         <button class="nav-btn" data-view="governance">
           <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span>
           <span>规约 · 记忆 · Mesh</span>
+        </button>
+
+        <div class="nav-group-label">数字员工与 FDE</div>
+        <button class="nav-btn" data-view="workforce">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></span>
+          <span>数字员工与绩效</span>
+        </button>
+        <button class="nav-btn" data-view="fde">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg></span>
+          <span>FDE 岗位与资产</span>
         </button>
 
         <div class="nav-group-label">本体与实证</div>
@@ -1046,7 +1058,29 @@
               <div id="body-branches-box" class="mt-8"><div class="empty">加载中...</div></div>
             </div>
 
-            <div class="card mt-12" id="fde-roles-studio-card">
+            <div class="card mt-12" id="body-workforce-fde-links">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <strong>🧭 数字员工与 FDE 一等公民工作台</strong>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button id="btn-jump-workforce" class="btn btn-primary btn-xs">🤖 打开数字员工与绩效</button>
+                  <button id="btn-jump-fde" class="btn btn-ghost btn-xs">🪪 打开 FDE 岗位与资产</button>
+                </div>
+              </div>
+              <div class="muted-text" style="margin-top:4px;font-size:12px;">FDE 岗位包建档/资产录入与数字员工运行监控/绩效/审批已升级为左侧独立一级视图。</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 11: FDE 岗位与企业资产录入工作台 (RFC 31 一等公民) -->
+        <section id="view-fde" class="view">
+          <div class="view-toolbar">
+            <div class="toolbar-left">
+              <strong style="font-size:14px;">🪪 FDE 岗位与企业资产录入台</strong>
+              <span class="badge">RFC 31 · Onboarding Studio</span>
+            </div>
+          </div>
+          <div class="scroll-area">
+            <div class="card" id="fde-roles-studio-card">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>🪪 FDE 岗位交付台 (Onboarding Studio · RFC 31 M2/M3)</strong>
                 <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
@@ -1055,6 +1089,150 @@
                 </div>
               </div>
               <div class="muted-text" style="margin-top:4px;font-size:12px;">多角色热切换、五路策略耦合召回透视镜、<code>supersedes</code> 新旧规约冲突纠偏与可打印上岗验收报告（CLI 同源：<code>agent-body body role list|switch|report</code>）。</div>
+
+              <div id="fde-create-role-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                  <strong style="font-size:13px;">➕ 新建或导入 FDE 岗位包</strong>
+                  <span class="muted-text" style="font-size:11px;">Web 原生创建受管岗位包并自动安全扫描入库</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                  <input id="fde-new-role-id" class="input input-xs" style="width:160px;" type="text" placeholder="role_id (如 pg-dba)" />
+                  <input id="fde-new-display-name" class="input input-xs flex-1" style="min-width:150px;" type="text" placeholder="岗位名称（如：PostgreSQL 值班专家）" />
+                  <select id="fde-new-autonomy" class="input input-xs" style="width:80px;">
+                    <option value="L1">L1</option>
+                    <option value="L2">L2</option>
+                    <option value="L3">L3</option>
+                  </select>
+                  <input id="fde-new-org-unit" class="input input-xs" style="width:120px;" type="text" placeholder="部门 (可选)" />
+                  <input id="fde-new-owner" class="input input-xs" style="width:120px;" type="text" placeholder="负责人 (可选)" />
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                  <input id="fde-new-summary" class="input input-xs flex-1" style="min-width:220px;" type="text" placeholder="岗位定位摘要" />
+                </div>
+                <div class="panel-grid-2" style="margin-bottom:6px;">
+                  <textarea id="fde-new-responsibilities" class="input" rows="2" style="width:100%;font-size:11px;" placeholder="岗位职责（每行一条）"></textarea>
+                  <textarea id="fde-new-forbidden" class="input" rows="2" style="width:100%;font-size:11px;" placeholder="禁令/红线动作（每行一条）"></textarea>
+                </div>
+                <details style="margin-bottom:6px;">
+                  <summary class="muted-text" style="font-size:11px;cursor:pointer;">高级：导入已有本地岗位包目录 (pack_dir)</summary>
+                  <input id="fde-new-pack-dir" class="input input-xs mt-8" style="width:100%;" type="text" placeholder="本地绝对路径（如 /path/to/my-role-pack）" />
+                </details>
+                <button id="btn-fde-create-role" class="btn btn-primary btn-xs">🚀 创建岗位并入库</button>
+              </div>
+
+              <div id="fde-asset-onboarding-card" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  <strong style="font-size:13px;">📚 企业资产录入台 (语料 6 槽位 · 连接器 · 护栏)</strong>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    <button class="btn btn-primary btn-xs fde-asset-tab-btn" data-fde-tab="corpus">企业语料</button>
+                    <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="connector">连接器 (env)</button>
+                    <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="guard">护栏规则</button>
+                    <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="assets">已录入清单</button>
+                  </div>
+                </div>
+
+                <div id="fde-pane-corpus" class="fde-asset-pane">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+                    <input id="fde-corpus-id" class="input input-xs" style="width:150px;" type="text" placeholder="source_id (如 sop-refund)" />
+                    <select id="fde-corpus-slot" class="input input-xs">
+                      <option value="role_jd">role_jd (岗位JD)</option>
+                      <option value="handbook">handbook (员工手册)</option>
+                      <option value="product_domain">product_domain (产品/业务手册)</option>
+                      <option value="data_schema">data_schema (数据库 Schema)</option>
+                      <option value="system_api">system_api (内部系统 API)</option>
+                      <option value="sop_runbook">sop_runbook (SOP/Runbook)</option>
+                    </select>
+                    <input id="fde-corpus-filename" class="input input-xs" style="width:140px;" type="text" placeholder="文件名 (可选 .md/.txt)" />
+                    <select id="fde-corpus-sec" class="input input-xs">
+                      <option value="internal">internal</option>
+                      <option value="public">public</option>
+                      <option value="confidential">confidential</option>
+                    </select>
+                    <input id="fde-corpus-rank" class="input input-xs" style="width:72px;" type="number" min="1" max="100" value="70" title="权威度 1-100" />
+                    <input id="fde-corpus-file" type="file" accept=".md,.txt" style="font-size:11px;max-width:170px;" />
+                  </div>
+                  <textarea id="fde-corpus-content" class="input mono" rows="4" style="width:100%;font-size:11px;margin-bottom:6px;" placeholder="粘贴企业文档 Markdown/文本（自动执行明文密钥与 Prompt Injection 阻断扫描）"></textarea>
+                  <button id="btn-fde-corpus-save" class="btn btn-primary btn-xs">📥 保存语料并入库</button>
+                </div>
+
+                <div id="fde-pane-connector" class="fde-asset-pane" style="display:none;">
+                  <div class="muted-text" style="font-size:11px;margin-bottom:6px;">严格 env-var-only：仅登记环境变量名，禁止写入明文密码或 Token。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <select id="fde-conn-kind" class="input input-xs">
+                      <option value="connector_db">数据库 (DB)</option>
+                      <option value="connector_api">HTTP API</option>
+                      <option value="connector_mcp">MCP Server</option>
+                    </select>
+                    <input id="fde-conn-name" class="input input-xs" style="width:140px;" type="text" placeholder="name (如 billing-pg)" />
+                    <input id="fde-conn-endpoint" class="input input-xs flex-1" style="min-width:180px;" type="text" placeholder="endpoint / host" />
+                    <select id="fde-conn-mode" class="input input-xs">
+                      <option value="read_only">read_only</option>
+                      <option value="read_write">read_write</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+                    <div id="fde-conn-engine-wrap">
+                      <input id="fde-conn-engine" class="input input-xs" style="width:110px;" type="text" value="postgres" placeholder="engine" />
+                    </div>
+                    <div id="fde-conn-cmd-wrap" style="display:none;">
+                      <input id="fde-conn-cmd" class="input input-xs" style="width:150px;" type="text" placeholder="command (如 npx)" />
+                    </div>
+                    <span id="fde-conn-env-label" class="muted-text" style="font-size:11px;">DSN 环境变量名 (dsn_env)</span>
+                    <input id="fde-conn-env" class="input input-xs" style="width:160px;" type="text" placeholder="如 BILLING_PG_DSN" />
+                    <input id="fde-conn-caps" class="input input-xs flex-1" style="min-width:160px;" type="text" placeholder="能力说明" />
+                  </div>
+                  <button id="btn-fde-conn-save" class="btn btn-primary btn-xs">🔌 登记连接器</button>
+                </div>
+
+                <div id="fde-pane-guard" class="fde-asset-pane" style="display:none;">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <input id="fde-guard-id" class="input input-xs" style="width:140px;" type="text" placeholder="guard_id" />
+                    <input id="fde-guard-upstream" class="input input-xs" style="width:110px;" type="text" value="*" placeholder="upstream" />
+                    <input id="fde-guard-tools" class="input input-xs" style="width:140px;" type="text" value="*" placeholder="tools (逗号分隔)" />
+                    <input id="fde-guard-arg" class="input input-xs" style="width:110px;" type="text" placeholder="arg_field (可选)" />
+                    <select id="fde-guard-tier" class="input input-xs">
+                      <option value="r3_bound_irreversible">R3 不可逆</option>
+                      <option value="r2_saga_compensate">R2 可逆补偿</option>
+                      <option value="r1_shadow_dry_run">R1 影子预演</option>
+                      <option value="r0_snapshot">R0 快照</option>
+                    </select>
+                    <select id="fde-guard-verdict" class="input input-xs">
+                      <option value="deny">deny</option>
+                      <option value="require_bound_approval">require_bound_approval</option>
+                      <option value="require_saga">require_saga</option>
+                      <option value="require_stage">require_stage</option>
+                      <option value="record_stage">record_stage</option>
+                      <option value="allow">allow</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <input id="fde-guard-pattern" class="input input-xs flex-1 mono" style="min-width:180px;" type="text" placeholder="正则 pattern（如 DROP\\s+TABLE）" />
+                    <input id="fde-guard-reason" class="input input-xs flex-1" style="min-width:150px;" type="text" placeholder="拦截原因" />
+                    <input id="fde-guard-prescription" class="input input-xs flex-1" style="min-width:150px;" type="text" placeholder="自愈处方" />
+                  </div>
+                  <button id="btn-fde-guard-save" class="btn btn-primary btn-xs">🛡️ 保存护栏规则</button>
+                </div>
+
+                <div id="fde-pane-assets" class="fde-asset-pane" style="display:none;">
+                  <div style="display:flex;justify-content:flex-end;margin-bottom:6px;">
+                    <button id="btn-fde-assets-refresh" class="btn btn-ghost btn-xs">🔄 刷新清单</button>
+                  </div>
+                  <div id="fde-role-assets-list" style="max-height:220px;overflow:auto;"><div class="empty">请先选择岗位...</div></div>
+                </div>
+              </div>
+
+              <div id="fde-lifecycle-pipeline" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <strong style="font-size:12px;">🚦 上岗门禁流水线：</strong>
+                  <button id="btn-fde-reingest" class="btn btn-ghost btn-xs">① 重新入库</button>
+                  <button id="btn-fde-run-exam" class="btn btn-primary btn-xs">② 运行沙盒考卷</button>
+                  <input id="fde-promote-approver" class="input input-xs" style="width:120px;" type="text" value="fde-lead" placeholder="签字人" />
+                  <input id="fde-promote-ticket" class="input input-xs" style="width:120px;" type="text" placeholder="工单号 (可选)" />
+                  <button id="btn-fde-promote" class="btn btn-primary btn-xs">③ 签字晋升</button>
+                </div>
+                <div id="fde-exam-result" class="mt-8"></div>
+              </div>
+
               <div id="fde-roles-list" class="mt-8"><div class="empty">暂无已入库 FDE 岗位包（执行 <code>agent-body body role ingest &lt;dir&gt;</code> 后可见）</div></div>
 
               <div class="mt-12" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.02));">
@@ -1099,8 +1277,19 @@
                 <div id="fde-gaps-box" class="mt-8"><div class="empty">选择岗位后加载盲区飞轮聚合报告...</div></div>
               </div>
             </div>
+          </div>
+        </section>
 
-            <div class="card mt-12" id="workforce-studio-card">
+        <!-- 视图 12: 数字员工与绩效指挥台 (RFC 32 一等公民) -->
+        <section id="view-workforce" class="view">
+          <div class="view-toolbar">
+            <div class="toolbar-left">
+              <strong style="font-size:14px;">🤖 数字员工与绩效指挥台</strong>
+              <span class="badge">RFC 32 · Workforce Ops &amp; HITL</span>
+            </div>
+          </div>
+          <div class="scroll-area">
+            <div class="card" id="workforce-studio-card">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>🤖 数字员工花名册与绩效运营台 (Workforce Ops · RFC 32 M3)</strong>
                 <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
@@ -1116,6 +1305,35 @@
                 </div>
               </div>
               <div class="muted-text" style="margin-top:4px;font-size:12px;">唯一数字身份（DEID / UID）、换脑不断账、五维 KPI 雷达与趋势图、OKR 反指标一票否决（HITL 建议）与日报/周报证据导出（CLI 同源：<code>agent-body body emp list|kpi|okr|report</code>）。</div>
+
+              <div id="workforce-live-drift-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  <strong style="font-size:13px;">🚨 在岗运行与目标偏离雷达 (Live Status · Goal Drift · HITL Queue)</strong>
+                  <button id="btn-wf-live-refresh" class="btn btn-ghost btn-xs">🔄 刷新实时态</button>
+                </div>
+                <div id="workforce-exec-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;"></div>
+                <div class="panel-grid-2">
+                  <div class="card">
+                    <div style="font-size:12px;font-weight:600;margin-bottom:4px;">目标偏离与风险告警 (点击跳转员工 OKR)</div>
+                    <div id="workforce-drift-alerts" style="max-height:150px;overflow:auto;"><div class="empty">加载中...</div></div>
+                  </div>
+                  <div class="card">
+                    <div style="font-size:12px;font-weight:600;margin-bottom:4px;">在岗活跃会话映射 (TTL 300s)</div>
+                    <div id="workforce-live-sessions" style="max-height:150px;overflow:auto;"><div class="empty">加载中...</div></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="workforce-hitl-queue-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                  <strong style="font-size:13px;">✅ 待审 HITL 队列 (双人职责分离 SoD)</strong>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <input id="wf-hitl-decider" class="input input-xs" style="width:140px;" type="text" value="human-reviewer" placeholder="审批人 (≠申请人)" />
+                    <input id="wf-hitl-note" class="input input-xs" style="width:160px;" type="text" placeholder="审批意见 / 备注" />
+                  </div>
+                </div>
+                <div id="workforce-hitl-queue-list" style="max-height:180px;overflow:auto;"><div class="empty">加载待审队列...</div></div>
+              </div>
 
               <div class="mt-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.02));">
                 <input id="workforce-reg-tenant" class="input input-xs" style="width:110px;" type="text" placeholder="tenant (acme)" />
@@ -1172,6 +1390,7 @@
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reports">日报/周报与风险</button>
                   </div>
                 </div>
+                <div id="workforce-selected-health-strip" class="mb-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
 
                 <div id="wf-tab-overview" class="wf-tab-pane">
                   <div id="workforce-identity-meta" class="muted-text mono" style="font-size:11px;margin-bottom:8px;"></div>
@@ -1193,7 +1412,8 @@
                         <button id="btn-wf-bind-brain" class="btn btn-ghost btn-xs">换脑不断账</button>
                       </div>
                       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
-                        <input id="wf-role-input" class="input input-xs flex-1" type="text" placeholder="目标岗位 role_id" />
+                        <input id="wf-role-input" list="wf-role-options" class="input input-xs flex-1" type="text" placeholder="目标岗位 role_id" />
+                        <datalist id="wf-role-options"></datalist>
                         <label style="font-size:11px;display:inline-flex;align-items:center;gap:3px;color:var(--muted);">
                           <input id="wf-role-allow-unpromoted" type="checkbox" /> 预演未晋升
                         </label>

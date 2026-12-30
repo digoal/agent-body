@@ -434,6 +434,14 @@ function switchView(view) {
   if (view === "benchmark") loadBenchmarkWorkbench();
   if (view === "audit") loadAuditWorkbench();
   if (view === "body") loadBodyWorkbench();
+  if (view === "workforce") {
+    if (typeof loadBodyWorkforce === "function") loadBodyWorkforce();
+    if (typeof loadWorkforceLiveDriftAndHitl === "function") loadWorkforceLiveDriftAndHitl();
+  }
+  if (view === "fde") {
+    if (typeof loadBodyRolesStudio === "function") loadBodyRolesStudio();
+    if (typeof loadFdeRoleAssets === "function") loadFdeRoleAssets();
+  }
   if (view === "sessions" && typeof window.loadActiveSessionsView === "function") window.loadActiveSessionsView();
 }
 
@@ -498,6 +506,8 @@ function bindOtherControls() {
     switchView("governance");
     document.querySelector('#gov-subtabs .subtab[data-sub="mesh"]')?.click();
   });
+  document.getElementById("kpi-pill-workforce")?.addEventListener("click", () => switchView("workforce"));
+  document.getElementById("kpi-pill-fde")?.addEventListener("click", () => switchView("fde"));
   bindMirrorCopyButton("btn-copy-cli", "mirror-cli");
   bindMirrorCopyButton("btn-copy-mcp", "mirror-mcp");
   document.getElementById("btn-clear-sse")?.addEventListener("click", () => {
@@ -560,6 +570,14 @@ async function refreshAll() {
   if (state.activeView === "locks") await loadLocks();
   if (state.activeView === "ecosystem") await loadEcosystem();
   if (state.activeView === "governance") await loadGovernance();
+  if (state.activeView === "workforce") {
+    if (typeof loadBodyWorkforce === "function") await loadBodyWorkforce();
+    if (typeof loadWorkforceLiveDriftAndHitl === "function") await loadWorkforceLiveDriftAndHitl();
+  }
+  if (state.activeView === "fde") {
+    if (typeof loadBodyRolesStudio === "function") await loadBodyRolesStudio();
+    if (typeof loadFdeRoleAssets === "function") await loadFdeRoleAssets();
+  }
   if (state.activeView === "sessions" && typeof window.loadActiveSessionsView === "function") {
     window.loadActiveSessionsView();
   }
@@ -573,6 +591,15 @@ async function loadOverview() {
     document.getElementById("k-facts").innerText = `${d.fact_nodes_count ?? 0} 节点 / ${d.fact_edges_count ?? 0} 边`;
     document.getElementById("k-locks").innerText = `${d.active_locks_count ?? 0} 锁 / ${d.wait_queue_count ?? 0} 排队`;
     document.getElementById("k-eco").innerText = `${d.skills_count ?? 0} SKILL / ${d.mcp_servers_count ?? 0} MCP`;
+    const kWf = document.getElementById("k-workforce");
+    if (kWf) {
+      const pending = d.pending_approvals_count ?? 0;
+      kWf.innerText = `${d.active_employees_count ?? 0}/${d.employees_count ?? 0} 活` + (pending > 0 ? ` · ${pending} 待审` : "");
+    }
+    const kFde = document.getElementById("k-fde");
+    if (kFde) {
+      kFde.innerText = `${d.fde_roles_count ?? 0} 岗` + (d.active_role_id ? ` · ${d.active_role_id}` : "");
+    }
     document.getElementById("k-os").innerText = d.os_platform || "linux";
   } catch (e) {
     console.error("overview err:", e);

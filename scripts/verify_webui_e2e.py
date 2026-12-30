@@ -637,9 +637,14 @@ def run_browser_checks(
         )
         print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 + 失效原因分类徽标/快捷筛选 + context_window + Token 门控裁剪正常")
 
-        # [14/14] RFC 31 M2/M3: FDE Onboarding Studio + Gaps Flywheel inside #view-body
-        page.click('button.nav-btn[data-view="body"]')
+        # [14/16] RFC 31 M2/M3 + Web-Native Authoring: Top-level #view-fde
+        page.wait_for_selector("#k-workforce", state="visible", timeout=10000)
+        page.wait_for_selector("#k-fde", state="visible", timeout=10000)
+        page.click('button.nav-btn[data-view="fde"]')
         page.wait_for_selector("#fde-roles-studio-card", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-create-role-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-asset-onboarding-card", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-lifecycle-pipeline", state="visible", timeout=10000)
         page.wait_for_selector("#fde-roles-list", state="visible", timeout=10000)
         page.wait_for_selector("#btn-fde-xray-run", state="visible", timeout=10000)
         page.wait_for_selector("#fde-gaps-box", state="visible", timeout=10000)
@@ -647,18 +652,44 @@ def run_browser_checks(
             """async () => {
                 const d = await apiGet('/api/v1/body/roles');
                 const g = await apiGet('/api/v1/body/roles/pg-dba-fde/gaps?limit=5');
+                const created = await apiPost('/api/v1/body/roles', {
+                    role_id: 'e2e-web-role',
+                    display_name: 'E2E Web Role',
+                    summary: 'E2E role pack authoring check',
+                    auto_ingest: true
+                });
+                const upserted = await apiPost('/api/v1/body/roles/e2e-web-role/assets', {
+                    kind: 'corpus',
+                    source_id: 'e2e-sop',
+                    slot: 'sop_runbook',
+                    content: '# E2E SOP\\n\\nAlways inspect read-only metrics first.',
+                    auto_ingest: true
+                });
+                const assets = await apiGet('/api/v1/body/roles/e2e-web-role/assets');
+                const exam = await apiPost('/api/v1/body/roles/e2e-web-role/exam', {});
+                await loadBodyRolesStudio();
+                await loadFdeRoleAssets('e2e-web-role');
                 return Boolean(
                     d && typeof d.total_roles === 'number' && Array.isArray(d.roles)
                     && g && g.role_id === 'pg-dba-fde' && typeof g.total_signals === 'number'
+                    && created && created.role_id === 'e2e-web-role'
+                    && upserted && upserted.ingested === true
+                    && assets && Array.isArray(assets.ingested_assets) && assets.ingested_assets.length > 0
+                    && exam && exam.passed === true
                 );
             }"""
         )
         if not roles_api_ok:
-            errors.append("GET /api/v1/body/roles 或 /gaps 响应契约异常")
-        print("  ✅ [14/14] FDE 岗位交付台 + 盲区飞轮面板（#fde-roles-list / #fde-gaps-box）与 REST 契约 200 OK 正常")
+            errors.append("FDE Web 原生建档/资产录入/考卷/gaps REST 契约异常")
+        page.click('button.fde-asset-tab-btn[data-fde-tab="assets"]')
+        page.wait_for_selector("#fde-role-assets-list", state="visible", timeout=10000)
+        print("  ✅ [14/16] 顶层 #view-fde（建档 / 资产录入 / 考卷流水线 / 盲区飞轮）与 REST 契约 200 OK 正常")
 
-        # [15/15] RFC 32 M2: Digital Employee Workforce panel + pure SVG radar & trend charts
+        # [15/16] RFC 32 M2 + Live Drift & HITL Queue: Top-level #view-workforce
+        page.click('button.nav-btn[data-view="workforce"]')
         page.wait_for_selector("#workforce-studio-card", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-live-drift-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-hitl-queue-panel", state="visible", timeout=10000)
         page.wait_for_selector("#workforce-emp-list", state="visible", timeout=10000)
         wf_ok = page.evaluate(
             """async () => {
@@ -673,20 +704,43 @@ def run_browser_checks(
                 if (!deid) return { ok: false, reason: 'missing deid' };
                 await loadBodyWorkforce();
                 await selectWorkforceEmployee(deid);
+                await loadWorkforceLiveDriftAndHitl();
                 const kpi = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/kpi`);
                 const risks = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/risks`);
+                const ov = await apiGet('/api/v1/overview');
+                const prop = await apiPost('/api/v1/body/approvals/request', {
+                    action: 'emp_lifecycle',
+                    target: deid,
+                    requested_by: 'web-operator',
+                    reason: 'E2E SoD HITL test',
+                    ttl_secs: 3600
+                });
+                const reqId = prop && prop.request_id;
+                const decided = reqId ? await apiPost('/api/v1/body/approvals/decide', {
+                    request_id: reqId,
+                    decision: 'approve',
+                    decided_by: 'human-reviewer',
+                    note: 'e2e approved'
+                }) : null;
+                await loadWorkforceLiveDriftAndHitl();
                 return {
-                    ok: Boolean(kpi && kpi.kpi && typeof kpi.kpi.overall_score === 'number' && risks && Array.isArray(risks.risks)),
-                    deid
+                    ok: Boolean(
+                        kpi && kpi.kpi && typeof kpi.kpi.overall_score === 'number'
+                        && risks && Array.isArray(risks.risks)
+                        && ov && typeof ov.employees_count === 'number' && typeof ov.fde_roles_count === 'number'
+                        && decided && decided.status === 'approved'
+                    ),
+                    deid,
+                    decidedStatus: decided && decided.status
                 };
             }"""
         )
         if not wf_ok.get("ok"):
-            errors.append(f"Workforce REST API 契约异常: {wf_ok}")
+            errors.append(f"Workforce REST API / HITL SoD 契约异常: {wf_ok}")
         page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
         page.wait_for_selector("#workforce-radar-svg svg", state="visible", timeout=10000)
         page.wait_for_selector("#workforce-trend-svg svg", state="visible", timeout=10000)
-        print("  ✅ [15/15] 数字员工花名册与绩效运营台（#workforce-studio-card + 纯 SVG 雷达/趋势图）正常")
+        print("  ✅ [15/16] 顶层 #view-workforce（在岗偏离雷达 / HITL SoD 审批队列 / 纯 SVG 雷达趋势图）正常")
 
         # [16/16] RFC 32 M3: Fleet rollup cockpit, safety-first SVG leaderboard & dry-run sweep
         page.wait_for_selector("#workforce-fleet-panel", state="visible", timeout=10000)

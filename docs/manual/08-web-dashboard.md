@@ -1,13 +1,13 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
 > 版本: v1.5.1 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
-> 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图（14 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
+> 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 12 大顶层视图（16 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
 
-## 1. 概述与核心工作台（10 大顶层视图 · 14 大功能工作台）
+## 1. 概述与核心工作台（12 大顶层视图 · 16 大功能工作台）
 
-**Web UI 2.0** 是 **Agent Body（Agent 本体）** 提供的轻量级浏览器全景指挥舱，所有 HTML/CSS/JS/Canvas 渲染引擎均编译内嵌于单二进制中，零外部 CDN/Node.js 依赖（10 个顶层视图内置 4 个子工作台，合计 **14 大功能工作台**）：
+**Web UI 2.0** 是 **Agent Body（Agent 本体）** 提供的轻量级浏览器全景指挥舱，所有 HTML/CSS/JS/Canvas 渲染引擎均编译内嵌于单二进制中，零外部 CDN/Node.js 依赖（12 个顶层视图内置 4 个子工作台，合计 **16 大功能工作台**）：
 
 1. **🕸️ 宿主机事实拓扑图谱 (Host Reality Topology)**：
    - 100% 源自 `/proc` 进程、监听端口、Systemd 服务、Cron 任务、`fact_nodes`/`fact_edges` 属性图与 `links` 依赖边；
@@ -37,6 +37,10 @@
    - 拓扑/资产雷达同步支持按 `modality`、`asset_type`、`kv_filter`（如 `schema_version=2.0`）、`fuzzy`、`include_links` 过滤 Omni-RRF 召回，并支持一键触发 `--extract-knowhow` / `--backfill-multimodal` 扫描。
 10. **⚡ 实时会话活动 (Active Session Live View · `sessions`)**：
    - 基于 SSE（`GET /api/v1/sessions/stream?ttl_secs=60&limit=50`）500ms 增量推送在线主会话与 SubAgent 父子树，以绿色/灰色/红色实时着色活跃、空闲与最近 10s 失败/拦截事件（详见下文「实时会话活动」小节）。
+11. **🤖 数字员工与绩效指挥台 (`workforce` · RFC 32 一等公民)**：
+   - 顶层独立一级视图（顶栏可点击 KPI `#k-workforce` 直达），集成在岗运行与目标偏离雷达（`#workforce-live-drift-panel`）、待审 HITL 双人职责分离队列（`#workforce-hitl-queue-panel`）、花名册、五维 KPI 雷达/趋势 SVG 图、OKR 反指标一票否决与团队治理驾驶舱。
+12. **🪪 FDE 岗位与企业资产录入台 (`fde` · RFC 31 一等公民)**：
+   - 顶层独立一级视图（顶栏可点击 KPI `#k-fde` 直达），集成 Web 原生新建/导入受管岗位包、6 槽位企业语料录入（含本地 `.md/.txt` 载入与明文密钥/注入阻断）、连接器（env-var-only）与护栏规则配置、上岗门禁流水线（入库 → 沙盒考卷 → 签字晋升）、五路召回透视镜、冲突纠偏与盲区飞轮。
 
 ### 1.1 ☀️ 白天工程蓝图（默认） / 🌙 夜间深空双色调切换 (Phase 25+)
 - 顶栏右侧提供 `#btn-theme-toggle` 一键昼夜主题切换（非输入焦点时可按快捷键 **`T`** 瞬间切换，状态自动持久化至 `localStorage`）；
@@ -367,5 +371,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | **6D 反熵增巡检与自纠错** | REST-only | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
 | **终局罗盘 v2 (`evolution_obs` / `v2_endgame`)** | **WebUI + REST** (`05_body.js`) | `GET /api/v1/body/evolution?window=7d&history=10` · `POST /api/v1/body/evolution/snapshot` (`L1Autonomic`) | `agent-body body evolution [--window 7d] [--snapshot] [--history 10] [--json]` | `evolution_obs` / `evolution_snapshot`（`dev`/`ops`/`full`） |
 | **跨大脑主权效能与护城河账本** | **WebUI + REST** (`03_locks_eco_gov.js`) | `GET /api/v1/body/sovereign-ledger?client=&latest=` · `GET /api/v1/hooks/token-audit?client=&sovereign=1` | `agent-body hooks token-audit --client all --latest 12 --sovereign` | `sovereign_ledger` |
+| **FDE 岗位建档与企业资产录入 (`RFC 31`)** | **WebUI + REST** (`10_fde_roles.js` + `13_fde_onboarding.js`) | `GET/POST /api/v1/body/roles` · `GET/POST /api/v1/body/roles/:id/assets` · `POST /api/v1/body/roles/:id/{ingest,exam,promote,switch,recall-xray}` · `GET/POST .../graph` · `GET .../{acceptance-report,gaps}` | `agent-body body role {init,ingest,exam,promote,list,switch,report,gaps}` | `role_init` / `role_asset_upsert` / `role_ingest` / `role_exam` / `role_promote` |
+| **数字员工花名册、偏离雷达与 HITL 审批 (`RFC 32`)** | **WebUI + REST** (`11_workforce.js` + `12_workforce_fleet.js`) | `GET/POST /api/v1/body/employees` · `GET /api/v1/body/employees/{fleet,:id,:id/kpi,:id/risks,:id/reports}` · `POST .../hitl-propose` · `GET /api/v1/body/approvals/pending` · `POST /api/v1/body/approvals/decide` | `agent-body body emp {list,kpi,okr,report,fleet,sweep}` | `emp_*` / `approval_decide` |
 
 > [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均强制执行统一 `[web].auth_token` Bearer 鉴权、`policy_guard` PDP `L1/L2/L3` 策略门禁、`X-Trace-Id` 审计留痕与 `application/json` 契约。写副作用接口推荐使用幂等清晰的 `POST /api/v1/ecosystem/artifacts/sync` 与 `POST /api/v1/links/mermaid`（`{"discover_semantic":true}`）；遗留 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes` 与 `GET /api/v1/links/mermaid?discover_semantic=true|1|yes` 暂保留向后兼容（同样强制 Bearer 鉴权与 PDP 门禁）并附加 `Deprecation: true` / `Warning` / `Link` 响应头。此外 `POST /api/v1/sessions/:id/reclaim` 会拒绝相互矛盾的 `{"apply":true,"dry_run":true}`（返回 `400 Bad Request`），`POST /api/v1/benchmark/run` 在 SLA/质量门禁未通过时返回 `422 Unprocessable Entity`。

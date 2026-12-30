@@ -11,6 +11,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (rid) {
       loadFdeRoleGraph(rid);
       loadFdeRoleGaps(rid);
+      if (typeof loadFdeRoleAssets === "function") loadFdeRoleAssets(rid);
     }
   });
   document.getElementById("btn-fde-gaps-refresh")?.addEventListener("click", () => {
@@ -100,6 +101,7 @@ async function loadBodyRolesStudio() {
     if (selected) {
       loadFdeRoleGraph(selected);
       loadFdeRoleGaps(selected);
+      if (typeof loadFdeRoleAssets === "function") loadFdeRoleAssets(selected);
     }
   } catch (err) {
     listBox.innerHTML = `<div class="empty">加载岗位交付台失败: ${esc(err.message || err)}</div>`;

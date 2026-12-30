@@ -82,6 +82,16 @@ pub struct SystemOverview {
     pub fact_nodes_count: usize,
     pub fact_edges_count: usize,
     pub wait_queue_count: usize,
+    #[serde(default)]
+    pub employees_count: usize,
+    #[serde(default)]
+    pub active_employees_count: usize,
+    #[serde(default)]
+    pub pending_approvals_count: usize,
+    #[serde(default)]
+    pub fde_roles_count: usize,
+    #[serde(default)]
+    pub active_role_id: Option<String>,
     pub os_platform: String,
     pub server_time: String,
 }
@@ -101,8 +111,20 @@ pub fn handle_health(storage: &dyn StorageProvider, start_time: &std::time::Inst
     WebResponse::success(health)
 }
 
-/// 处理 GET /api/v1/overview
+/// 处理 GET /api/v1/overview（兼容仅持有 `&dyn StorageProvider` 的调用方）
 pub fn handle_overview(storage: &dyn StorageProvider) -> HttpResponse {
+    handle_overview_inner(storage, None)
+}
+
+/// 处理 GET /api/v1/overview（完整 `Storage` 门面，附加 RFC 31/32 与待审批 KPI）
+pub fn handle_overview_with_storage(storage: &crate::storage::Storage) -> HttpResponse {
+    handle_overview_inner(storage.provider().as_ref(), Some(storage))
+}
+
+fn handle_overview_inner(
+    storage: &dyn StorageProvider,
+    storage_facade: Option<&crate::storage::Storage>,
+) -> HttpResponse {
     let mut sys = System::new_with_specifics(
         RefreshKind::new()
             .with_cpu(CpuRefreshKind::everything())
@@ -127,6 +149,26 @@ pub fn handle_overview(storage: &dyn StorageProvider) -> HttpResponse {
     let fact_nodes_count = storage.list_all_fact_nodes(2000).map(|n| n.len()).unwrap_or(0);
     let fact_edges_count = storage.list_all_fact_edges(2000).map(|e| e.len()).unwrap_or(0);
     let wait_queue_count = storage.list_lock_wait_queue(None, None).map(|w| w.len()).unwrap_or(0);
+    let pending_approvals_count = crate::body::approval::list_pending_approvals(storage).len();
+    let (employees_count, active_employees_count, fde_roles_count, active_role_id) =
+        if let Some(st) = storage_facade {
+            let emps = crate::body::employee_identity::list_employees(st, None, None)
+                .unwrap_or_default();
+            let active_emps = emps
+                .iter()
+                .filter(|e| {
+                    e.lifecycle == crate::body::employee_identity::EmployeeLifecycle::Active
+                })
+                .count();
+            let (roles_n, active_role) =
+                match crate::ecosystem::role_pack_studio::list_roles_projection(st) {
+                    Ok(proj) => (proj.roles.len(), proj.active_role_id),
+                    Err(_) => (0, None),
+                };
+            (emps.len(), active_emps, roles_n, active_role)
+        } else {
+            (0, 0, 0, None)
+        };
     let os_platform = std::env::consts::OS.to_string();
 
     let overview = SystemOverview {
@@ -146,6 +188,11 @@ pub fn handle_overview(storage: &dyn StorageProvider) -> HttpResponse {
         fact_nodes_count,
         fact_edges_count,
         wait_queue_count,
+        employees_count,
+        active_employees_count,
+        pending_approvals_count,
+        fde_roles_count,
+        active_role_id,
         os_platform,
         server_time: chrono::Utc::now().to_rfc3339(),
     };

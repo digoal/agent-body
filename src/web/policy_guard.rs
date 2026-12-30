@@ -480,6 +480,12 @@ pub(crate) fn enforce_http_policy_with_policy(
                 pick_str(&["path_pattern", "id", "path", "target"]),
             ));
         }
+        (Method::Post, "/api/v1/body/roles") => {
+            let tgt = pick_str(&["pack_dir", "target", "path"])
+                .filter(|v| crate::body::AutonomyEnvelope::is_forbidden_target(v).is_some())
+                .or_else(|| pick_str(&["role_id"]));
+            actions.push(("role_init", tgt));
+        }
         (Method::Post, path) => {
             if let Some(session_id) = extract_single_segment(path, "/api/v1/sessions/", "/reclaim")
             {
@@ -521,6 +527,24 @@ pub(crate) fn enforce_http_policy_with_policy(
                     .map(|s| s.into_owned())
                     .unwrap_or_else(|_| role_id.to_string());
                 actions.push(("role_graph_curate", Some(decoded)));
+            } else if let Some((action, role_id)) = [
+                ("/assets", "role_asset_upsert"),
+                ("/ingest", "role_ingest"),
+                ("/exam", "role_exam"),
+                ("/promote", "role_promote"),
+            ]
+            .into_iter()
+            .find_map(|(suffix, act)| {
+                extract_single_segment(path, "/api/v1/body/roles/", suffix)
+                    .map(|seg| (act, seg))
+            }) {
+                let decoded = urlencoding::decode(role_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| role_id.to_string());
+                let tgt = pick_str(&["pack_dir", "target", "path"])
+                    .filter(|v| crate::body::AutonomyEnvelope::is_forbidden_target(v).is_some())
+                    .or(Some(decoded));
+                actions.push((action, tgt));
             } else if let Some((action, emp_id)) = [
                 ("/bind-brain", "emp_bind_brain"),
                 ("/switch-role", "emp_switch_role"),
@@ -655,6 +679,11 @@ mod tests {
             (Method::Post, "/api/v1/benchmark/run", serde_json::json!({"suite": "basic"})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
             (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+            (Method::Post, "/api/v1/body/roles", serde_json::json!({"role_id": "pg-dba"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/assets", serde_json::json!({"kind": "corpus", "source_id": "s1"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/ingest", serde_json::json!({})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/exam", serde_json::json!({})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/promote", serde_json::json!({"approver": "fde-lead"})),
         ];
 
         let mut observe_blocked = routes.clone();
@@ -714,6 +743,11 @@ mod tests {
             (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
             (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+            (Method::Post, "/api/v1/body/roles", serde_json::json!({"role_id": "pg-dba"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/assets", serde_json::json!({"kind": "corpus", "source_id": "s1"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/ingest", serde_json::json!({})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/exam", serde_json::json!({})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/promote", serde_json::json!({"approver": "fde-lead"})),
         ];
         for (method, path, body) in &safe_routes {
             let req = make_req(method.clone(), path, body.clone());
@@ -738,6 +772,11 @@ mod tests {
             (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/lifecycle", serde_json::json!({"target": "/etc/shadow", "reason": "probe"})),
             (Method::Post, "/api/v1/body/employees/fleet/sweep", serde_json::json!({"target": "/etc/shadow", "cadence": "daily"})),
             (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/hitl-propose", serde_json::json!({"target": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/roles", serde_json::json!({"role_id": "x", "pack_dir": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/assets", serde_json::json!({"pack_dir": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/ingest", serde_json::json!({"pack_dir": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/exam", serde_json::json!({"pack_dir": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/promote", serde_json::json!({"pack_dir": "/etc/shadow"})),
         ];
         for (method, path, body) in &l3_routes {
             let req = make_req(method.clone(), path, body.clone());

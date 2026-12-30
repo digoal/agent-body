@@ -154,10 +154,21 @@ function renderWorkforceOverview(emp) {
   const badgeEl = document.getElementById("workforce-selected-badge");
   const metaEl = document.getElementById("workforce-identity-meta");
   const tlBox = document.getElementById("workforce-timeline-box");
+  const stripEl = document.getElementById("workforce-selected-health-strip");
   if (nameEl) nameEl.innerText = emp.display_name || emp.deid;
   if (badgeEl) {
     badgeEl.innerText = `${emp.badge || "-"} · ${emp.lifecycle || "-"}`;
     badgeEl.className = `badge mono ${wfLifecycleBadgeClass(emp.lifecycle)}`;
+  }
+  if (stripEl) {
+    const roleId = emp.current_role?.role_id || "未定岗";
+    const brainRef = emp.current_brain?.brain_ref || "未绑脑";
+    stripEl.innerHTML = [
+      `<span class="badge ${wfLifecycleBadgeClass(emp.lifecycle)}">状态: ${esc(emp.lifecycle || "-")}</span>`,
+      `<span class="badge mono">岗位: ${esc(roleId)}</span>`,
+      `<span class="badge mono">大脑: ${esc(brainRef)}</span>`,
+      `<span class="badge mono">租户: ${esc(emp.tenant_id || "default")}</span>`,
+    ].join("");
   }
   if (metaEl) {
     const pubPrefix = emp.pubkey_hex ? String(emp.pubkey_hex).slice(0, 16) : "-";
@@ -570,6 +581,8 @@ async function submitWorkforceHitlProposal() {
       </div>`;
     }
     wfToast("HITL 治理提案已入队列（未自动变更状态）");
+    if (typeof loadWorkforceLiveDriftAndHitl === "function") await loadWorkforceLiveDriftAndHitl();
+    if (typeof loadOverview === "function") await loadOverview();
   } catch (err) {
     if (outBox) {
       outBox.innerHTML = `<div class="empty">提交失败: ${esc(err.message || err)}</div>`;

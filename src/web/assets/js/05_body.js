@@ -24,6 +24,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-evo-export")?.addEventListener("click", triggerBodyEvolutionExport);
   document.getElementById("body-evo-window")?.addEventListener("change", loadBodyEvolution);
   document.getElementById("btn-body-branches-refresh")?.addEventListener("click", loadBodyBranches);
+  document.getElementById("btn-jump-workforce")?.addEventListener("click", () => {
+    if (typeof switchView === "function") switchView("workforce");
+  });
+  document.getElementById("btn-jump-fde")?.addEventListener("click", () => {
+    if (typeof switchView === "function") switchView("fde");
+  });
 });
 
 async function loadBodyWorkbench() {
@@ -104,8 +110,6 @@ async function loadBodyWorkbench() {
     loadBodyRuntimeAndAb();
     loadBodyEvolution();
     loadBodyBranches();
-    if (typeof loadBodyRolesStudio === "function") loadBodyRolesStudio();
-    if (typeof loadBodyWorkforce === "function") loadBodyWorkforce();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
     if (orgBox) orgBox.innerHTML = `<div class="empty">加载本体中枢失败: ${esc(e.message)}</div>`;

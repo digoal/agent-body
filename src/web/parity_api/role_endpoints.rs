@@ -64,6 +64,13 @@ pub fn try_route_body_roles(
             Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         });
     }
+    if path == "/api/v1/body/roles" && req.method == Method::Post {
+        return Some(super::role_authoring_endpoints::handle_role_create(
+            req,
+            storage,
+            auth_token,
+        ));
+    }
 
     let rest = path.strip_prefix("/api/v1/body/roles/")?;
     let mut parts = rest.split('/');
@@ -80,6 +87,35 @@ pub fn try_route_body_roles(
     };
 
     match (req.method.clone(), action) {
+        (Method::Get, "assets") => Some(super::role_authoring_endpoints::handle_role_assets_get(
+            req,
+            storage,
+            &role_id,
+        )),
+        (Method::Post, "assets") => Some(super::role_authoring_endpoints::handle_role_asset_upsert(
+            req,
+            storage,
+            auth_token,
+            &role_id,
+        )),
+        (Method::Post, "ingest") => Some(super::role_authoring_endpoints::handle_role_ingest(
+            req,
+            storage,
+            auth_token,
+            &role_id,
+        )),
+        (Method::Post, "exam") => Some(super::role_authoring_endpoints::handle_role_exam(
+            req,
+            storage,
+            auth_token,
+            &role_id,
+        )),
+        (Method::Post, "promote") => Some(super::role_authoring_endpoints::handle_role_promote(
+            req,
+            storage,
+            auth_token,
+            &role_id,
+        )),
         (Method::Post, "switch") => {
             if let Some(resp) = check_auth(req, auth_token) {
                 return Some(resp);

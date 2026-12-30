@@ -447,6 +447,7 @@ impl WebServer {
             return response;
         }
         let mut resp = match (req.method.clone(), req.path.as_str()) {
+            (Method::Get, "/api/v1/overview") => api::handle_overview_with_storage(&storage_facade),
             (Method::Get, "/api/v1/brief") => parity_api::handle_brief(req, storage),
             (Method::Post, "/api/v1/placement/suggest") => parity_api::handle_placement_suggest(req, storage),
             (Method::Get, "/api/v1/placement/learn") => parity_api::handle_placement_learn(req, storage),
