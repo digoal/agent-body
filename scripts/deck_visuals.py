@@ -2772,7 +2772,7 @@ def vis_wave4_enterprise_loop(animated: bool = True) -> str:
     parts.append(f'<path d="M184,466 L184,442" stroke="{C_TEAL}" stroke-width="2.4" stroke-dasharray="6,4" marker-end="url(#w4_t)"/>')
     parts.append(
         f'<text x="46" y="499" font-family="var(--f-r)" font-size="16" fill="{C_TEAL_D}" font-weight="700">'
-        f'23 项 FEATURE_CATALOG 零 Token 反虚胖记分卡 × Emitter-Evaluator Parity (CC-9 静态发射端校验)</text>'
+        f'24 项 FEATURE_CATALOG 零 Token 反虚胖记分卡 × Emitter-Evaluator Parity (CC-9 静态发射端校验)</text>'
     )
     parts.append(
         f'<text x="46" y="525" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">'
@@ -2930,7 +2930,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
     parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
     parts.append(icon_badge("radar", 64, 68, 22, C_TEAL))
     parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">Rule #16 · 零 Token 采集</text>')
-    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 23 项特征</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 24 项特征</text>')
 
     parts.append(f'<rect x="36" y="128" width="190" height="106" rx="12" fill="{C_PAPER}" stroke="{C_TEAL}" stroke-width="1.3"/>')
     parts.append(f'<text x="131" y="162" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">hook_telemetry</text>')
@@ -3017,7 +3017,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
         parts.append(f'<text x="1060" y="{ry + 48}" font-family="var(--f-s)" font-size="13" fill="{C_INK2}">{desc}</text>')
 
     parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
-    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 23 项特征与发射端覆盖</text>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 24 项特征与发射端覆盖</text>')
     parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12" fill="{C_INK2}" text-anchor="middle">agent-body body evolution --features</text>')
     parts.append("</g>")
 

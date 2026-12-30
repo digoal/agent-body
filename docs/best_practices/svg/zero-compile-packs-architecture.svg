@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F7A66"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8C3E1B"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect width="1120" height="620" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="46" font-size="22" font-weight="700" fill="#1B2B33">零编译扩展双杀架构全景：基因包（RFC 27）× FDE 岗位包（RFC 31）</text>
+  <text x="44" y="72" font-size="13.5" fill="#46585F">不写一行 Rust、不重编译二进制，用纯声明式 TOML 改造任意第三方 MCP Server 与垂直行业数字员工</text>
+
+  <!-- Top Row: External Clients & Third-party MCP Servers -->
+  <rect x="44" y="96" width="496" height="90" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="64" y="124" font-size="14" font-weight="700" fill="#1E4B5A">AI 大脑层（零侵入接入）</text>
+  <text x="64" y="148" font-size="12" fill="#46585F">Claude Code · Cursor · Codex · Antigravity · 自研 Agent</text>
+  <rect x="64" y="158" width="142" height="20" rx="4" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="135" y="172" text-anchor="middle" font-size="11" fill="#1F5647">JSON-RPC / MCP stdio</text>
+  <rect x="218" y="158" width="140" height="20" rx="4" fill="#EEF4F6" stroke="#245A6B" stroke-width="1"/>
+  <text x="288" y="172" text-anchor="middle" font-size="11" fill="#1E4B5A">Brief 工牌注入</text>
+  <rect x="370" y="158" width="148" height="20" rx="4" fill="#FBF2EE" stroke="#8C3E1B" stroke-width="1"/>
+  <text x="444" y="172" text-anchor="middle" font-size="11" fill="#8C3E1B">Session Taint 追踪</text>
+
+  <rect x="580" y="96" width="496" height="90" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="600" y="124" font-size="14" font-weight="700" fill="#1E4B5A">裸第三方上游工具 / 行业私域资产</text>
+  <text x="600" y="148" font-size="12" fill="#46585F">postgres MCP · finops MCP · OpenAPI · DDL Schema · SOP 文档</text>
+  <rect x="600" y="158" width="150" height="20" rx="4" fill="#EEF4F6" stroke="#245A6B" stroke-width="1"/>
+  <text x="675" y="172" text-anchor="middle" font-size="11" fill="#1E4B5A">pin_policy: fail_closed</text>
+  <rect x="762" y="158" width="156" height="20" rx="4" fill="#FBF2EE" stroke="#8C3E1B" stroke-width="1"/>
+  <text x="840" y="172" text-anchor="middle" font-size="11" fill="#8C3E1B">零明文密钥（仅 env_var）</text>
+  <rect x="930" y="158" width="126" height="20" rx="4" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="993" y="172" text-anchor="middle" font-size="11" fill="#1F5647">SHA-256 指纹锁</text>
+
+  <!-- Middle Left: RFC 27 Gene Pack (4 Slots) -->
+  <rect x="44" y="218" width="504" height="248" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="2"/>
+  <rect x="44" y="218" width="504" height="38" rx="10" fill="#245A6B"/>
+  <rect x="44" y="242" width="504" height="14" fill="#245A6B"/>
+  <text x="64" y="243" font-size="14.5" font-weight="700" fill="#FFFFFF">RFC 27 基因包（gene_pack.toml · 四大声明式槽位）</text>
+
+  <!-- Slot 1 -->
+  <rect x="64" y="272" width="224" height="82" rx="8" fill="#F7F9FA" stroke="#245A6B" stroke-width="1.2"/>
+  <text x="78" y="294" font-size="12.5" font-weight="700" fill="#1E4B5A">1. [[sense_projectors]]</text>
+  <text x="78" y="314" font-size="11.2" fill="#46585F">Reality FDW 自动脱敏投影</text>
+  <text x="78" y="332" font-size="11" fill="#1B2B33">db_table → app_service → file</text>
+  <text x="78" y="346" font-size="10.5" fill="#2F7A66">evidence_tier = L1_EXPLICIT</text>
+
+  <!-- Slot 2 -->
+  <rect x="304" y="272" width="224" height="82" rx="8" fill="#FBF7F5" stroke="#8C3E1B" stroke-width="1.2"/>
+  <text x="318" y="294" font-size="12.5" font-weight="700" fill="#8C3E1B">2. [[domain_guards]]</text>
+  <text x="318" y="314" font-size="11.2" fill="#46585F">R0~R3 现实事务护栏矩阵</text>
+  <text x="318" y="332" font-size="11" fill="#1B2B33">deny / require_stage / require_saga</text>
+  <text x="318" y="346" font-size="10.5" fill="#8C3E1B">require_bound_approval + 污点熔断</text>
+
+  <!-- Slot 3 -->
+  <rect x="64" y="368" width="224" height="82" rx="8" fill="#F7F9FA" stroke="#245A6B" stroke-width="1.2"/>
+  <text x="78" y="390" font-size="12.5" font-weight="700" fill="#1E4B5A">3. [[compensators]]</text>
+  <text x="78" y="410" font-size="11.2" fill="#46585F">R2 确定性逆向 Saga 模板</text>
+  <text x="78" y="428" font-size="11" fill="#1B2B33">DROP INDEX CONCURRENTLY</text>
+  <text x="78" y="442" font-size="10.5" fill="#245A6B">max_window_secs = 7200</text>
+
+  <!-- Slot 4 -->
+  <rect x="304" y="368" width="224" height="82" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.2"/>
+  <text x="318" y="390" font-size="12.5" font-weight="700" fill="#1F5647">4. [[outcome_verifiers]]</text>
+  <text x="318" y="410" font-size="11.2" fill="#46585F">后置不变量与静默错误翻转</text>
+  <text x="318" y="428" font-size="11" fill="#1B2B33">捕获 ERROR:/FATAL:/deadlock</text>
+  <text x="318" y="442" font-size="10.5" fill="#2F7A66">签发 WorkOrderReceipt 回执</text>
+
+  <!-- Middle Right: RFC 31 FDE Role Pack (5 Files) -->
+  <rect x="572" y="218" width="504" height="248" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="2"/>
+  <rect x="572" y="218" width="504" height="38" rx="10" fill="#2F7A66"/>
+  <rect x="572" y="242" width="504" height="14" fill="#2F7A66"/>
+  <text x="592" y="243" font-size="14.5" font-weight="700" fill="#FFFFFF">RFC 31 FDE 岗位包（5 文件契约 · 数字员工交付包）</text>
+
+  <rect x="592" y="272" width="224" height="54" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.1"/>
+  <text x="606" y="294" font-size="12.5" font-weight="700" fill="#1F5647">role.toml</text>
+  <text x="606" y="313" font-size="11" fill="#46585F">工牌 · 职责 · 禁令 · 自治级 L1 · Brief 预算</text>
+
+  <rect x="832" y="272" width="224" height="54" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.1"/>
+  <text x="846" y="294" font-size="12.5" font-weight="700" fill="#1F5647">corpus.toml</text>
+  <text x="846" y="313" font-size="11" fill="#46585F">6 槽位语料 · DDL/OpenAPI · supersedes</text>
+
+  <rect x="592" y="336" width="224" height="54" rx="8" fill="#F7F9FA" stroke="#245A6B" stroke-width="1.1"/>
+  <text x="606" y="358" font-size="12.5" font-weight="700" fill="#1E4B5A">connectors.toml</text>
+  <text x="606" y="377" font-size="11" fill="#46585F">MCP / API / DB 只读登记（禁明文口令）</text>
+
+  <rect x="832" y="336" width="224" height="54" rx="8" fill="#FBF7F5" stroke="#8C3E1B" stroke-width="1.1"/>
+  <text x="846" y="358" font-size="12.5" font-weight="700" fill="#8C3E1B">guards.toml（复用 RFC 27）</text>
+  <text x="846" y="377" font-size="11" fill="#46585F">直接挂载到 MCP Gateway 执行拦截</text>
+
+  <rect x="592" y="400" width="464" height="50" rx="8" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="606" y="422" font-size="12.5" font-weight="700" fill="#1E4B5A">exam.toml（隔离影子沙盒考卷 · 晋升前强制闸门）</text>
+  <text x="606" y="440" font-size="11" fill="#46585F">knowledge_recall + shadow_workflow + redline_adversarial（红线逃逸 exit_code=3）</text>
+
+  <!-- Bottom Row: Agent Body Microkernel Substrate -->
+  <rect x="44" y="498" width="1032" height="92" rx="10" fill="#FFFFFF" stroke="#1E4B5A" stroke-width="1.8"/>
+  <text x="64" y="524" font-size="14" font-weight="700" fill="#1E4B5A">Agent Body 微内核运行时底座（零重编译热加载）</text>
+
+  <rect x="64" y="538" width="232" height="36" rx="6" fill="#EEF4F6" stroke="#245A6B" stroke-width="1"/>
+  <text x="180" y="561" text-anchor="middle" font-size="11.8" font-weight="600" fill="#1E4B5A">McpGatewayServer（安全套壳）</text>
+
+  <rect x="314" y="538" width="232" height="36" rx="6" fill="#EEF4F6" stroke="#245A6B" stroke-width="1"/>
+  <text x="430" y="561" text-anchor="middle" font-size="11.8" font-weight="600" fill="#1E4B5A">World Graph（Causal JOIN 图谱）</text>
+
+  <rect x="564" y="538" width="238" height="36" rx="6" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="683" y="561" text-anchor="middle" font-size="11.8" font-weight="600" fill="#1F5647">达尔文 6 态记分卡 &amp; 结晶分发</text>
+
+  <rect x="820" y="538" width="236" height="36" rx="6" fill="#FBF2EE" stroke="#8C3E1B" stroke-width="1"/>
+  <text x="938" y="561" text-anchor="middle" font-size="11.8" font-weight="600" fill="#8C3E1B">盲区飞轮 &amp; Fail-Closed 去敏导出</text>
+
+  <!-- Vertical Connectors -->
+  <line x1="292" y1="186" x2="292" y2="214" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="824" y1="186" x2="824" y2="214" stroke="#2F7A66" stroke-width="2" marker-end="url(#arr-green)"/>
+  <line x1="296" y1="466" x2="296" y2="494" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="824" y1="466" x2="824" y2="494" stroke="#2F7A66" stroke-width="2" marker-end="url(#arr-green)"/>
+  <!-- Horizontal bridge between Role Pack guards.toml and Gene Pack -->
+  <path d="M 592 363 L 552 363" stroke="#8C3E1B" stroke-width="2" marker-end="url(#arr-rust)"/>
+</svg>

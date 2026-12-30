@@ -54,6 +54,25 @@ pub struct SchedulerCycleReport {
     pub canonical_projection_checked: bool,
     #[serde(default)]
     pub canonical_projection_drifts: usize,
+    #[serde(default)]
+    pub emp_reports_swept: usize,
+}
+
+fn parse_auto_emp_report_cadences(
+    raw: Option<&str>,
+) -> Vec<crate::body::employee_report::ReportCadence> {
+    use crate::body::employee_report::ReportCadence;
+    let Some(s) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Vec::new();
+    };
+    match s.to_ascii_lowercase().as_str() {
+        "daily" => vec![ReportCadence::Daily],
+        "weekly" => vec![ReportCadence::Weekly],
+        "both" | "daily,weekly" | "weekly,daily" | "all" => {
+            vec![ReportCadence::Daily, ReportCadence::Weekly]
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn check_canonical_projection_drift(storage: &Storage, limit: usize) -> (bool, usize) {
@@ -609,6 +628,27 @@ impl BackgroundScheduler {
             }
         }
 
+        // 10.5 数字员工定时错峰日报/周报快照清扫（默认关闭；仅显式设置 AGENT_BODY_AUTO_EMP_REPORTS=daily|weekly|both 且为文件库时触发）
+        let mut emp_reports_swept: usize = 0;
+        if crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some() {
+            let sweep_env = std::env::var("AGENT_BODY_AUTO_EMP_REPORTS").ok();
+            for cadence in parse_auto_emp_report_cadences(sweep_env.as_deref()) {
+                let mut opts = crate::body::employee_fleet::ReportSweepOptions::for_cadence(cadence);
+                opts.dry_run = false;
+                opts.max_per_sweep = 10;
+                match crate::body::employee_fleet::run_scheduled_report_sweep(&self.storage, &opts) {
+                    Ok(rep) => emp_reports_swept += rep.generated,
+                    Err(e) => {
+                        eprintln!(
+                            "[Scheduler][EmpSweep][WARN] 自动清扫 {} 报告失败: {}",
+                            cadence.as_str(),
+                            e
+                        );
+                    }
+                }
+            }
+        }
+
         let total_elapsed_us = t0.elapsed().as_micros() as i64;
         let core_elapsed_ms =
             (total_elapsed_us.saturating_sub(enrichment_elapsed_us).max(0) / 1000) as u64;
@@ -639,6 +679,7 @@ impl BackgroundScheduler {
             audit_evolution_hotspots,
             canonical_projection_checked,
             canonical_projection_drifts,
+            emp_reports_swept,
         };
 
         crate::audit::AuditLogger::record_best_effort(

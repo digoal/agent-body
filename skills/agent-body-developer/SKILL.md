@@ -67,7 +67,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
     - 坚持 **47 个顶层 MCP 工具 (+0)**、**34 个顶层 CLI 组 (+0)** 与 **`core` 档位绝对冻结**（10 工具 / 7 `body_state` actions / `< 4096 B`）；
     - RFC 28 四个领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`）在 `dev` 与 `ops` 档位必须各自严守 **`<= 4075 B`**（预留 21 B 给 `defer_loading`）；
     - Wave 5 新增企业级能力（`temporal_policy_guard` / `change_window_guard` / `saga_lifecycle` / `delegation_contract`、HITL 审批队列、任务 TTL 续租）必须零新增 SQLite 表、零新增 `core` 体积、高危写动作（`approval_decide` / `saga_compensate` / `task_delegate`）强制归类 `L2_SUPERVISED`；
-    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)。
+    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)；数字员工唯一身份（DEID）与 OKR/KPI/日报周报绩效运营层见 [32-digital-employee-identity-and-performance-ops-spec.md](../../docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md)。
 
 ---
 

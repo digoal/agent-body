@@ -257,6 +257,69 @@ pub(super) fn eval_fde_role_pack(inputs: &EvalInputs) -> RawScore {
     }
 }
 
+/// #24 `digital_employee_ops`:
+/// 数字员工身份建档、换脑/轮岗、OKR 评估与日报/周报合规遥测评分。
+pub(super) fn eval_digital_employee_ops(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["digital_employee_ops"]);
+    if evs.is_empty() {
+        return RawScore::default();
+    }
+    let mut good = 0usize;
+    let mut bad = 0usize;
+    let mut registered = 0usize;
+    let mut reports_saved = 0usize;
+    let mut vetoes = 0usize;
+    let mut contract_rejected = 0usize;
+    for r in &evs {
+        let act = payload_str(r, "action_kind").to_ascii_lowercase();
+        let out = payload_str(r, "outcome").to_ascii_lowercase();
+        match (act.as_str(), out.as_str()) {
+            ("register", "registered") => {
+                good += 1;
+                registered += 1;
+            }
+            ("bind_brain", "changed")
+            | ("switch_role", "switched")
+            | ("lifecycle", "probation" | "active")
+            | ("bind_alias", "bound")
+            | ("okr_set", "saved")
+            | ("okr_checkin", "recorded")
+            | ("okr_eval", "exceeding" | "on_track" | "needs_attention") => good += 1,
+            ("report_save", "daily" | "weekly") => {
+                good += 1;
+                reports_saved += 1;
+            }
+            ("hitl_propose", "queued") | ("report_sweep", "daily" | "weekly") => {
+                good += 1;
+            }
+            ("okr_set", "rejected_no_counter") => {
+                bad += 1;
+                contract_rejected += 1;
+            }
+            ("okr_veto", "triggered") => {
+                bad += 1;
+                vetoes += 1;
+            }
+            ("lifecycle", "pip_restricted") | ("okr_eval", "at_risk_red") => bad += 1,
+            _ => {}
+        }
+    }
+    let denom = good + bad;
+    let total = evs.len();
+    RawScore {
+        telemetry_events: total,
+        sample_size: total,
+        trigger_count: total,
+        primary_value: if denom > 0 { ratio(good, denom) } else { None },
+        counter_value: if denom > 0 { ratio(bad, denom) } else { None },
+        saved_tokens: 0,
+        injected_tokens: 0,
+        rationale: format!(
+            "good={good}, bad={bad}, registered={registered}, reports_saved={reports_saved}, vetoes={vetoes}, contract_rejected={contract_rejected}"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +403,15 @@ mod tests {
         let fde = eval_fde_role_pack(&inputs);
         assert_eq!(fde.primary_value, Some(1.0));
         assert_eq!(fde.counter_value, Some(0.0));
+
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "register", "registered"));
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "report_save", "weekly"));
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "okr_set", "saved"));
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "hitl_propose", "queued"));
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "report_sweep", "daily"));
+        inputs.hook_telemetry_events.push(mk_ev("digital_employee_ops", "okr_veto", "triggered"));
+        let de = eval_digital_employee_ops(&inputs);
+        assert!((de.primary_value.unwrap_or(0.0) - (5.0 / 6.0)).abs() < 1e-6);
+        assert!((de.counter_value.unwrap_or(0.0) - (1.0 / 6.0)).abs() < 1e-6);
     }
 }

@@ -1099,6 +1099,192 @@
                 <div id="fde-gaps-box" class="mt-8"><div class="empty">选择岗位后加载盲区飞轮聚合报告...</div></div>
               </div>
             </div>
+
+            <div class="card mt-12" id="workforce-studio-card">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <strong>🤖 数字员工花名册与绩效运营台 (Workforce Ops · RFC 32 M3)</strong>
+                <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
+                  <span id="workforce-count-badge" class="badge">0 位员工</span>
+                  <select id="workforce-lifecycle-filter" class="input input-xs">
+                    <option value="">全部状态</option>
+                    <option value="probation">probation</option>
+                    <option value="active">active</option>
+                    <option value="pip_restricted">pip_restricted</option>
+                    <option value="retired">retired</option>
+                  </select>
+                  <button id="btn-workforce-refresh" class="btn btn-ghost btn-xs">🔄 刷新花名册</button>
+                </div>
+              </div>
+              <div class="muted-text" style="margin-top:4px;font-size:12px;">唯一数字身份（DEID / UID）、换脑不断账、五维 KPI 雷达与趋势图、OKR 反指标一票否决（HITL 建议）与日报/周报证据导出（CLI 同源：<code>agent-body body emp list|kpi|okr|report</code>）。</div>
+
+              <div class="mt-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.02));">
+                <input id="workforce-reg-tenant" class="input input-xs" style="width:110px;" type="text" placeholder="tenant (acme)" />
+                <input id="workforce-reg-family" class="input input-xs" style="width:110px;" type="text" placeholder="family (pg-dba)" />
+                <input id="workforce-reg-name" class="input input-xs flex-1" style="min-width:150px;" type="text" placeholder="显示名称（如：小德 PG 值班员）" />
+                <input id="workforce-reg-brain" class="input input-xs" style="width:150px;" type="text" placeholder="brain (client:model)" />
+                <button id="btn-workforce-register" class="btn btn-primary btn-xs">➕ 建档入职</button>
+              </div>
+
+              <div id="workforce-fleet-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  <strong style="font-size:13px;">📊 团队治理驾驶舱 (Fleet Rollup · 安全优先榜单 · 跨大脑 A/B)</strong>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    <button id="btn-wf-fleet-refresh" class="btn btn-ghost btn-xs">🔄 刷新汇总</button>
+                    <button id="btn-wf-sweep-dry" class="btn btn-ghost btn-xs">🧪 预览到期快照</button>
+                    <button id="btn-wf-sweep-apply" class="btn btn-primary btn-xs">⏱ 执行到期快照</button>
+                    <button id="btn-wf-fleet-md" class="btn btn-ghost btn-xs">团队 Markdown</button>
+                    <button id="btn-wf-fleet-html" class="btn btn-ghost btn-xs">团队 HTML</button>
+                  </div>
+                </div>
+                <div id="workforce-fleet-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:8px;"></div>
+                <div class="panel-grid-2">
+                  <div class="card">
+                    <div style="font-size:12px;font-weight:600;margin-bottom:4px;">安全优先绩效排行榜 (Pure SVG)</div>
+                    <div id="workforce-leaderboard-svg"></div>
+                    <div id="workforce-leaderboard-list" class="mt-8" style="max-height:150px;overflow:auto;"></div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:8px;">
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">跨大脑 A/B 对比</div>
+                      <div id="workforce-brain-compare"></div>
+                    </div>
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">岗位族汇总</div>
+                      <div id="workforce-role-rollup"></div>
+                    </div>
+                  </div>
+                </div>
+                <div id="workforce-sweep-box"></div>
+              </div>
+
+              <div id="workforce-emp-list" class="mt-8"><div class="empty">暂无已建档数字员工（可在上方建档，或执行 <code>agent-body body emp init</code>）</div></div>
+
+              <div id="workforce-detail-panel" class="mt-12" style="display:none;padding:10px;border:1px solid var(--border);border-radius:8px;">
+                <div class="item-top" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+                  <div>
+                    <strong id="workforce-selected-name">-</strong>
+                    <span id="workforce-selected-badge" class="badge mono" style="margin-left:6px;">-</span>
+                  </div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="overview">档案与轨迹</button>
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="kpi">五维 KPI 与趋势</button>
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="okr">OKR 与反指标</button>
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reports">日报/周报与风险</button>
+                  </div>
+                </div>
+
+                <div id="wf-tab-overview" class="wf-tab-pane">
+                  <div id="workforce-identity-meta" class="muted-text mono" style="font-size:11px;margin-bottom:8px;"></div>
+                  <div class="panel-grid-2">
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">生命周期 / 换脑 / 轮岗 / 别名</div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                        <select id="wf-lifecycle-target" class="input input-xs">
+                          <option value="active">active</option>
+                          <option value="pip_restricted">pip_restricted</option>
+                          <option value="probation">probation</option>
+                          <option value="retired">retired</option>
+                        </select>
+                        <input id="wf-lifecycle-reason" class="input input-xs flex-1" type="text" placeholder="流转原因" />
+                        <button id="btn-wf-lifecycle-apply" class="btn btn-ghost btn-xs">流转状态</button>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                        <input id="wf-brain-input" class="input input-xs flex-1" type="text" placeholder="新大脑 (如 codex:gpt-5)" />
+                        <button id="btn-wf-bind-brain" class="btn btn-ghost btn-xs">换脑不断账</button>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+                        <input id="wf-role-input" class="input input-xs flex-1" type="text" placeholder="目标岗位 role_id" />
+                        <label style="font-size:11px;display:inline-flex;align-items:center;gap:3px;color:var(--muted);">
+                          <input id="wf-role-allow-unpromoted" type="checkbox" /> 预演未晋升
+                        </label>
+                        <button id="btn-wf-switch-role" class="btn btn-ghost btn-xs">轮岗</button>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <input id="wf-alias-input" class="input input-xs flex-1" type="text" placeholder="绑定历史 agent_id 别名" />
+                        <button id="btn-wf-bind-alias" class="btn btn-ghost btn-xs">绑定别名</button>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">身份时间线标记 (brain / role / lifecycle)</div>
+                      <div id="workforce-timeline-box" style="max-height:170px;overflow:auto;"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="wf-tab-kpi" class="wf-tab-pane" style="display:none;">
+                  <div class="panel-grid-2">
+                    <div class="card" style="text-align:center;">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">五维 KPI 雷达图 (Pure SVG)</div>
+                      <div id="workforce-radar-svg"></div>
+                    </div>
+                    <div class="card" style="text-align:center;">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">历史趋势与换脑/轮岗锚点 (Pure SVG)</div>
+                      <div id="workforce-trend-svg"></div>
+                    </div>
+                  </div>
+                  <div id="workforce-kpi-cards" class="mt-8" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;"></div>
+                </div>
+
+                <div id="wf-tab-okr" class="wf-tab-pane" style="display:none;">
+                  <div id="workforce-okr-summary" class="mb-8"></div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
+                    <button id="btn-wf-hitl-propose" class="btn btn-primary btn-xs">📩 提交 HITL 审批提案</button>
+                    <span class="muted-text" style="font-size:11px;">仅写入人工审批队列，绝不自动变更员工生命周期</span>
+                  </div>
+                  <div id="workforce-hitl-result" class="mb-8"></div>
+                  <div id="workforce-okr-details" class="mb-8"></div>
+                  <div class="panel-grid-2">
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">人工里程碑 Check-in</div>
+                      <div style="display:flex;flex-direction:column;gap:6px;">
+                        <div style="display:flex;gap:6px;">
+                          <input id="wf-checkin-kr" class="input input-xs flex-1" type="text" placeholder="kr_id" />
+                          <input id="wf-checkin-val" class="input input-xs" style="width:90px;" type="number" step="0.01" placeholder="数值" />
+                        </div>
+                        <input id="wf-checkin-note" class="input input-xs" type="text" placeholder="备注 / 证据说明" />
+                        <button id="btn-wf-checkin-submit" class="btn btn-primary btn-xs">提交签字 Check-in</button>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div class="item-top" style="margin-bottom:6px;">
+                        <span style="font-size:12px;font-weight:600;">OKR 契约编辑器 (TOML / JSON)</span>
+                        <div style="display:flex;gap:4px;">
+                          <button id="btn-wf-okr-sample" class="btn btn-ghost btn-xs">填充模板</button>
+                          <button id="btn-wf-okr-save" class="btn btn-primary btn-xs">保存契约</button>
+                        </div>
+                      </div>
+                      <textarea id="wf-okr-editor" class="input mono" rows="6" style="width:100%;font-size:11px;" placeholder="粘贴 OKR TOML 或 JSON（必须包含 counter_metrics 反指标）"></textarea>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="wf-tab-reports" class="wf-tab-pane" style="display:none;">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+                    <select id="wf-report-cadence" class="input input-xs">
+                      <option value="weekly">周报 (weekly)</option>
+                      <option value="daily">日报 (daily)</option>
+                    </select>
+                    <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
+                      <input id="wf-report-narrative" type="checkbox" /> 含外部大脑 Narrative Prompt
+                    </label>
+                    <button id="btn-wf-report-generate" class="btn btn-primary btn-xs">📸 生成并保存快照</button>
+                    <button id="btn-wf-report-md" class="btn btn-ghost btn-xs">查看 Markdown</button>
+                    <button id="btn-wf-report-html" class="btn btn-ghost btn-xs">打开 HTML 打印版</button>
+                  </div>
+                  <div class="panel-grid-2">
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">分级风险雷达</div>
+                      <div id="workforce-risks-box"></div>
+                    </div>
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">历史快照列表</div>
+                      <div id="workforce-history-box" style="max-height:160px;overflow:auto;"></div>
+                    </div>
+                  </div>
+                  <div id="workforce-report-box" class="mt-8"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 

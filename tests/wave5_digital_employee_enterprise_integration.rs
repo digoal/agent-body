@@ -6,7 +6,7 @@
 //! 5. Task Claim TTL / `renew_with_ttl` / `reap_expired`
 //! 6. Cross-Agent Delegation (`issue` / `check` / `revoke` / `list`)
 //! 7. In-flight idempotency (`idempotency_guard`)
-//! 8. `FEATURE_CATALOG` == 23 与 #19~#23 确定性评估
+//! 8. `FEATURE_CATALOG` == 24 与 #19~#24 确定性评估
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -227,7 +227,7 @@ fn wave5_task_ttl_delegation_and_idempotency() {
 #[test]
 fn wave5_feature_catalog_22_and_evaluators() {
     let (_td, storage) = open_temp_storage();
-    assert_eq!(FEATURE_CATALOG.len(), 23);
+    assert_eq!(FEATURE_CATALOG.len(), 24);
     let ids: Vec<&str> = FEATURE_CATALOG.iter().map(|c| c.id).collect();
     for expected in [
         "temporal_policy_guard",
@@ -238,5 +238,5 @@ fn wave5_feature_catalog_22_and_evaluators() {
         assert!(ids.contains(&expected), "missing feature id: {expected}");
     }
     let report = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(report.feature_scorecards.len(), 23);
+    assert_eq!(report.feature_scorecards.len(), 24);
 }

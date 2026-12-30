@@ -459,6 +459,15 @@ pub(crate) fn enforce_http_policy_with_policy(
         (Method::Post, "/api/v1/ecosystem/check-create") => {
             actions.push(("artifact_check_create", pick_str(&["name", "path", "target"])));
         }
+        (Method::Post, "/api/v1/body/employees") => {
+            actions.push((
+                "emp_register",
+                pick_str(&["target", "path", "tenant", "role_family", "display_name"]),
+            ));
+        }
+        (Method::Post, "/api/v1/body/employees/fleet/sweep") => {
+            actions.push(("emp_report_sweep", pick_str(&["target", "path", "tenant"])));
+        }
         (Method::Post, "/api/v1/scan-policies") => {
             actions.push((
                 "scan_policy_upsert",
@@ -512,6 +521,28 @@ pub(crate) fn enforce_http_policy_with_policy(
                     .map(|s| s.into_owned())
                     .unwrap_or_else(|_| role_id.to_string());
                 actions.push(("role_graph_curate", Some(decoded)));
+            } else if let Some((action, emp_id)) = [
+                ("/bind-brain", "emp_bind_brain"),
+                ("/switch-role", "emp_switch_role"),
+                ("/lifecycle", "emp_lifecycle"),
+                ("/bind-alias", "emp_bind_alias"),
+                ("/okr/checkin", "emp_okr_checkin"),
+                ("/okr", "emp_okr_set"),
+                ("/hitl-propose", "emp_hitl_propose"),
+                ("/reports", "emp_report_generate"),
+            ]
+            .into_iter()
+            .find_map(|(suffix, act)| {
+                extract_single_segment(path, "/api/v1/body/employees/", suffix)
+                    .map(|seg| (act, seg))
+            }) {
+                let decoded = urlencoding::decode(emp_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| emp_id.to_string());
+                let tgt = pick_str(&["target", "path"])
+                    .filter(|v| crate::body::AutonomyEnvelope::is_forbidden_target(v).is_some())
+                    .or(Some(decoded));
+                actions.push((action, tgt));
             } else if let Some(mem_id) =
                 extract_single_segment(path, "/api/v1/memories/", "/restore")
             {
@@ -703,6 +734,10 @@ mod tests {
             (Method::Post, "/api/v1/mesh/locks/release", serde_json::json!({"resource_id": "/etc/shadow"})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/etc/shadow"})),
             (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/body/employees", serde_json::json!({"target": "/etc/shadow", "tenant": "acme", "role_family": "dba", "display_name": "x"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/lifecycle", serde_json::json!({"target": "/etc/shadow", "reason": "probe"})),
+            (Method::Post, "/api/v1/body/employees/fleet/sweep", serde_json::json!({"target": "/etc/shadow", "cadence": "daily"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/hitl-propose", serde_json::json!({"target": "/etc/shadow"})),
         ];
         for (method, path, body) in &l3_routes {
             let req = make_req(method.clone(), path, body.clone());

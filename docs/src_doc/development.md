@@ -49,7 +49,10 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 41 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测与盲区飞轮套件
+├── tests/                   # 44 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与 RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理套件
+│   ├── digital_employee_identity_and_ops_integration.rs # RFC 32 M1 数字员工 DEID 身份、生命周期 FSM、换脑不断账、OKR 强制反指标一票否决、零 Token 日报/周报与 XSS 防护回归
+│   ├── digital_employee_m2_workforce_webui.rs # RFC 32 M2 数字员工 REST 端点全生命周期、鉴权与 XSS 转义、FEATURE_CATALOG #24 digital_employee_ops 回归
+│   ├── digital_employee_m3_fleet_and_governance.rs # RFC 32 M3 舰队聚合、安全优先排序、跨脑 A/B 对比、HTML XSS 转义、HITL 提案无静默改态、定时报告幂等巡检与 FEATURE_CATALOG #24 回归
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── fde_role_pack_integration.rs # RFC 31 M1 FDE 岗位包 5 文件契约、安全门禁、策略耦合五路召回、沙盒考卷与工牌渲染回归
 │   ├── fde_role_pack_m2_studio_and_stress.rs # RFC 31 M2 多角色热切换、属性图 supersedes 纠偏、Web 鉴权/XSS 报告、CLI 往返与 60 文件企业语料压测

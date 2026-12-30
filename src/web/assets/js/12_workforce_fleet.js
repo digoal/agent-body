@@ -1,0 +1,180 @@
+/* ─── RFC 32 M3: 数字员工团队治理驾驶舱 (Fleet Rollup / Leaderboard / Brain A/B / Sweep) ─── */
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("btn-wf-fleet-refresh")?.addEventListener("click", loadWorkforceFleet);
+  document.getElementById("btn-wf-sweep-dry")?.addEventListener("click", () => runWorkforceSweep(false));
+  document.getElementById("btn-wf-sweep-apply")?.addEventListener("click", () => runWorkforceSweep(true));
+  document.getElementById("btn-wf-fleet-md")?.addEventListener("click", previewWorkforceFleetMd);
+  document.getElementById("btn-wf-fleet-html")?.addEventListener("click", openWorkforceFleetHtml);
+});
+
+function wfFleetToast(msg, isErr) {
+  if (typeof showToast === "function") showToast(msg, Boolean(isErr));
+}
+
+function renderWorkforceLeaderboardSvg(rows) {
+  const list = Array.isArray(rows) ? rows.slice(0, 10) : [];
+  if (!list.length) {
+    return `<svg viewBox="0 0 420 90" width="100%" role="img" aria-label="团队绩效排行榜空态"><rect x="0" y="0" width="420" height="90" rx="8" fill="#f8fafc" stroke="#e2e8f0"/><text x="210" y="50" font-size="12" fill="#64748b" text-anchor="middle">暂无团队员工排行数据</text></svg>`;
+  }
+  const rowH = 26;
+  const topPad = 14;
+  const botPad = 24;
+  const h = topPad + list.length * rowH + botPad;
+  const w = 420;
+  const labelW = 132;
+  const barMaxW = 205;
+
+  const bars = list.map((r, i) => {
+    const y = topPad + i * rowH;
+    const score = Math.max(0, Math.min(100, Number(r.overall_score || 0)));
+    const bw = Math.max(2, (score / 100) * barMaxW);
+    const fill = r.veto_flagged ? "#dc2626" : (score >= 80 ? "#0f766e" : (score >= 55 ? "#d97706" : "#64748b"));
+    const nameRaw = String(r.display_name || r.badge || r.deid);
+    const nameShort = nameRaw.length > 12 ? `${nameRaw.slice(0, 11)}…` : nameRaw;
+    const tag = r.veto_flagged ? " VETO" : "";
+    return `
+      <text x="8" y="${y + 15}" font-size="10.5" fill="#0f172a">#${esc(r.rank)} ${esc(nameShort)}</text>
+      <rect x="${labelW}" y="${y + 5}" width="${barMaxW}" height="12" rx="4" fill="#e2e8f0"/>
+      <rect x="${labelW}" y="${y + 5}" width="${bw.toFixed(1)}" height="12" rx="4" fill="${fill}"/>
+      <text x="${labelW + barMaxW + 8}" y="${y + 15}" font-size="10.5" font-weight="600" fill="${fill}">${score.toFixed(1)}${esc(tag)}</text>
+    `;
+  }).join("");
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="安全优先绩效排行榜">
+    <rect x="0" y="0" width="${w}" height="${h}" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    ${bars}
+    <text x="8" y="${h - 7}" font-size="9.5" fill="#64748b">排序规则：反指标/红线安全优先（VETO 强制沉底） · 零外部依赖内联 SVG</text>
+  </svg>`;
+}
+
+async function loadWorkforceFleet() {
+  const kpiBar = document.getElementById("workforce-fleet-kpis");
+  const svgBox = document.getElementById("workforce-leaderboard-svg");
+  const listBox = document.getElementById("workforce-leaderboard-list");
+  const brainBox = document.getElementById("workforce-brain-compare");
+  const roleBox = document.getElementById("workforce-role-rollup");
+  if (!kpiBar && !svgBox) return;
+
+  try {
+    const lcFilter = document.getElementById("workforce-lifecycle-filter")?.value || "";
+    const qs = lcFilter ? `?lifecycle=${encodeURIComponent(lcFilter)}` : "";
+    const data = await apiGet(`/api/v1/body/employees/fleet${qs}`);
+    const t = data.totals || {};
+    const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+    const brains = Array.isArray(data.by_brain) ? data.by_brain : [];
+    const roles = Array.isArray(data.by_role_family) ? data.by_role_family : [];
+
+    if (kpiBar) {
+      kpiBar.innerHTML = [
+        { k: "纳管员工", v: t.employee_count ?? 0, sub: `active=${t.active_count ?? 0} · pip=${t.pip_restricted_count ?? 0}` },
+        { k: "平均总分", v: Number(t.avg_overall_score || 0).toFixed(1), sub: `sha=${String(data.body_sha256 || "").slice(0, 8)}` },
+        { k: "闭环工单", v: t.total_closed_tickets ?? 0, sub: `省Token=${t.total_est_tokens_saved ?? 0}` },
+        { k: "红线 / 否决", v: `${t.total_redline_breaches ?? 0} / ${t.veto_count ?? 0}`, sub: (t.veto_count ?? 0) > 0 ? "需人工 HITL 复核" : "全员护栏正常" },
+      ].map((c) => `
+        <div class="card" style="padding:7px 9px;">
+          <div class="muted-text" style="font-size:11px;">${esc(c.k)}</div>
+          <div style="font-size:17px;font-weight:700;">${esc(c.v)}</div>
+          <div class="muted-text mono" style="font-size:10px;">${esc(c.sub)}</div>
+        </div>
+      `).join("");
+    }
+
+    if (svgBox) svgBox.innerHTML = renderWorkforceLeaderboardSvg(rows);
+
+    if (listBox) {
+      listBox.innerHTML = rows.length
+        ? rows.map((r) => `
+            <div class="list-item wf-lb-row" data-deid="${esc(r.deid)}" style="cursor:pointer;padding:6px 8px;">
+              <div class="item-top" style="gap:6px;flex-wrap:wrap;">
+                <span><strong>#${esc(r.rank)} ${esc(r.display_name)}</strong> <span class="badge mono">${esc(r.badge)}</span></span>
+                <span class="badge ${r.veto_flagged ? "badge-err" : "badge-ok"}">${Number(r.overall_score || 0).toFixed(1)}${r.veto_flagged ? " · VETO" : ""}</span>
+              </div>
+              <div class="muted-text mono" style="font-size:10px;margin-top:2px;">
+                brain=${esc(r.brain_ref)} · role=${esc(r.role_family)} · tickets=${esc(r.closed_tickets)} · redlines=${esc(r.redline_breaches)}
+              </div>
+            </div>
+          `).join("")
+        : `<div class="empty">暂无排行员工</div>`;
+      listBox.querySelectorAll(".wf-lb-row").forEach((el) => {
+        el.addEventListener("click", () => {
+          const deid = el.getAttribute("data-deid") || "";
+          if (deid && typeof selectWorkforceEmployee === "function") selectWorkforceEmployee(deid);
+        });
+      });
+    }
+
+    if (brainBox) {
+      brainBox.innerHTML = brains.length
+        ? `<table style="width:100%;border-collapse:collapse;font-size:11px;">
+            <thead><tr style="text-align:left;border-bottom:1px solid var(--border);"><th>大脑</th><th>人数</th><th>均分</th><th>工单</th><th>红线</th><th>否决</th></tr></thead>
+            <tbody>${brains.map((b) => `
+              <tr style="border-bottom:1px solid var(--border);">
+                <td class="mono">${esc(b.brain_ref)}</td>
+                <td>${esc(b.employee_count)}</td>
+                <td>${Number(b.avg_overall_score || 0).toFixed(1)}</td>
+                <td>${esc(b.total_closed_tickets)}</td>
+                <td>${esc(b.total_redline_breaches)}</td>
+                <td>${esc(b.veto_count)}</td>
+              </tr>`).join("")}</tbody>
+          </table>`
+        : `<div class="empty">暂无跨大脑对比数据</div>`;
+    }
+
+    if (roleBox) {
+      roleBox.innerHTML = roles.length
+        ? `<table style="width:100%;border-collapse:collapse;font-size:11px;">
+            <thead><tr style="text-align:left;border-bottom:1px solid var(--border);"><th>岗位族</th><th>人数</th><th>均分</th><th>工单</th><th>红线</th><th>省Token</th></tr></thead>
+            <tbody>${roles.map((rf) => `
+              <tr style="border-bottom:1px solid var(--border);">
+                <td class="mono">${esc(rf.role_family)}</td>
+                <td>${esc(rf.employee_count)}</td>
+                <td>${Number(rf.avg_overall_score || 0).toFixed(1)}</td>
+                <td>${esc(rf.total_closed_tickets)}</td>
+                <td>${esc(rf.total_redline_breaches)}</td>
+                <td>${esc(rf.total_est_tokens_saved)}</td>
+              </tr>`).join("")}</tbody>
+          </table>`
+        : `<div class="empty">暂无岗位族汇总数据</div>`;
+    }
+  } catch (err) {
+    if (svgBox) svgBox.innerHTML = `<div class="empty">加载团队汇总失败: ${esc(err.message || err)}</div>`;
+  }
+}
+
+async function runWorkforceSweep(apply) {
+  const box = document.getElementById("workforce-sweep-box");
+  const cadence = document.getElementById("wf-report-cadence")?.value || "daily";
+  try {
+    const res = await apiPost("/api/v1/body/employees/fleet/sweep", {
+      cadence,
+      max_per_sweep: 10,
+      apply: Boolean(apply),
+    });
+    if (box) {
+      const label = res.dry_run ? "DRY-RUN 预览" : "APPLIED 已落盘";
+      box.innerHTML = `<div class="list-item" style="padding:6px 8px;margin-top:6px;">
+        <div class="item-top"><span class="badge ${res.dry_run ? "badge-warn" : "badge-ok"}">${esc(label)} · ${esc(res.cadence)}</span>
+          <span class="mono" style="font-size:11px;">scanned=${esc(res.scanned)} due=${esc(res.due)} generated=${esc(res.generated)} fresh=${esc(res.skipped_fresh)} deferred=${esc(res.deferred_batch_cap)}</span>
+        </div>
+      </div>`;
+    }
+    wfFleetToast(apply ? `已生成 ${res.generated} 份到期快照` : `预览完成：${res.due} 份待生成`);
+  } catch (err) {
+    wfFleetToast(`清扫失败: ${err.message || err}`, true);
+  }
+}
+
+async function previewWorkforceFleetMd() {
+  const box = document.getElementById("workforce-sweep-box");
+  if (!box) return;
+  try {
+    const rep = await apiGet("/api/v1/body/employees/fleet/export?format=markdown");
+    box.innerHTML = `<pre class="md-pre" style="max-height:220px;overflow:auto;margin-top:6px;">${esc(rep.content || "")}</pre>`;
+  } catch (err) {
+    box.innerHTML = `<div class="empty">导出团队 Markdown 失败: ${esc(err.message || err)}</div>`;
+  }
+}
+
+function openWorkforceFleetHtml() {
+  window.open("/api/v1/body/employees/fleet/export?format=html", "_blank", "noopener");
+}

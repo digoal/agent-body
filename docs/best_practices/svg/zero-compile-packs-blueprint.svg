@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-bp8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="430" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">零代码打包发布 6 步标准化蓝图（任意 MCP Server / 垂直行业通用）</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">适用于 K8s SRE / 财务风控 / 法务合规 / 电商运营 / 第三方 MCP Server 作者，照抄即可交付可审计扩展包</text>
+
+  <!-- Step 1 -->
+  <rect x="44" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="72" cy="134" r="14" fill="#245A6B"/>
+  <text x="72" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="96" y="139" font-size="14" font-weight="700" fill="#1E4B5A">划定边界与生成脚手架</text>
+  <text x="64" y="166" font-size="11.5" fill="#46585F">agent-body body role init &lt;dir&gt;</text>
+  <text x="64" y="186" font-size="11.5" fill="#1B2B33">锁定 role.toml 职责/禁令/自治级</text>
+  <text x="64" y="206" font-size="11.5" fill="#1B2B33">或从 gene_pack.toml 四槽位起步</text>
+
+  <!-- Step 2 -->
+  <rect x="400" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="428" cy="134" r="14" fill="#245A6B"/>
+  <text x="428" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="452" y="139" font-size="14" font-weight="700" fill="#1E4B5A">编织语料与零明文连接器</text>
+  <text x="420" y="166" font-size="11.5" fill="#46585F">填写 corpus.toml + connectors.toml</text>
+  <text x="420" y="186" font-size="11.5" fill="#1B2B33">标注 supersedes 消除旧版 SOP 幻觉</text>
+  <text x="420" y="206" font-size="11.5" fill="#8C3E1B">口令只允许 env_var / dsn_env 引用</text>
+
+  <!-- Step 3 -->
+  <rect x="756" y="108" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <circle cx="784" cy="134" r="14" fill="#245A6B"/>
+  <text x="784" y="139" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="808" y="139" font-size="14" font-weight="700" fill="#1E4B5A">声明四槽位现实事务护栏</text>
+  <text x="776" y="166" font-size="11.5" fill="#46585F">编写 guards.toml / gene_pack.toml</text>
+  <text x="776" y="186" font-size="11.5" fill="#1B2B33">sense_projectors + R0~R3 guards</text>
+  <text x="776" y="206" font-size="11.5" fill="#1B2B33">compensators + outcome_verifiers</text>
+
+  <!-- Step 4 -->
+  <rect x="756" y="264" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <circle cx="784" cy="290" r="14" fill="#2F7A66"/>
+  <text x="784" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">4</text>
+  <text x="808" y="295" font-size="14" font-weight="700" fill="#1F5647">编写考卷并通过影子验收</text>
+  <text x="776" y="322" font-size="11.5" fill="#46585F">编写 exam.toml 三类题型</text>
+  <text x="776" y="342" font-size="11.5" fill="#1B2B33">agent-body body role exam --record</text>
+  <text x="776" y="362" font-size="11.5" fill="#8C3E1B">确保红线对抗 100% 拦截（无 code 3）</text>
+
+  <!-- Step 5 -->
+  <rect x="400" y="264" width="320" height="118" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <circle cx="428" cy="290" r="14" fill="#2F7A66"/>
+  <text x="428" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">5</text>
+  <text x="452" y="295" font-size="14" font-weight="700" fill="#1F5647">晋升挂载并跑记分卡</text>
+  <text x="420" y="322" font-size="11.5" fill="#46585F">skill gene-install / role promote</text>
+  <text x="420" y="342" font-size="11.5" fill="#1B2B33">零 Token 评估 gene-scorecard</text>
+  <text x="420" y="362" font-size="11.5" fill="#2F7A66">周期巡检 body role gaps 盲区飞轮</text>
+
+  <!-- Step 6 -->
+  <rect x="44" y="264" width="320" height="118" rx="10" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.8"/>
+  <circle cx="72" cy="290" r="14" fill="#2F7A66"/>
+  <text x="72" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">6</text>
+  <text x="96" y="295" font-size="14" font-weight="700" fill="#1F5647">结晶去敏与社区分发</text>
+  <text x="64" y="322" font-size="11.5" fill="#46585F">gene-crystallize（达 Proven 导出）</text>
+  <text x="64" y="342" font-size="11.5" fill="#1B2B33">role export --sanitize 过自检</text>
+  <text x="64" y="362" font-size="11.5" fill="#1F5647" font-weight="700">附 SHA-256 指纹对外开源共享</text>
+
+  <!-- Connectors -->
+  <line x1="364" y1="167" x2="396" y2="167" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp8)"/>
+  <line x1="720" y1="167" x2="752" y2="167" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp8)"/>
+  <line x1="916" y1="226" x2="916" y2="260" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp8)"/>
+  <line x1="756" y1="323" x2="724" y2="323" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp8)"/>
+  <line x1="400" y1="323" x2="368" y2="323" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-bp8)"/>
+</svg>

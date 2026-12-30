@@ -657,6 +657,64 @@ def run_browser_checks(
             errors.append("GET /api/v1/body/roles 或 /gaps 响应契约异常")
         print("  ✅ [14/14] FDE 岗位交付台 + 盲区飞轮面板（#fde-roles-list / #fde-gaps-box）与 REST 契约 200 OK 正常")
 
+        # [15/15] RFC 32 M2: Digital Employee Workforce panel + pure SVG radar & trend charts
+        page.wait_for_selector("#workforce-studio-card", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-emp-list", state="visible", timeout=10000)
+        wf_ok = page.evaluate(
+            """async () => {
+                const reg = await apiPost('/api/v1/body/employees', {
+                    tenant: 'e2e',
+                    role_family: 'dba',
+                    seq: '001',
+                    display_name: 'E2E 数字员工',
+                    brain_ref: 'claude:sonnet-4'
+                });
+                const deid = reg && reg.deid;
+                if (!deid) return { ok: false, reason: 'missing deid' };
+                await loadBodyWorkforce();
+                await selectWorkforceEmployee(deid);
+                const kpi = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/kpi`);
+                const risks = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/risks`);
+                return {
+                    ok: Boolean(kpi && kpi.kpi && typeof kpi.kpi.overall_score === 'number' && risks && Array.isArray(risks.risks)),
+                    deid
+                };
+            }"""
+        )
+        if not wf_ok.get("ok"):
+            errors.append(f"Workforce REST API 契约异常: {wf_ok}")
+        page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
+        page.wait_for_selector("#workforce-radar-svg svg", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-trend-svg svg", state="visible", timeout=10000)
+        print("  ✅ [15/15] 数字员工花名册与绩效运营台（#workforce-studio-card + 纯 SVG 雷达/趋势图）正常")
+
+        # [16/16] RFC 32 M3: Fleet rollup cockpit, safety-first SVG leaderboard & dry-run sweep
+        page.wait_for_selector("#workforce-fleet-panel", state="visible", timeout=10000)
+        fleet_ok = page.evaluate(
+            """async () => {
+                await loadWorkforceFleet();
+                const fleet = await apiGet('/api/v1/body/employees/fleet');
+                const sweep = await apiPost('/api/v1/body/employees/fleet/sweep', {
+                    cadence: 'daily',
+                    max_per_sweep: 5,
+                    dry_run: true
+                });
+                return {
+                    ok: Boolean(
+                        fleet && fleet.totals && Array.isArray(fleet.leaderboard) &&
+                        Array.isArray(fleet.by_brain) &&
+                        sweep && sweep.dry_run === true && typeof sweep.scanned === 'number'
+                    ),
+                    employees: fleet && fleet.totals ? fleet.totals.employee_count : 0,
+                    due: sweep ? sweep.due : -1
+                };
+            }"""
+        )
+        if not fleet_ok.get("ok"):
+            errors.append(f"Workforce Fleet REST API 契约异常: {fleet_ok}")
+        page.wait_for_selector("#workforce-leaderboard-svg svg", state="visible", timeout=10000)
+        print("  ✅ [16/16] 数字员工团队治理驾驶舱（#workforce-fleet-panel + 纯 SVG 排行榜 + dry-run 清扫）正常")
+
         browser.close()
 
     if console_errors:

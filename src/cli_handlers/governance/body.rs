@@ -682,6 +682,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
         BodyCommands::Role { action } => {
             super::body_role::handle_body_role(action, cfg, &storage)?;
         }
+        BodyCommands::Emp { action } => {
+            super::body_emp::handle_body_emp(*action, cfg, &storage)?;
+        }
         other => {
             if let Some(rem) = super::body_guardrails::try_handle_body_guardrails(other, cfg, &storage)? {
                 if let Some(rem2) = super::body_enterprise::try_handle_body_enterprise(rem, cfg, &storage)? {

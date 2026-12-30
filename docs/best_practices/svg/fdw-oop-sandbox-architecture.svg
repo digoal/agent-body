@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 490" width="1120" height="490" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F7A66"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8C3E1B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="490" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="46" font-size="22" font-weight="700" fill="#1B2B33">轨 B 进程外 FDW 沙盒架构全景（contrib/fdw_cmdb_ticket）</text>
+  <text x="44" y="71" font-size="13.5" fill="#46585F">零 Rust 编译门槛接入外部系统：微内核只认 FdwRoutine + JSON-RPC 2.0 线协议，安全边界下沉到进程隔离沙盒</text>
+
+  <!-- Column 1: Agent Body Microkernel -->
+  <rect x="44" y="96" width="320" height="310" rx="12" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.8"/>
+  <rect x="44" y="96" width="320" height="38" rx="12" fill="#245A6B"/>
+  <rect x="44" y="120" width="320" height="14" fill="#245A6B"/>
+  <text x="64" y="121" font-size="14" font-weight="700" fill="#FFFFFF">Agent Body 微内核 (Rust)</text>
+
+  <rect x="64" y="150" width="280" height="58" rx="8" fill="#F3F7F8" stroke="#BDD0D6" stroke-width="1.2"/>
+  <text x="80" y="173" font-size="12.5" font-weight="700" fill="#1E4B5A">HTTP / CLI 入口与目录调度</text>
+  <text x="80" y="193" font-size="11.2" fill="#46585F">POST /api/v1/aiops/evidence-pack</text>
+
+  <rect x="64" y="220" width="280" height="66" rx="8" fill="#F3F7F8" stroke="#BDD0D6" stroke-width="1.2"/>
+  <text x="80" y="243" font-size="12.5" font-weight="700" fill="#1E4B5A">OutOfProcessFdwAdapter</text>
+  <text x="80" y="261" font-size="11.2" fill="#46585F">实现 FdwRoutine (fdw:cmdb_ticket)</text>
+  <text x="80" y="277" font-size="10.8" fill="#46585F">explain_source · begin_scan · poll_drift</text>
+
+  <rect x="64" y="298" width="280" height="90" rx="8" fill="#EFF7F4" stroke="#9AC4B6" stroke-width="1.2"/>
+  <text x="80" y="320" font-size="12.5" font-weight="700" fill="#1F5647">入库前四道防线 &amp; 证据账本</text>
+  <text x="80" y="339" font-size="11" fill="#1B2B33">1. sanitize_prompt_injection (去零宽/标签)</text>
+  <text x="80" y="356" font-size="11" fill="#1B2B33">2. TupleRedactHook (入站敏感脱敏/阻断)</text>
+  <text x="80" y="373" font-size="11" fill="#1B2B33">3. RLS 过滤 + SHA-256 指纹 + TableAm</text>
+
+  <!-- Column 2: Process Isolation & Protocol Boundary -->
+  <rect x="404" y="96" width="312" height="310" rx="12" fill="#FFFFFF" stroke="#8C3E1B" stroke-width="1.8" stroke-dasharray="6,4"/>
+  <rect x="404" y="96" width="312" height="38" rx="12" fill="#8C3E1B"/>
+  <rect x="404" y="120" width="312" height="14" fill="#8C3E1B"/>
+  <text x="424" y="121" font-size="14" font-weight="700" fill="#FFFFFF">进程沙盒隔离带 (oop_sandbox.rs)</text>
+
+  <rect x="424" y="150" width="272" height="62" rx="8" fill="#FDF4F0" stroke="#DFB4A0" stroke-width="1.2"/>
+  <text x="440" y="172" font-size="12.2" font-weight="700" fill="#8C3E1B">env_clear() 最小环境白名单</text>
+  <text x="440" y="191" font-size="11" fill="#1B2B33">默认仅透传: PATH · LANG · TZ</text>
+  <text x="440" y="206" font-size="10.6" fill="#46585F">stderr → Stdio::null() 防日志污染</text>
+
+  <rect x="424" y="224" width="272" height="72" rx="8" fill="#F3F7F8" stroke="#BDD0D6" stroke-width="1.2"/>
+  <text x="440" y="246" font-size="12.2" font-weight="700" fill="#1E4B5A">JSON-RPC 2.0 线协议通道</text>
+  <text x="440" y="265" font-size="11" fill="#1B2B33">stdio_jsonrpc (当前默认，单请求子进程)</text>
+  <text x="440" y="282" font-size="11" fill="#46585F">unix_socket (可选，支持长驻常驻服务)</text>
+
+  <rect x="424" y="308" width="272" height="80" rx="8" fill="#FDF4F0" stroke="#DFB4A0" stroke-width="1.2"/>
+  <text x="440" y="330" font-size="12.2" font-weight="700" fill="#8C3E1B">有界读 + 超时强杀 + Fail-Closed</text>
+  <text x="440" y="349" font-size="11" fill="#1B2B33">max_output_bytes: 262,144 B (256 KiB)</text>
+  <text x="440" y="366" font-size="11" fill="#1B2B33">超时 child.kill() + wait() 防僵尸进程</text>
+  <text x="440" y="381" font-size="10.6" fill="#46585F">非零退出 / 孙进程挂住 FD 一律报错</text>
+
+  <!-- Column 3: Polyglot Track-B Worker & External Systems -->
+  <rect x="756" y="96" width="320" height="310" rx="12" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.8"/>
+  <rect x="756" y="96" width="320" height="38" rx="12" fill="#2F7A66"/>
+  <rect x="756" y="120" width="320" height="14" fill="#2F7A66"/>
+  <text x="776" y="121" font-size="14" font-weight="700" fill="#FFFFFF">任意语言适配器 (零 Rust 门槛)</text>
+
+  <rect x="776" y="150" width="280" height="110" rx="8" fill="#EFF7F4" stroke="#9AC4B6" stroke-width="1.2"/>
+  <text x="792" y="173" font-size="12.5" font-weight="700" fill="#1F5647">cmdb_ticket_fdw.py (样板实现)</text>
+  <text x="792" y="193" font-size="11.2" fill="#1B2B33">• ext.handshake (握手探测)</text>
+  <text x="792" y="211" font-size="11.2" fill="#1B2B33">• fdw.explain_source (源健康检查)</text>
+  <text x="792" y="229" font-size="11.2" fill="#1B2B33">• fdw.scan (只读拉取 CI / 工单)</text>
+  <text x="792" y="247" font-size="11.2" fill="#1B2B33">• fdw.poll_drift (增量游标拉取)</text>
+
+  <rect x="776" y="274" width="280" height="114" rx="8" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.2"/>
+  <text x="792" y="297" font-size="12.5" font-weight="700" fill="#1B2B33">可无缝替换为任意业务生态</text>
+  <text x="792" y="317" font-size="11.2" fill="#46585F">Python / Go / Node.js / Shell 均可</text>
+  <text x="792" y="338" font-size="11.2" fill="#1B2B33">CMDB · Jira · ServiceNow · 变更系统</text>
+  <text x="792" y="357" font-size="11.2" fill="#1B2B33">飞书 · 钉钉 · 企业微信 · 内部 REST</text>
+  <text x="792" y="376" font-size="10.8" fill="#2F7A66">仅允许 L0_OBSERVE 只读契约</text>
+
+  <!-- Arrows -->
+  <line x1="364" y1="250" x2="400" y2="250" stroke="#245A6B" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <line x1="716" y1="250" x2="752" y2="250" stroke="#2F7A66" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <line x1="752" y1="276" x2="716" y2="276" stroke="#2F7A6B" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <line x1="400" y1="340" x2="364" y2="340" stroke="#8C3E1B" stroke-width="2.2" marker-end="url(#arr-rust)"/>
+
+  <!-- Bottom note strip -->
+  <rect x="44" y="424" width="1032" height="44" rx="8" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.2"/>
+  <text x="64" y="451" font-size="12" fill="#46585F">
+    <tspan font-weight="700" fill="#1E4B5A">权限边界铁律 (body-protocol validate_out_of_process)：</tspan>
+    仅允许 L0_OBSERVE + FdwRoutine + 异步 emit_audit Hook；严禁挂载同步 ProcRoutine、BgWorkerRoutine 及 client_auth 安全 Hook。
+  </text>
+</svg>

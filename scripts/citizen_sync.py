@@ -886,6 +886,7 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "saga_lifecycle",
         "delegation_contract",
         "fde_role_pack",
+        "digital_employee_ops",
     )
     if not scorecard_p.exists():
         checks["CC-9_feature_scorecard_coverage"].append(

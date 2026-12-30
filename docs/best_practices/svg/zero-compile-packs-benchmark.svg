@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <rect width="1120" height="520" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="46" font-size="22" font-weight="700" fill="#1B2B33">本机实测数据看板（debug 模式 · 零编造实证）</text>
+  <text x="44" y="72" font-size="13" fill="#46585F">宿主机：8 vCPU · 15 GiB RAM · Linux 6.12.107+deb13-amd64 ｜ 隔离目录：/tmp/ab_bp08_demo（测完已清理）</text>
+
+  <!-- KPI Cards Row -->
+  <rect x="44" y="94" width="242" height="86" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <text x="64" y="122" font-size="12" fill="#46585F">4 大集成回归套件</text>
+  <text x="64" y="156" font-size="28" font-weight="700" fill="#2F7A66">23 / 23</text>
+  <text x="172" y="156" font-size="12" fill="#46585F">全绿 · 7.93s</text>
+
+  <rect x="308" y="94" width="242" height="86" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <text x="328" y="122" font-size="12" fill="#46585F">gene-validate 静态校验</text>
+  <text x="328" y="156" font-size="28" font-weight="700" fill="#1E4B5A">32.4 ms</text>
+  <text x="448" y="156" font-size="11.5" fill="#46585F">SHA-256 指纹</text>
+
+  <rect x="572" y="94" width="242" height="86" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <text x="592" y="122" font-size="12" fill="#46585F">pg-dba-fde 考卷通过率</text>
+  <text x="592" y="156" font-size="28" font-weight="700" fill="#1E4B5A">100%</text>
+  <text x="678" y="156" font-size="11.5" fill="#46585F">P95=42.9 ms</text>
+
+  <rect x="836" y="94" width="240" height="86" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <text x="856" y="122" font-size="12" fill="#46585F">export --sanitize 自检</text>
+  <text x="856" y="156" font-size="24" font-weight="700" fill="#2F7A66">2 / 2 通过</text>
+  <text x="856" y="172" font-size="10.8" fill="#2F7A66">Fail-Closed 加固后零残留</text>
+
+  <!-- Left Chart: CLI Command Latency (ms) -->
+  <rect x="44" y="204" width="594" height="284" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.4"/>
+  <text x="64" y="232" font-size="14.5" font-weight="700" fill="#1E4B5A">CLI 全链路子命令端到端耗时（debug，单位 ms）</text>
+
+  <!-- Bars: max scale 260ms -> width 310px -->
+  <text x="64" y="266" font-size="11.5" fill="#1B2B33">skill gene-validate</text>
+  <rect x="242" y="254" width="38.6" height="16" rx="3" fill="#245A6B"/>
+  <text x="288" y="266" font-size="11" fill="#46585F">32.4 ms</text>
+
+  <text x="64" y="294" font-size="11.5" fill="#1B2B33">body role list / gaps</text>
+  <rect x="242" y="282" width="41.2" height="16" rx="3" fill="#245A6B"/>
+  <text x="291" y="294" font-size="11" fill="#46585F">34.6 ms</text>
+
+  <text x="64" y="322" font-size="11.5" fill="#1B2B33">body role switch</text>
+  <rect x="242" y="310" width="42.5" height="16" rx="3" fill="#2F7A66"/>
+  <text x="292" y="322" font-size="11" fill="#46585F">35.7 ms</text>
+
+  <text x="64" y="350" font-size="11.5" fill="#1B2B33">skill gene-scorecard</text>
+  <rect x="242" y="338" width="64.4" height="16" rx="3" fill="#245A6B"/>
+  <text x="314" y="350" font-size="11" fill="#46585F">54.0 ms</text>
+
+  <text x="64" y="378" font-size="11.5" fill="#1B2B33">pg-dba-fde promote</text>
+  <rect x="242" y="366" width="65.7" height="16" rx="3" fill="#2F7A66"/>
+  <text x="315" y="378" font-size="11" fill="#46585F">55.1 ms</text>
+
+  <text x="64" y="406" font-size="11.5" fill="#1B2B33">finops / pg-dba recall</text>
+  <rect x="242" y="394" width="83.3" height="16" rx="3" fill="#245A6B"/>
+  <text x="333" y="406" font-size="11" fill="#46585F">63.1 / 69.9 ms</text>
+
+  <text x="64" y="434" font-size="11.5" fill="#1B2B33">pg-dba-fde ingest</text>
+  <rect x="242" y="422" width="113.8" height="16" rx="3" fill="#2F7A66"/>
+  <text x="364" y="434" font-size="11" fill="#46585F">95.5 ms (20 节点/31 边)</text>
+
+  <text x="64" y="462" font-size="11.5" fill="#1B2B33">finops / pg-dba exam</text>
+  <rect x="242" y="450" width="287.7" height="16" rx="3" fill="#8C3E1B"/>
+  <text x="537" y="462" font-size="11" fill="#8C3E1B">136.7 / 241.3 ms</text>
+
+  <!-- Right Panel: 4 Cargo Test Suites -->
+  <rect x="658" y="204" width="418" height="284" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.4"/>
+  <text x="678" y="232" font-size="14.5" font-weight="700" fill="#1E4B5A">cargo test --locked 集成回归（4 套件）</text>
+
+  <rect x="678" y="252" width="378" height="46" rx="6" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="692" y="272" font-size="11.5" font-weight="700" fill="#1F5647">gene_pack_reality_algebra_integration</text>
+  <text x="692" y="289" font-size="11" fill="#46585F">4 passed · 0 failed · 2.00s</text>
+
+  <rect x="678" y="308" width="378" height="46" rx="6" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="692" y="328" font-size="11.5" font-weight="700" fill="#1F5647">fde_role_pack_integration</text>
+  <text x="692" y="345" font-size="11" fill="#46585F">7 passed · 0 failed · 0.45s</text>
+
+  <rect x="678" y="364" width="378" height="46" rx="6" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="692" y="384" font-size="11.5" font-weight="700" fill="#1F5647">fde_role_pack_m2_studio_and_stress</text>
+  <text x="692" y="401" font-size="11" fill="#46585F">5 passed · 0 failed · 2.97s</text>
+
+  <rect x="678" y="420" width="378" height="46" rx="6" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1"/>
+  <text x="692" y="440" font-size="11.5" font-weight="700" fill="#1F5647">fde_role_pack_m3_flywheel_and_scorecard</text>
+  <text x="692" y="457" font-size="11" fill="#46585F">7 passed · 0 failed · 2.51s</text>
+</svg>

@@ -362,3 +362,16 @@ python3 scripts/real_task_eval.py --tasks 20 --models 2 --clients 2 --repeat 3
 | **W5-M1 Layer 0 止血** | 根治 3 个 `harmful` 失真并闭环 `work_receipt` | `aopcc_recovery` 时间窗对齐 + `<= 480 B` + 切断 `delta-t=0s` 自证；`budget_guard` `MAX_ASK_EMITS_PER_EPOCH=3` + `sid=<short>`；`failure_taxonomy` 补 `distill --shell 'rg'` / 测试 / `edit_file` 规则并修 `bridge_tool.rs` 顺序；`work_receipt` `hmac_sha256` + `work_receipt_auto_on_close` | ⏳ 待实施 |
 | **W5-M2 企业原语接线** | 落地 REQ-1~REQ-5 与 #19–#22 零 Token 遥测 | 接入 `temporal_policy_guard`、`change_window_guard`（HITL 审批队列）、`saga_lifecycle`（LIFO 补偿）、`delegation_contract`（`fencing_token` + TTL）与 `idempotency_guard`（`IN_PROGRESS` 在途锁回放），完成 `1:1:1` CLI/MCP/Web 对齐 | ⏳ 待实施 |
 | **W5-M3 实证与结晶** | 活体记分卡晋升与门禁全绿 | `FEATURE_CATALOG` 22 项纳入 `CC-9`；`citizen_sync` 与 `make quality-gate` `7/7` 全绿；实测收敛 `harmful=0` 并按达尔文 6 态裁决驱动模板/策略结晶 | ⏳ 待实施 |
+
+---
+
+## 十二、RFC 32：数字员工唯一身份与绩效运营层（`2026-12-29` M1 已落地）
+
+> 规格全文：[`32-digital-employee-identity-and-performance-ops-spec.md`](../design_doc/32-digital-employee-identity-and-performance-ops-spec.md)。
+> 硬约束达成：0 新表（33）、0 新顶层模块（27）、0 新 SPI（66 core + 13 narrow）、0 新顶层 MCP（47）、0 新顶层 CLI（34）、0 新外部依赖、生产单文件 `<1000L`、0 `.unwrap`/`.expect`、0 `let _ =`（`src/body/`）。
+
+| 里程碑 | 核心目标 | 交付产物与实测验收 | 状态 |
+|---|---|---|---|
+| **R32-M1 核心闭环** | 五维 DEID 身份 + 严格 FSM + 换脑不断账 + 强制反指标 OKR + 零 Token 五维 KPI 与日报/周报 | `src/body/employee_{identity,kpi_calc,okr_kpi,report}.rs` + `agent-body body emp`（12 子命令）+ `tests/digital_employee_identity_and_ops_integration.rs`（5 用例端到端含 XSS 防护与 `role_promoted` 校验） | ✅ **已完成** |
+| **R32-M2 可视化工作台** | WebUI Workforce 视图 + `/api/v1/body/employees/*` REST + 纯 SVG 五维雷达/趋势图 + `FEATURE_CATALOG` #24 + Playwright E2E | `src/web/parity_api/employee_endpoints.rs` + `src/web/assets/js/11_workforce.js` + `src/web/policy_guard.rs` + `FEATURE_CATALOG` #24 `digital_employee_ops` + `tests/digital_employee_m2_workforce_webui.rs`（3 用例）+ Playwright E2E `[15/15]` | ✅ **已完成** |
+| **R32-M3 团队治理与闭环** | 团队聚合 + 安全优先榜单 + 跨大脑 A/B + HITL 审批提案桥接 + 幂等错峰定时报告清扫 | `src/body/employee_fleet.rs` + `src/web/assets/js/12_workforce_fleet.js` + `src/daemon/scheduler.rs`（opt-in）+ `body emp fleet\|hitl-propose\|sweep` + `tests/digital_employee_m3_fleet_and_governance.rs`（3 用例）+ Playwright E2E `[16/16]` | ✅ **已完成** |

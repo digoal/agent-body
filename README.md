@@ -5,13 +5,13 @@
 
 [![Version](https://img.shields.io/badge/Version-v1.5.1-245A6B.svg)](docs/releases/v1.5.1.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-1516_Total-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-1536_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-47%2F47-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**快速直达**：[系列演讲总览（6 讲专题）](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/index.html) · [深度技术演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/agent-body-deck.html) · [对外路演 PPT](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/presentation.html) · [安装手册](INSTALL.md) · [零重扫演进活地图](EVOLUTION_GUIDE.md) · [30 天 Canary 外测](docs/eval/CANARY-30D.md) · [评测归档](docs/eval/README.md)
+**快速直达**：[赛道定位与竞品对比](docs/markdown/agent-body-landscape-and-advantages.md) · [系列演讲总览（6 讲专题）](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/index.html) · [深度技术演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/agent-body-deck.html) · [对外路演 PPT](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/presentation.html) · [安装手册](INSTALL.md) · [零重扫演进活地图](EVOLUTION_GUIDE.md) · [30 天 Canary 外测](docs/eval/CANARY-30D.md) · [评测归档](docs/eval/README.md)
 
 ---
 
@@ -192,6 +192,27 @@ flowchart LR
 
 ---
 
+## 赛道定位、竞品全景与核心优势（硬实力 × 软优势）
+
+`agent-body` 所在的赛道不是「又一个对话记忆库」，而是目前开源生态最稀缺的 **「宿主机具身底座 & 数字员工控制面（Host-Resident Embodiment & Digital Employee Control Plane）」**。它位于模型/编排层（Claude / LangGraph）之下、强隔离沙箱/底座（E2B / Docker / Vault / OLTP）之上，与多数记忆中间件存在局部交集，但与网关、沙箱和编排框架天然互补。
+
+![Agent 基础设施赛道定位与竞品四象限图](docs/markdown/svg/competitive-quadrant.svg)
+
+| 对比维度 | **Agent Body (`v1.5.1`)** | 记忆/上下文引擎（Mem0 / Letta / Zep / Cognee / OpenViking） | MCP 网关平台（ToolHive / Docker MCP） | 语义护栏 / 云沙箱（NeMo Guardrails / E2B） | 原生助手记忆 / 本地 VFS（IDE 内置 / Beads / AgentFS） |
+|---|---|---|---|---|---|
+| **交付与依赖** | **Rust 单二进制 · 0 外部依赖**（SQLite FTS5 内嵌；可选 PG / DuckDB / SeekDB） | Python/TS/Go；通常需向量库、PG 或图库（Neo4j / FalkorDB） | Go；依赖容器运行时（Docker / K8s） | Python SDK 或云端 MicroVM 集群 | 贴身零配置或 SQLite VFS |
+| **物理感官与并发** | **原生 `/proc` · 端口防撞 · WFG 死锁 · 零 eBPF 写穿屏障 · CAS 零脑裂** | 无（面向对话与文档认知层） | 无 | 无 | 弱（AgentFS 侧重文件审计） |
+| **环外安全与治理** | **PDP `P99=28µs` · 对抗 `42/42 (0% ASR)` · CaMeL v2 · `Gateway P99<2ms` · `Shim 1µs`** | 无环外工具硬拦截 | 工具级 RBAC / 容器签名隔离（**互补**） | 对话语义防火墙 / MicroVM 强隔离（**互补**） | 无 |
+| **企业落地闭环** | **幂等 / 载荷绑定审批 / Saga / HMAC 回执 / FDE 岗位包 / DEID & OKR** | Zep/Graphiti 双时态强，无审批/HR 体系 | 企业 OTel/RBAC 强，无审批/HR 体系 | 无 | 无 |
+| **软优势：可扩展性** | **PG 级四层扩展**：零编译包 → 轨 B 沙盒 → **`12` 个 `contrib/` 插件** → `3` 款精简发行版 | 偏单仓 SDK / 固定管线，定制多需改主干 | 强于 K8s CRD 编排 | 规则/沙箱模板可扩展 | 扩展面较窄 |
+| **软优势：中立与协议** | **Apache-2.0 · 商业中立独立裁判 · 6 态反虚胖度量（敢披露短板）** | 多为 Apache-2.0（OpenViking 为 **AGPL-3.0**） | Apache-2.0 / MIT | Apache-2.0 | 单端强绑定 / 开源协议各异 |
+
+**除了硬实力，真正拉开 3–5 年代差的是软优势**：① **PG 级四层可扩展生态**（不改主干即可接入数据库、图谱、安全链与零编译行业岗位包，配套 [8 篇最佳实践与 32 张 SVG](docs/best_practices/README.md)）；② **商业中立与独立裁判位**（不卖 Token、不绑单一厂商）；③ **反虚胖诚实度量文化**（`FEATURE_CATALOG` 敢标 `Vaporware`，公开披露 `Track 1 +1.11%` 冷启动税）；④ **递弱代偿与极简可组合性**；⑤ **FDE × 企业 HR 组织语言落地力**（RFC 31/32）；⑥ **16 类一等公民零漂移工程纪律**；⑦ **Apache-2.0 无传染风险与默认离线隐私主权**。
+
+> [阅读完整宏观定位与多维度竞品分析长文（含双象限图、12 维硬实力表与 7 大软优势深度拆解）→](docs/markdown/agent-body-landscape-and-advantages.md)
+
+---
+
 ## 核心能力全景（按用户价值组织）
 
 ### 1. 活体治理与记忆质量（越用越准，越用越干净）
@@ -235,14 +256,14 @@ flowchart LR
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
 | **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `89` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1516 项全工作区自动化测试基线**（`41` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **测试与门禁** | **1536 项全工作区自动化测试基线**（`44` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1516 项测试
+RUST_TEST_THREADS=1 make test     # 全工作区 1536 项测试
 make verify-webui                 # Playwright WebUI 10 视图 / 14 工作台 + 7 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
@@ -300,7 +321,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 | **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) · [05-architecture.md](docs/design_doc/05-architecture.md) · [06-api-spec.md](docs/design_doc/06-api-spec.md) · [07-data-model.md](docs/design_doc/07-data-model.md) · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) |
 | **安全、并发与图谱联邦** | [11-security-spec.md](docs/design_doc/11-security-spec.md) · [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md) · [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md) · [19-knowledge-network-and-graph-recall-spec.md](docs/design_doc/19-knowledge-network-and-graph-recall-spec.md) |
 | **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) |
-| **评测、微内核、可观测与总线** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) · [24-brain-body-bus-and-connectors-spec.md](docs/design_doc/24-brain-body-bus-and-connectors-spec.md) · [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) · [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md) · [27-reality-action-algebra-and-gene-packs-spec.md](docs/design_doc/27-reality-action-algebra-and-gene-packs-spec.md) · [28-body-state-schema-slimming-rfc.md](docs/design_doc/28-body-state-schema-slimming-rfc.md) · [29-sessions-envelope-unification.md](docs/design_doc/29-sessions-envelope-unification.md) · [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md) · [31-fde-role-pack-and-onboarding-control-plane-spec.md](docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md) |
+| **评测、微内核、可观测与总线** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) · [24-brain-body-bus-and-connectors-spec.md](docs/design_doc/24-brain-body-bus-and-connectors-spec.md) · [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) · [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md) · [27-reality-action-algebra-and-gene-packs-spec.md](docs/design_doc/27-reality-action-algebra-and-gene-packs-spec.md) · [28-body-state-schema-slimming-rfc.md](docs/design_doc/28-body-state-schema-slimming-rfc.md) · [29-sessions-envelope-unification.md](docs/design_doc/29-sessions-envelope-unification.md) · [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md) · [31-fde-role-pack-and-onboarding-control-plane-spec.md](docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md) · [32-digital-employee-identity-and-performance-ops-spec.md](docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md) |
 
 ---
 
@@ -310,18 +331,18 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（12 个标准五件套模块；主仓活跃 `mem_pg_tx` / `mem_seekdb` / `graph_relate`，其余 9 套按 ADR 冻结维护）
 - `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
-- `tests/` : 41 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、SeekDB 双时态混合检索与降级回归、老库迁移回归、47 工具 MCP 与 Web 全栈 E2E、Wave 3/4/5 数字员工与企业级执行治理回归、RFC 27 零编译基因包与现实代数集成验证、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与去敏导出回归，1516 项 Rust 测试基线）
+- `tests/` : 44 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、SeekDB 双时态混合检索与降级回归、老库迁移回归、47 工具 MCP 与 Web 全栈 E2E、Wave 3/4/5 数字员工与企业级执行治理回归、RFC 27 零编译基因包与现实代数集成验证、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与去敏导出回归、RFC 32 M1/M2/M3 数字员工 DEID 身份、OKR/KPI/日报周报、WebUI Workforce、舰队总览、跨脑 A/B、HITL 提案、定时巡检与 `FEATURE_CATALOG` #24 回归，1536 项 Rust 测试基线）
 - `examples/gene_packs/` : 零编译四槽位领域基因包示例（含 `pg-dba` 标杆包与 3 条命令上手指南）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
-  - `docs/best_practices/` : 扩展功能实战最佳实践（图文并茂、真实压测实证，含 [SeekDB 数据库层接入范本](docs/best_practices/01-database-extension-seekdb.md)、[ext-mem-pg-tx 多租户隔离实战](docs/best_practices/02-pg-tx-multi-tenant-isolation.md)、[Relate 图谱与知识网络层扩展](docs/best_practices/03-graph-knowledge-network-extension.md)）
+  - `docs/best_practices/` : 8 篇全栈扩展功能实战最佳实践与 32 张 SVG 图解（[目录总览](docs/best_practices/README.md)：覆盖 [SeekDB](docs/best_practices/01-database-extension-seekdb.md)、[PG 18 `FORCE RLS`](docs/best_practices/02-pg-tx-multi-tenant-isolation.md)、[Relate 图谱](docs/best_practices/03-graph-knowledge-network-extension.md)、[轨 B FDW 沙盒](docs/best_practices/04-out-of-process-fdw-sandbox-extension.md)、[零信任 Hook 链](docs/best_practices/05-security-compliance-hook-chain-extension.md)、[IndexAM 与 RRF](docs/best_practices/06-index-am-and-rrf-retrieval-extension.md)、[探针/可观测/精简发行版](docs/best_practices/07-infra-probes-observability-and-custom-distro.md)、[零编译基因包与 FDE 岗位包](docs/best_practices/08-zero-compile-gene-and-role-packs-extension.md)）
   - `docs/design_doc/` : 39 份闭环架构设计与技术规格说明书
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
-  - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
+  - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（含 [赛道定位与竞品全景](docs/markdown/agent-body-landscape-and-advantages.md) · [脑体分离长文](docs/markdown/why-agent-needs-agent-body.md) · `docs/markdown/svg/`）
   - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.5.1`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
@@ -335,7 +356,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1516 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1536 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）

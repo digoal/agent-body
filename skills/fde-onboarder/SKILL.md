@@ -61,8 +61,8 @@ agent-body body role report my-role --format markdown --out ./acceptance.md
 # 运行期盲区聚合（反哺下一轮 SOP 与考题补齐）
 agent-body body role gaps my-role --limit 10 --json
 
-# 跨客户去敏结晶导出（强制 fail-closed 自检，剥离正文/私有IP/内网域名/邮箱/DDL表名）
-agent-body body role export ./my-role-pack --out ./exported-skeleton --sanitize --json
+# 跨客户去敏结晶导出（强制 fail-closed 自检，支持可选 --alias-map TOML/JSON 自定义业务别名替换）
+agent-body body role export ./my-role-pack --out ./exported-skeleton --sanitize [--alias-map ./aliases.toml] --json
 ```
 
 ## 4. 验收红线清单

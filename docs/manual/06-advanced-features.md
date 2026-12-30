@@ -196,7 +196,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   seekdb_hybrid_alpha = 0.5       # RRF 向量权重 [0.0, 1.0]
   fallback_to_sqlite = true
   ```
-- **完整图文最佳实践与真库实测**：详见 [`docs/best_practices/01-database-extension-seekdb.md`](../best_practices/01-database-extension-seekdb.md)（含 4 张架构/流程图解、真实压测数据与新数据库厂商 6 步接入蓝图）。
+- **完整图文最佳实践与真库实测**：详见 [`docs/best_practices/01-database-extension-seekdb.md`](../best_practices/01-database-extension-seekdb.md)（含 4 张架构/流程图解、真实压测数据与新数据库厂商 6 步接入蓝图）；其余扩展平面（轨 B FDW 沙盒、安全 Hook 链、`IndexAmRoutine`/RRF、信创探针与精简发行版、零编译基因包与 FDE 岗位包）见 [`docs/best_practices/README.md`](../best_practices/README.md)（共 8 篇 / 32 张 SVG 图解）。
 
 ---
 

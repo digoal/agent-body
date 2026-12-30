@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F7A66"/>
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8C3E1B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="620" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">零信任安全与合规 Hook 链全景：三大扩展 × 7 大微内核插槽</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">机制与策略分离：微内核只定义 Priority 排序调度链与 FailPolicy 契约，具体鉴权、脱敏与 SIEM 外发全部下沉至可插拔扩展</text>
+
+  <!-- 顶部请求入口条 -->
+  <rect x="44" y="98" width="1032" height="46" rx="8" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.2"/>
+  <text x="64" y="126" font-size="13" font-weight="700" fill="#1E4B5A">统一请求入口</text>
+  <rect x="190" y="109" width="118" height="24" rx="5" fill="#EDF3F5" stroke="#245A6B" stroke-width="1"/>
+  <text x="249" y="125" text-anchor="middle" font-size="11.5" fill="#1E4B5A">HTTP REST</text>
+  <rect x="322" y="109" width="118" height="24" rx="5" fill="#EDF3F5" stroke="#245A6B" stroke-width="1"/>
+  <text x="381" y="125" text-anchor="middle" font-size="11.5" fill="#1E4B5A">Stdio MCP</text>
+  <rect x="454" y="109" width="118" height="24" rx="5" fill="#EDF3F5" stroke="#245A6B" stroke-width="1"/>
+  <text x="513" y="125" text-anchor="middle" font-size="11.5" fill="#1E4B5A">CLI / UnixSock</text>
+  <rect x="586" y="109" width="136" height="24" rx="5" fill="#EDF3F5" stroke="#245A6B" stroke-width="1"/>
+  <text x="654" y="125" text-anchor="middle" font-size="11.5" fill="#1E4B5A">Internal FDW 探测</text>
+  <text x="748" y="126" font-size="12" fill="#46585F">全量读/写端点一律进入 HookChain（无免检回环后门）</text>
+
+  <!-- 中间主框架：微内核 HookChain 7 大插槽 -->
+  <rect x="44" y="168" width="1032" height="196" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <text x="64" y="196" font-size="14.5" font-weight="700" fill="#1E4B5A">微内核 HookChain（kernel/body-kernel/src/hook_chain.rs）— 按 priority 升序串行执行</text>
+
+  <!-- 7 个插槽卡片 -->
+  <!-- Slot 1 -->
+  <rect x="62" y="216" width="134" height="128" rx="8" fill="#FDF3EE" stroke="#8C3E1B" stroke-width="1.4"/>
+  <text x="129" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8C3E1B">1. ClientAuth</text>
+  <text x="129" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">mTLS / Bearer</text>
+  <text x="129" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">prio=10 覆盖</text>
+  <text x="129" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">内核默认 prio=100</text>
+  <rect x="81" y="308" width="96" height="22" rx="4" fill="#8C3E1B"/>
+  <text x="129" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailClosed</text>
+
+  <!-- Slot 2 -->
+  <rect x="206" y="216" width="134" height="128" rx="8" fill="#FDF3EE" stroke="#8C3E1B" stroke-width="1.4"/>
+  <text x="273" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8C3E1B">2. ObjectAccess</text>
+  <text x="273" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">RBAC + 签发 RLS</text>
+  <text x="273" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">多条谓词交集</text>
+  <text x="273" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">冲突收紧为空集</text>
+  <rect x="225" y="308" width="96" height="22" rx="4" fill="#8C3E1B"/>
+  <text x="273" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailClosed</text>
+
+  <!-- Slot 3 -->
+  <rect x="350" y="216" width="134" height="128" rx="8" fill="#FDF3EE" stroke="#8C3E1B" stroke-width="1.4"/>
+  <text x="417" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8C3E1B">3. PlannerRewrite</text>
+  <text x="417" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">计划与探针改写</text>
+  <text x="417" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">RLS 下推 prio=10</text>
+  <text x="417" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">标签注入 prio=20</text>
+  <rect x="369" y="308" width="96" height="22" rx="4" fill="#8C3E1B"/>
+  <text x="417" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailClosed</text>
+
+  <!-- Slot 4 -->
+  <rect x="494" y="216" width="134" height="128" rx="8" fill="#FDF3EE" stroke="#8C3E1B" stroke-width="1.4"/>
+  <text x="561" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8C3E1B">4. ExecutorStart</text>
+  <text x="561" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">算子执行前门禁</text>
+  <text x="561" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">Block 或</text>
+  <text x="561" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">RequireConfirm</text>
+  <rect x="513" y="308" width="96" height="22" rx="4" fill="#8C3E1B"/>
+  <text x="561" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailClosed</text>
+
+  <!-- Slot 5 -->
+  <rect x="638" y="216" width="134" height="128" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.4"/>
+  <text x="705" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1F5647">5. ExecutorEnd</text>
+  <text x="705" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">失败后恢复处方</text>
+  <text x="705" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">异常只记诊断</text>
+  <text x="705" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">绝不掩盖主错</text>
+  <rect x="657" y="308" width="96" height="22" rx="4" fill="#2F7A66"/>
+  <text x="705" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailOpen</text>
+
+  <!-- Slot 6 -->
+  <rect x="782" y="216" width="134" height="128" rx="8" fill="#FDF3EE" stroke="#8C3E1B" stroke-width="1.4"/>
+  <text x="849" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8C3E1B">6. TupleRedact</text>
+  <text x="849" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">入库/出站双相</text>
+  <text x="849" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">异常即 Blocked</text>
+  <text x="849" y="290" text-anchor="middle" font-size="10.5" fill="#1B2B33">防敏感明文泄漏</text>
+  <rect x="801" y="308" width="96" height="22" rx="4" fill="#8C3E1B"/>
+  <text x="849" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">FailClosed</text>
+
+  <!-- Slot 7 -->
+  <rect x="926" y="216" width="134" height="128" rx="8" fill="#EDF3F5" stroke="#245A6B" stroke-width="1.4"/>
+  <text x="993" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1E4B5A">7. EmitAudit</text>
+  <text x="993" y="256" text-anchor="middle" font-size="10.5" fill="#46585F">统一审计扇出</text>
+  <text x="993" y="274" text-anchor="middle" font-size="10.5" fill="#1B2B33">L0/L1: FailOpen</text>
+  <text x="993" y="290" text-anchor="middle" font-size="10.5" fill="#8C3E1B">L2/L3: FailClosed</text>
+  <rect x="945" y="308" width="96" height="22" rx="4" fill="#245A6B"/>
+  <text x="993" y="323" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">分级兜底</text>
+
+  <!-- Slot 间流转箭头 -->
+  <line x1="196" y1="280" x2="204" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="340" y1="280" x2="348" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="484" y1="280" x2="492" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="628" y1="280" x2="636" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="772" y1="280" x2="780" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="916" y1="280" x2="924" y2="280" stroke="#245A6B" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+
+  <!-- 底部三大官方安全扩展卡片 -->
+  <!-- Ext 1 -->
+  <rect x="44" y="408" width="328" height="170" rx="10" fill="#FFFFFF" stroke="#8C3E1B" stroke-width="1.6"/>
+  <rect x="44" y="408" width="328" height="34" rx="10" fill="#8C3E1B"/>
+  <rect x="44" y="428" width="328" height="14" fill="#8C3E1B"/>
+  <text x="64" y="431" font-size="13.5" font-weight="700" fill="#FFFFFF">contrib/hook_auth_mtls_rbac</text>
+  <text x="64" y="466" font-size="12" fill="#1B2B33" font-weight="600">挂载插槽：ClientAuth · ObjectAccess · PlannerRewrite</text>
+  <text x="64" y="490" font-size="11.5" fill="#46585F">• X.509 CN 提取（RFC 2253 转义 \, 安全解析）</text>
+  <text x="64" y="512" font-size="11.5" fill="#46585F">• Bearer Token 常量时间比对防时序侧信道</text>
+  <text x="64" y="534" font-size="11.5" fill="#46585F">• 全量读写未认证一律 401（含 loopback）</text>
+  <text x="64" y="556" font-size="11.5" fill="#8C3E1B">• 跨租户 RLS 谓词下推至 SearchPlan / ProbeContext</text>
+
+  <!-- Ext 2 -->
+  <rect x="396" y="408" width="328" height="170" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <rect x="396" y="408" width="328" height="34" rx="10" fill="#245A6B"/>
+  <rect x="396" y="428" width="328" height="14" fill="#245A6B"/>
+  <text x="416" y="431" font-size="13.5" font-weight="700" fill="#FFFFFF">contrib/hook_gov_compliance</text>
+  <text x="416" y="466" font-size="12" fill="#1B2B33" font-weight="600">挂载插槽：TupleRedact (10) · PlannerRewrite (20)</text>
+  <text x="416" y="490" font-size="11.5" fill="#46585F">• Java -D/--password 精准掩码，保真 -jar / --server.port</text>
+  <text x="416" y="512" font-size="11.5" fill="#46585F">• URI / JDBC 凭据、PEM 私钥、Bearer、Cron 凭据</text>
+  <text x="416" y="534" font-size="11.5" fill="#46585F">• 18 位身份证与 11 位手机号边界感知脱敏（不吞分隔符）</text>
+  <text x="416" y="556" font-size="11.5" fill="#1E4B5A">• 注入 host_label:&lt;k&gt; 维度标签至 ProbeContext</text>
+
+  <!-- Ext 3 -->
+  <rect x="748" y="408" width="328" height="170" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <rect x="748" y="408" width="328" height="34" rx="10" fill="#2F7A66"/>
+  <rect x="748" y="428" width="328" height="14" fill="#2F7A66"/>
+  <text x="768" y="431" font-size="13.5" font-weight="700" fill="#FFFFFF">contrib/hook_audit_siem</text>
+  <text x="768" y="466" font-size="12" fill="#1B2B33" font-weight="600">挂载插槽：EmitAudit (10) + worker:siem_flush</text>
+  <text x="768" y="490" font-size="11.5" fill="#46585F">• 有界环形缓冲 RingBuffer（默认 4096）封顶防 OOM</text>
+  <text x="768" y="512" font-size="11.5" fill="#46585F">• 溢出丢最旧并递增 dropped_total 诚实计数</text>
+  <text x="768" y="534" font-size="11.5" fill="#46585F">• 原生格式化 RFC 5424 Syslog 与 OTLP JSON</text>
+  <text x="768" y="556" font-size="11.5" fill="#1F5647">• 取消/异常时回队未刷盘记录，写入 siem_outbox</text>
+
+  <!-- 入口到 HookChain 箭头 -->
+  <line x1="560" y1="144" x2="560" y2="164" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- 扩展挂载虚线箭头 -->
+  <line x1="208" y1="408" x2="129" y2="348" stroke="#8C3E1B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-warn)"/>
+  <line x1="208" y1="408" x2="273" y2="348" stroke="#8C3E1B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-warn)"/>
+  <line x1="208" y1="408" x2="405" y2="348" stroke="#8C3E1B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-warn)"/>
+
+  <line x1="560" y1="408" x2="430" y2="348" stroke="#245A6B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-teal)"/>
+  <line x1="560" y1="408" x2="849" y2="348" stroke="#245A6B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-teal)"/>
+
+  <line x1="912" y1="408" x2="993" y2="348" stroke="#2F7A66" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr-green)"/>
+
+  <!-- 底部说明 -->
+  <text x="44" y="601" font-size="11.5" fill="#46585F">说明：全部 3 个安全扩展均为独立 compiled_crate 五件套（含 Cargo.toml / *.control.toml / sql/ / src/lib.rs / tests/regress.rs），零修改主内核代码即可热插拔组合。</text>
+</svg>

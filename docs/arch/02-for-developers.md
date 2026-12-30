@@ -11,7 +11,7 @@
 Agent Body 采用“微内核 (`kernel/`) + 独立周边 (`contrib/`) + 多发行版 (`distributions/`)”与旗舰主干 (`src/`) 并行兼容的模块化架构：
 
 - `kernel/`：纯机制微内核底座（`body-sdk` / `body-protocol` / `body-kernel`，含只读 `ObservabilityProvider` 与 `KernelObservability`），受 `scripts/arch_boundary_check.py` 强制约束零业务/观测协议词污染；
-- `contrib/`：12 个按需挂载的标准五件套扩展模块（`idx_fts_fuzzy` / `probe_db_engines` / `probe_linux_ops` / `probe_jvm_middleware` / `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket` / `obs_telemetry` / `mem_pg_tx` / `mem_seekdb` / `graph_relate`，详见 [21-observability-and-telemetry-spec.md](../design_doc/21-observability-and-telemetry-spec.md)、[22-pg-tx-memory-spi-a-to-b-spec.md](../design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) 与 [01-database-extension-seekdb.md](../best_practices/01-database-extension-seekdb.md)）；
+- `contrib/`：12 个按需挂载的标准五件套扩展模块（`idx_fts_fuzzy` / `probe_db_engines` / `probe_linux_ops` / `probe_jvm_middleware` / `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket` / `obs_telemetry` / `mem_pg_tx` / `mem_seekdb` / `graph_relate`，详见 [21-observability-and-telemetry-spec.md](../design_doc/21-observability-and-telemetry-spec.md)、[22-pg-tx-memory-spi-a-to-b-spec.md](../design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) 与 [8 篇全栈扩展最佳实践（`docs/best_practices/`）](../best_practices/README.md)）；
 - `distributions/`：3 个零 C++/DuckDB 精简发行版装配入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`）；
 - `src/`：旗舰全功能版核心源码（27 个顶层模块）：
 

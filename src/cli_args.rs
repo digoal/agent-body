@@ -436,7 +436,7 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
-        #[arg(long, default_value_t = false, help = "输出 23 项反纸上谈兵特征记分卡与慢漂移告警")]
+        #[arg(long, default_value_t = false, help = "输出 24 项反纸上谈兵特征记分卡与慢漂移告警")]
         features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -695,6 +695,11 @@ pub(crate) enum BodyCommands {
     Role {
         #[command(subcommand)]
         action: crate::cli_role_args::RoleCommands,
+    },
+    #[command(about = "数字员工身份档案、OKR/KPI 考核与日报/周报控制面（init / okr-set / kpi / report）")]
+    Emp {
+        #[command(subcommand)]
+        action: Box<crate::cli_emp_args::EmpCommands>,
     },
 }
 

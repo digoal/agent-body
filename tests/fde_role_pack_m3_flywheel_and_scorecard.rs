@@ -2,10 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use agent_body::ecosystem::role_pack::init_role_pack_scaffold;
+use agent_body::ecosystem::role_pack::{init_role_pack_scaffold, RolePackBundle};
 use agent_body::ecosystem::role_pack_m3::{
     aggregate_role_gaps, audit_sanitized_export_dir, export_sanitized_role_pack,
-    record_fde_gap_signal, RoleExportOptions,
+    load_alias_map_file, record_fde_gap_signal, RoleExportOptions,
 };
 use agent_body::ecosystem::role_pack_ops::{
     ingest_role_pack, recall_for_role, RoleIngestOptions,
@@ -148,6 +148,7 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
         &RoleExportOptions {
             sanitize: false,
             force: false,
+            ..Default::default()
         },
     );
     assert!(err_no_flag.is_err());
@@ -159,6 +160,7 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
         &RoleExportOptions {
             sanitize: true,
             force: true,
+            ..Default::default()
         },
     );
     assert!(err_overlap.is_err());
@@ -170,6 +172,7 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
         &RoleExportOptions {
             sanitize: true,
             force: false,
+            ..Default::default()
         },
     )
     .expect("sanitized export ok");
@@ -211,14 +214,14 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
 
 #[test]
 fn m3_feature_catalog_registers_fde_role_pack_with_honest_verdicts() {
-    assert_eq!(FEATURE_CATALOG.len(), 23);
+    assert_eq!(FEATURE_CATALOG.len(), 24);
     assert!(FEATURE_CATALOG.iter().any(|c| c.id == "fde_role_pack"));
 
     let tmp = temp_dir("fde-m3-scorecard");
     let storage = open_temp_storage(&tmp);
     // 初始空数据 -> Uninstrumented
     let r0 = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(r0.feature_scorecards.len(), 23);
+    assert_eq!(r0.feature_scorecards.len(), 24);
     let card0 = r0
         .feature_scorecards
         .iter()
@@ -372,6 +375,247 @@ fn m3_cli_gaps_and_export_roundtrip() {
     );
     let export_json: Value = serde_json::from_slice(&out_export.stdout).expect("parse export json");
     assert_eq!(export_json["sanitized_ok"], true);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn m3_export_sanitized_succeeds_on_flagship_example_packs_and_remains_loadable() {
+    let tmp = temp_dir("fde-m3-flagship-export");
+    let packs = [
+        (
+            "pg-dba-fde",
+            &["orders", "refund_ledger", "prod-billing", "dba-oncall"][..],
+        ),
+        (
+            "finops-refund-auditor",
+            &[
+                "payout_ledger",
+                "bank_settlement_log",
+                "prod-finops",
+                "finops-approval-desk",
+            ][..],
+        ),
+    ];
+
+    for (pack_name, forbidden) in packs {
+        let src_dir = PathBuf::from("examples/role_packs").join(pack_name);
+        let out_dir = tmp.join(format!("exported-{pack_name}"));
+        let rep = export_sanitized_role_pack(
+            &src_dir,
+            &out_dir,
+            &RoleExportOptions {
+                sanitize: true,
+                force: false,
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("sanitized export failed for {pack_name}: {e}"));
+        assert!(rep.sanitized_ok);
+        assert!(rep.audit_findings.is_empty());
+        assert!(rep.redacted_table_names >= 2);
+
+        RolePackBundle::load_from_dir(&out_dir)
+            .unwrap_or_else(|e| panic!("exported pack {pack_name} not loadable: {e}"));
+
+        let exam_out = fs::read_to_string(out_dir.join("exam.toml")).expect("read exam.toml");
+        let corpus_out =
+            fs::read_to_string(out_dir.join("corpus.toml")).expect("read corpus.toml");
+        for lit in forbidden {
+            assert!(
+                !exam_out.contains(lit),
+                "{pack_name} exported exam.toml leaked '{lit}'"
+            );
+            assert!(
+                !corpus_out.contains(lit),
+                "{pack_name} exported corpus.toml leaked '{lit}'"
+            );
+        }
+
+        if pack_name == "finops-refund-auditor" {
+            assert!(
+                out_dir.join("schema/primary_entity.sql").is_file(),
+                "expected sanitized DDL placeholder schema/primary_entity.sql"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn m3_export_sanitized_alias_map_supports_toml_json_and_fails_closed_on_invalid_rules() {
+    let tmp = temp_dir("fde-m3-alias-map");
+
+    // 1. TOML [aliases] -> pg-dba-fde
+    let toml_map_path = tmp.join("pg_aliases.toml");
+    fs::write(
+        &toml_map_path,
+        r#"[aliases]
+billing = "<DOMAIN_NAME>"
+refund_ledger = "<LEDGER_TABLE>"
+"退款" = "<ACTION_TYPE>"
+"#,
+    )
+    .expect("write toml alias map");
+    let toml_map = load_alias_map_file(&toml_map_path).expect("load toml alias map");
+    assert_eq!(toml_map.len(), 3);
+
+    let pg_out = tmp.join("exported-pg-alias");
+    let pg_rep = export_sanitized_role_pack(
+        &PathBuf::from("examples/role_packs/pg-dba-fde"),
+        &pg_out,
+        &RoleExportOptions {
+            sanitize: true,
+            force: false,
+            alias_map: toml_map,
+        },
+    )
+    .expect("export pg-dba-fde with toml alias map");
+    assert!(pg_rep.sanitized_ok);
+    assert_eq!(pg_rep.applied_alias_rules, 3);
+    assert!(pg_rep.audit_findings.is_empty());
+    RolePackBundle::load_from_dir(&pg_out).expect("pg exported pack loadable");
+    assert!(pg_out.join("docs/domain_name_domain.md").is_file());
+    assert!(pg_out.join("schema/domain_name_core.sql").is_file());
+
+    let pg_role = fs::read_to_string(pg_out.join("role.toml")).expect("read pg role.toml");
+    assert!(pg_role.contains("<DOMAIN_NAME>"));
+    assert!(pg_role.contains("<LEDGER_TABLE>"));
+    assert!(pg_role.contains("<ACTION_TYPE>"));
+    for leaked in ["billing", "refund_ledger", "退款"] {
+        for rel in ["role.toml", "corpus.toml", "connectors.toml", "guards.toml", "exam.toml"] {
+            let txt = fs::read_to_string(pg_out.join(rel)).expect("read exported manifest");
+            assert!(!txt.contains(leaked), "{rel} leaked alias key '{leaked}'");
+        }
+    }
+
+    // 2. JSON flat object -> finops-refund-auditor
+    let json_map_path = tmp.join("finops_aliases.json");
+    fs::write(
+        &json_map_path,
+        r#"{"payout": "<DISBURSEMENT>", "财务总监": "<APPROVER_ROLE>"}"#,
+    )
+    .expect("write json alias map");
+    let json_map = load_alias_map_file(&json_map_path).expect("load json alias map");
+    assert_eq!(json_map.len(), 2);
+
+    let fin_out = tmp.join("exported-finops-alias");
+    let fin_rep = export_sanitized_role_pack(
+        &PathBuf::from("examples/role_packs/finops-refund-auditor"),
+        &fin_out,
+        &RoleExportOptions {
+            sanitize: true,
+            force: false,
+            alias_map: json_map,
+        },
+    )
+    .expect("export finops with json alias map");
+    assert!(fin_rep.sanitized_ok);
+    assert_eq!(fin_rep.applied_alias_rules, 2);
+    RolePackBundle::load_from_dir(&fin_out).expect("finops exported pack loadable");
+    let fin_role = fs::read_to_string(fin_out.join("role.toml")).expect("read finops role.toml");
+    assert!(fin_role.contains("<DISBURSEMENT>"));
+    assert!(fin_role.contains("<APPROVER_ROLE>"));
+    for leaked in ["payout", "财务总监"] {
+        for rel in ["role.toml", "corpus.toml", "connectors.toml", "guards.toml", "exam.toml"] {
+            let txt = fs::read_to_string(fin_out.join(rel)).expect("read exported manifest");
+            assert!(!txt.contains(leaked), "{rel} leaked alias key '{leaked}'");
+        }
+    }
+
+    // 3. Fail-Closed 拒收非法规则：1 字符键、目标含源键、目标含私有 IP / 邮箱
+    let bad_cases = [
+        ("short_key.toml", "a = \"<X>\""),
+        ("self_ref.toml", "orders = \"tpl_orders\""),
+        ("ip_leak.toml", "billing = \"10.0.0.1\""),
+        ("email_leak.toml", "billing = \"a@corp.internal\""),
+    ];
+    for (name, body) in bad_cases {
+        let p = tmp.join(name);
+        fs::write(&p, body).expect("write bad alias map");
+        assert!(
+            load_alias_map_file(&p).is_err(),
+            "expected invalid alias map '{name}' to fail closed"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn m3_cli_export_with_alias_map_and_ingest_roundtrip() {
+    let tmp = temp_dir("fde-m3-cli-alias");
+    let home = tmp.join("home");
+    fs::create_dir_all(&home).expect("mkdir home");
+    let cfg_path = home.join("config.toml");
+    let db_path = home.join("body.db");
+    let _storage = open_temp_storage(&home);
+    fs::write(
+        &cfg_path,
+        format!(
+            "data_dir = \"{}\"\ndb_path = \"{}\"\n",
+            home.display(),
+            db_path.display()
+        ),
+    )
+    .expect("write config");
+    let alias_file = tmp.join("aliases.toml");
+    fs::write(
+        &alias_file,
+        "billing = \"<DOMAIN_NAME>\"\nrefund_ledger = \"<LEDGER_TABLE>\"\n\"退款\" = \"<ACTION_TYPE>\"\n",
+    )
+    .expect("write aliases");
+    let out_dir = tmp.join("exported-cli-alias");
+    let bin = agent_body_bin();
+
+    let out_export = Command::new(&bin)
+        .env("HOME", &home)
+        .args([
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "body",
+            "role",
+            "export",
+            "examples/role_packs/pg-dba-fde",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--sanitize",
+            "--alias-map",
+            alias_file.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run cli export with alias-map");
+    assert!(
+        out_export.status.success(),
+        "cli export failed: {}",
+        String::from_utf8_lossy(&out_export.stderr)
+    );
+    let export_json: Value = serde_json::from_slice(&out_export.stdout).expect("parse export json");
+    assert_eq!(export_json["sanitized_ok"], true);
+    assert_eq!(export_json["applied_alias_rules"], 3);
+
+    let out_ingest = Command::new(&bin)
+        .env("HOME", &home)
+        .args([
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "body",
+            "role",
+            "ingest",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run cli ingest on alias-exported pack");
+    assert!(
+        out_ingest.status.success(),
+        "cli ingest failed: {}",
+        String::from_utf8_lossy(&out_ingest.stderr)
+    );
+    let ingest_json: Value = serde_json::from_slice(&out_ingest.stdout).expect("parse ingest json");
+    assert_eq!(ingest_json["ingested_assets"], 7);
 
     let _ = fs::remove_dir_all(&tmp);
 }

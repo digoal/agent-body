@@ -897,7 +897,24 @@ agent-body body role list [--json]
 agent-body body role switch <ROLE_ID> [--reason "班次切换"] [--switched-by ops] [--mount-config config.toml] [--enable-gateway] [--json]
 agent-body body role report <ROLE_ID> [--format json|markdown|html] [--out ./acceptance.html]
 agent-body body role gaps <ROLE_ID> [--since <RFC3339>] [--limit 10] [--json]
-agent-body body role export <DIR> --out <OUT_DIR> --sanitize [--force] [--json]
+agent-body body role export <DIR> --out <OUT_DIR> --sanitize [--alias-map <FILE>] [--force] [--json]
+
+# 14) RFC 32 数字员工 DEID 身份、OKR/KPI 考核与零 Token 工作日报/周报（M1）
+agent-body body emp init --tenant acme --role-family pg-dba --name "老王 DBA 值班员" [--seq 001] [--badge EMP-PG-001] [--owner digoal] [--role-id pg-dba-prod] [--brain-ref claude:sonnet-4] [--autonomy-tier L2_SUPERVISED] [--legacy-alias old-bot] [--json]
+agent-body body emp list [--tenant acme] [--lifecycle probation|active|pip_restricted|retired] [--json]
+agent-body body emp show <DEID|UID|BADGE|ALIAS> [--json]
+agent-body body emp bind-brain <ID> --brain-ref gemini:pro-2.5 [--reason "成本优化"] [--actor digoal] [--json]
+agent-body body emp switch-role <ID> --role-id pg-dba-prod [--reason "轮岗"] [--actor digoal] [--allow-unpromoted] [--json]
+agent-body body emp lifecycle <ID> --to active|pip_restricted|retired [--reason "..."] [--actor digoal] [--ticket HR-001] [--json]
+agent-body body emp bind-alias <ID> --alias old-agent-id [--actor digoal] [--json]
+agent-body body emp okr-set <ID> --file okr.toml [--actor manager] [--json]
+agent-body body emp okr-checkin <ID> --kr KR1 --value 1.0 [--period 2026-Q4] [--note "..."] [--evidence-ref ticket:1] [--signed-by manager] [--json]
+agent-body body emp kpi <ID> [--since <RFC3339>] [--until <RFC3339>] [--period 2026-Q4] [--json]
+agent-body body emp report <ID> [--cadence daily|weekly] [--since <RFC3339>] [--until <RFC3339>] [--format json|markdown|html] [--narrative] [--no-save] [--out ./weekly.html]
+agent-body body emp risks <ID> [--since <RFC3339>] [--until <RFC3339>] [--json]
+agent-body body emp fleet [--tenant acme] [--role-family pg-dba] [--lifecycle ...] [--since <RFC3339>] [--until <RFC3339>] [--period 2026-Q4] [--include-retired] [--format json|markdown|html] [--out ./fleet.html]
+agent-body body emp hitl-propose <ID> [--period 2026-Q4] [--since <RFC3339>] [--until <RFC3339>] [--requested-by ops-lead] [--ttl-secs 86400] [--json]
+agent-body body emp sweep [--cadence daily|weekly] [--tenant acme] [--min-interval-hours 20] [--max-per-sweep 10] [--apply] [--json]
 ```
 
 

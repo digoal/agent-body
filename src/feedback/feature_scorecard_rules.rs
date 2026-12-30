@@ -33,7 +33,7 @@ pub(super) struct RawScore {
     pub(super) rationale: String,
 }
 
-/// 评估 `FEATURE_CATALOG` 全部 23 个特征并返回确定性记分卡列表
+/// 评估 `FEATURE_CATALOG` 全部 24 个特征并返回确定性记分卡列表
 pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureScorecard> {
     FEATURE_CATALOG
         .iter()
@@ -62,6 +62,7 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 "saga_lifecycle" => super::feature_scorecard_wave5::eval_saga_lifecycle(inputs),
                 "delegation_contract" => super::feature_scorecard_wave5::eval_delegation_contract(inputs),
                 "fde_role_pack" => super::feature_scorecard_wave5::eval_fde_role_pack(inputs),
+                "digital_employee_ops" => super::feature_scorecard_wave5::eval_digital_employee_ops(inputs),
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
@@ -1081,7 +1082,7 @@ mod tests {
     fn test_evaluate_all_18_uninstrumented_when_empty() {
         let inputs = empty_inputs();
         let cards = evaluate_feature_scorecards(&inputs);
-        assert_eq!(cards.len(), 23);
+        assert_eq!(cards.len(), 24);
         assert!(cards.iter().all(|c| c.verdict == super::super::feature_scorecard::FeatureVerdict::Uninstrumented));
     }
 

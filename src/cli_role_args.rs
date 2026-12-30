@@ -115,6 +115,11 @@ pub(crate) enum RoleCommands {
         out: String,
         #[arg(long, default_value_t = false, help = "必须显式确认执行去敏结晶导出")]
         sanitize: bool,
+        #[arg(
+            long,
+            help = "可选：自定义业务别名替换映射文件（TOML 或 JSON，优先于默认占位词并强制自检零残留）"
+        )]
+        alias_map: Option<String>,
         #[arg(long, default_value_t = false, help = "覆盖非空目标目录")]
         force: bool,
         #[arg(long, default_value_t = false)]

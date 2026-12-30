@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <rect width="1120" height="470" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="46" font-size="22" font-weight="700" fill="#1B2B33">轨 B 进程外 Python 沙盒本机实测数据看板</text>
+  <text x="44" y="71" font-size="13.2" fill="#46585F">8 vCPU · 15 GiB RAM · Linux 6.12.107+deb13-amd64 · Python 3.13.5 · Rust debug 构建（零编造实测值）</text>
+
+  <!-- KPI Row -->
+  <rect x="44" y="96" width="242" height="90" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.6"/>
+  <text x="64" y="122" font-size="12" fill="#46585F">回归与内核沙盒单测</text>
+  <text x="64" y="158" font-size="30" font-weight="700" fill="#2F7A66">5 / 5</text>
+  <text x="150" y="156" font-size="12" fill="#1F5647">1 集成 + 4 单测</text>
+  <text x="64" y="177" font-size="11" fill="#46585F">0.21s (regress) · 0.22s (unit)</text>
+
+  <rect x="307" y="96" width="242" height="90" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <text x="327" y="122" font-size="12" fill="#46585F">50 轮 fdw.scan 首测 P50</text>
+  <text x="327" y="158" font-size="30" font-weight="700" fill="#245A6B">27.72</text>
+  <text x="424" y="156" font-size="13" fill="#46585F">ms</text>
+  <text x="327" y="177" font-size="11" fill="#46585F">avg 27.75ms · p95 29.51ms</text>
+
+  <rect x="570" y="96" width="242" height="90" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.6"/>
+  <text x="590" y="122" font-size="12" fill="#46585F">4 方法稳态冷启动税</text>
+  <text x="590" y="158" font-size="30" font-weight="700" fill="#1E4B5A">~25.4</text>
+  <text x="698" y="156" font-size="13" fill="#46585F">ms</text>
+  <text x="590" y="177" font-size="11" fill="#46585F">85B 与 712B 耗时几乎持平</text>
+
+  <rect x="833" y="96" width="243" height="90" rx="10" fill="#FDF4F0" stroke="#8C3E1B" stroke-width="1.6"/>
+  <text x="853" y="122" font-size="12" fill="#8C3E1B">超时强杀保护 (80ms 阈值)</text>
+  <text x="853" y="158" font-size="28" font-weight="700" fill="#8C3E1B">100%</text>
+  <text x="944" y="156" font-size="12" fill="#8C3E1B">精准拦截</text>
+  <text x="853" y="177" font-size="11" fill="#46585F">sleep_ms=120 / 2000 均强杀</text>
+
+  <!-- Left chart: 50-round per-method latency bars -->
+  <rect x="44" y="208" width="586" height="234" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.4"/>
+  <text x="66" y="236" font-size="14.5" font-weight="700" fill="#1B2B33">4 类 JSON-RPC 2.0 方法冷启动耗时（各 50 轮，单位：ms）</text>
+  <text x="66" y="255" font-size="11.5" fill="#46585F">蓝色：P50 中位数 · 浅青：P95 分位（横轴 0–35 ms）</text>
+
+  <!-- Gridlines (x=220 is 0ms, x=570 is 35ms => 10px per ms) -->
+  <line x1="220" y1="274" x2="220" y2="412" stroke="#D9D5CB" stroke-width="1.2"/>
+  <line x1="320" y1="274" x2="320" y2="412" stroke="#ECEAE4" stroke-width="1"/>
+  <line x1="420" y1="274" x2="420" y2="412" stroke="#ECEAE4" stroke-width="1"/>
+  <line x1="520" y1="274" x2="520" y2="412" stroke="#ECEAE4" stroke-width="1"/>
+  <line x1="570" y1="274" x2="570" y2="412" stroke="#ECEAE4" stroke-width="1"/>
+  <text x="220" y="428" text-anchor="middle" font-size="10.5" fill="#46585F">0</text>
+  <text x="320" y="428" text-anchor="middle" font-size="10.5" fill="#46585F">10</text>
+  <text x="420" y="428" text-anchor="middle" font-size="10.5" fill="#46585F">20</text>
+  <text x="520" y="428" text-anchor="middle" font-size="10.5" fill="#46585F">30</text>
+  <text x="570" y="428" text-anchor="middle" font-size="10.5" fill="#46585F">35ms</text>
+
+  <!-- Bar 1: ext.handshake (p50=25.97, p95=26.87) -->
+  <text x="210" y="295" text-anchor="end" font-size="11.8" font-weight="600" fill="#1B2B33">ext.handshake (100B)</text>
+  <rect x="220" y="280" width="268.7" height="20" rx="4" fill="#B9D1D9"/>
+  <rect x="220" y="280" width="259.7" height="20" rx="4" fill="#245A6B"/>
+  <text x="496" y="294" font-size="10.8" fill="#1E4B5A">25.97 / 26.87 ms</text>
+
+  <!-- Bar 2: fdw.explain_source (p50=25.40, p95=26.69) -->
+  <text x="210" y="330" text-anchor="end" font-size="11.8" font-weight="600" fill="#1B2B33">explain_source (102B)</text>
+  <rect x="220" y="315" width="266.9" height="20" rx="4" fill="#B9D1D9"/>
+  <rect x="220" y="315" width="254.0" height="20" rx="4" fill="#245A6B"/>
+  <text x="494" y="329" font-size="10.8" fill="#1E4B5A">25.40 / 26.69 ms</text>
+
+  <!-- Bar 3: fdw.scan (p50=25.33, p95=26.00) -->
+  <text x="210" y="365" text-anchor="end" font-size="11.8" font-weight="600" fill="#1B2B33">fdw.scan (712B)</text>
+  <rect x="220" y="350" width="260.0" height="20" rx="4" fill="#B9D1D9"/>
+  <rect x="220" y="350" width="253.3" height="20" rx="4" fill="#2F7A66"/>
+  <text x="488" y="364" font-size="10.8" fill="#1F5647">25.33 / 26.00 ms</text>
+
+  <!-- Bar 4: fdw.poll_drift (p50=25.18, p95=25.73) -->
+  <text x="210" y="400" text-anchor="end" font-size="11.8" font-weight="600" fill="#1B2B33">fdw.poll_drift (85B)</text>
+  <rect x="220" y="385" width="257.3" height="20" rx="4" fill="#B9D1D9"/>
+  <rect x="220" y="385" width="251.8" height="20" rx="4" fill="#245A6B"/>
+  <text x="485" y="399" font-size="10.8" fill="#1E4B5A">25.18 / 25.73 ms</text>
+
+  <!-- Right card: Abnormal & fixture cases -->
+  <rect x="652" y="208" width="424" height="234" rx="10" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.4"/>
+  <text x="674" y="236" font-size="14.5" font-weight="700" fill="#1B2B33">异常输入与慢响应实测结果</text>
+  <text x="674" y="255" font-size="11.5" fill="#46585F">来源：/tmp/bench_fdw04.py 直调 cmdb_ticket_fdw.py</text>
+
+  <rect x="674" y="272" width="380" height="32" rx="6" fill="#EFF7F4"/>
+  <text x="686" y="292" font-size="11.2" font-weight="600" fill="#1F5647">sleep_ms=120 / 超时 2000ms</text>
+  <text x="1042" y="292" text-anchor="end" font-size="11.2" fill="#1B2B33">rc=0 · 153.26 ms</text>
+
+  <rect x="674" y="311" width="380" height="32" rx="6" fill="#FDF4F0"/>
+  <text x="686" y="331" font-size="11.2" font-weight="600" fill="#8C3E1B">sleep_ms=120 / 超时 80ms</text>
+  <text x="1042" y="331" text-anchor="end" font-size="11.2" fill="#8C3E1B">TimeoutExpired 已强杀</text>
+
+  <rect x="674" y="350" width="380" height="26" rx="6" fill="#F7F6F2"/>
+  <text x="686" y="367" font-size="11" fill="#1B2B33">空 stdin → JSON-RPC error -32700</text>
+  <text x="1042" y="367" text-anchor="end" font-size="11" fill="#46585F">rc=0 · 39.30 ms</text>
+
+  <rect x="674" y="382" width="380" height="26" rx="6" fill="#F7F6F2"/>
+  <text x="686" y="399" font-size="11" fill="#1B2B33">未知方法 → error -32601</text>
+  <text x="1042" y="399" text-anchor="end" font-size="11" fill="#46585F">rc=0 · 25.91 ms</text>
+
+  <rect x="674" y="414" width="380" height="22" rx="5" fill="#FDF4F0"/>
+  <text x="686" y="429" font-size="10.8" fill="#8C3E1B">非法 JSON → JSONDecodeError</text>
+  <text x="1042" y="429" text-anchor="end" font-size="10.8" fill="#8C3E1B">rc=1 · 49.68 ms (Fail-Closed)</text>
+</svg>

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 490" width="1120" height="490" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#245A6B"/>
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8C3E1B"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="490" rx="14" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="44" y="48" font-size="22" font-weight="700" fill="#1B2B33">多策略打分、RRF 权重重归一化与安全二次拦截链路</text>
+  <text x="44" y="74" font-size="13.5" fill="#46585F">单通道负责算准相关度（contrib/idx_fts_fuzzy/src/scoring.rs），微内核负责跨通道融合与防泄露（rrf_executor.rs）</text>
+
+  <!-- Band 1 Label -->
+  <rect x="40" y="98" width="1040" height="162" rx="10" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.4"/>
+  <text x="60" y="124" font-size="13" font-weight="700" fill="#1E4B5A">阶段 A · 通道内打分：contrib/idx_fts_fuzzy (`amgetmulti` + `score_document`)</text>
+
+  <!-- Box A1 -->
+  <rect x="60" y="140" width="196" height="100" rx="8" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="158" y="164" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1E4B5A">1. 拆词与规范化</text>
+  <text x="74" y="186" font-size="10.8" fill="#1B2B33">ShadowAbEngine</text>
+  <text x="74" y="204" font-size="10.8" fill="#2F7A66">→ shadow ab engine</text>
+  <text x="74" y="224" font-size="10.4" fill="#46585F">驼峰 / 蛇形 / 连字符 / CJK 二元</text>
+
+  <!-- Box A2 -->
+  <rect x="284" y="140" width="212" height="100" rx="8" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="390" y="164" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1E4B5A">2. 基础得分 (Exact/通用)</text>
+  <text x="298" y="186" font-size="10.8" fill="#1B2B33">• 原串包含: +2.0 (exact_substr)</text>
+  <text x="298" y="204" font-size="10.8" fill="#1B2B33">• 拆词短语: +1.5 (split_phrase)</text>
+  <text x="298" y="222" font-size="10.8" fill="#2F7A66">• Okapi BM25: k1=1.2, b=0.75</text>
+
+  <!-- Box A3 -->
+  <rect x="524" y="140" width="186" height="100" rx="8" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="617" y="164" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1E4B5A">3. 策略分支判断</text>
+  <text x="538" y="186" font-size="10.8" fill="#1B2B33">strategy = 1 → 直接返回</text>
+  <text x="538" y="204" font-size="10.8" fill="#1B2B33">strategy = 2 → 前缀加权</text>
+  <text x="538" y="222" font-size="10.6" fill="#46585F">  (+0.8 × 命中比例)</text>
+
+  <!-- Box A4 -->
+  <rect x="738" y="140" width="322" height="100" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.5"/>
+  <text x="899" y="164" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1F5647">4. Fuzzy 容错叠加 (strategy ≥ 3)</text>
+  <text x="754" y="186" font-size="10.8" fill="#1B2B33">• Bigram Jaccard ≥ 0.30 → +0.9 × jaccard</text>
+  <text x="754" y="204" font-size="10.8" fill="#1B2B33">• 有界 Levenshtein (提前剪枝返回 None):</text>
+  <text x="754" y="222" font-size="10.5" fill="#46585F">  词长 &lt; 4 不容错 · 4~5 容差 1 · ≥ 6 容差 2</text>
+
+  <line x1="256" y1="190" x2="280" y2="190" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-flow)"/>
+  <line x1="496" y1="190" x2="520" y2="190" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-flow)"/>
+  <line x1="710" y1="190" x2="734" y2="190" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-flow)"/>
+
+  <!-- Band 2 Label -->
+  <rect x="40" y="286" width="1040" height="176" rx="10" fill="#FFFFFF" stroke="#2F7A66" stroke-width="1.4"/>
+  <text x="60" y="312" font-size="13" font-weight="700" fill="#1F5647">阶段 B · 跨通道融合与安全护栏：kernel/body-kernel (`RrfMergeExecutor::execute_scan`)</text>
+
+  <!-- Box B1 -->
+  <rect x="60" y="330" width="212" height="110" rx="8" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="166" y="354" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1E4B5A">1. 准入与 Fail-Closed</text>
+  <text x="74" y="376" font-size="10.8" fill="#1B2B33">• PlannerRewriteHook</text>
+  <text x="74" y="394" font-size="10.8" fill="#8C3E1B">  空 allowed/plan → 0 命中</text>
+  <text x="74" y="412" font-size="10.8" fill="#1B2B33">• disabled_channels 剔除</text>
+  <text x="74" y="428" font-size="10.4" fill="#46585F">• 记入 dropped_channels</text>
+
+  <!-- Box B2 -->
+  <rect x="300" y="330" width="232" height="110" rx="8" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="416" y="354" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1E4B5A">2. 代价探测与动态重归一化</text>
+  <text x="314" y="376" font-size="10.8" fill="#1B2B33">• 调用 ch.amcostestimate(scan)</text>
+  <text x="314" y="394" font-size="10.8" fill="#1B2B33">• available=false 或 w≤0 摘除</text>
+  <text x="314" y="414" font-size="10.8" fill="#2F7A66" font-weight="700">norm_w = raw_w / Σ(active_w)</text>
+  <text x="314" y="430" font-size="10.3" fill="#46585F">例：0.3 / 0.2 → 归一化 0.6 / 0.4</text>
+
+  <!-- Box B3 -->
+  <rect x="560" y="330" width="238" height="110" rx="8" fill="#EFF7F4" stroke="#2F7A66" stroke-width="1.5"/>
+  <text x="679" y="354" text-anchor="middle" font-size="12.2" font-weight="700" fill="#1F5647">3. 去重与 RRF 累加排序</text>
+  <text x="574" y="376" font-size="10.8" fill="#1B2B33">• 键: (entity_type, entity_id)</text>
+  <text x="574" y="396" font-size="10.8" fill="#1F5647" font-weight="700">delta = norm_w / (60.0 + rank)</text>
+  <text x="574" y="414" font-size="10.6" fill="#46585F">• 合并 matched_channels / 路径</text>
+  <text x="574" y="430" font-size="10.4" fill="#46585F">• 分数降序 → entity_id 升序稳排</text>
+
+  <!-- Box B4 -->
+  <rect x="826" y="330" width="234" height="110" rx="8" fill="#FDF5F2" stroke="#8C3E1B" stroke-width="1.5"/>
+  <text x="943" y="354" text-anchor="middle" font-size="12.2" font-weight="700" fill="#8C3E1B">4. 二次 RLS 与脱敏拦截</text>
+  <text x="840" y="376" font-size="10.8" fill="#1B2B33">• 缺 tuple 时回表 entity_get</text>
+  <text x="840" y="394" font-size="10.8" fill="#1B2B33">• 二次校验 pred.matches_tuple</text>
+  <text x="840" y="412" font-size="10.8" fill="#8C3E1B">• TupleRedactHook (Outbound)</text>
+  <text x="840" y="428" font-size="10.4" fill="#46585F">Blocked 计数并剔除；Redacted 标脏</text>
+
+  <line x1="272" y1="385" x2="296" y2="385" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-flow)"/>
+  <line x1="532" y1="385" x2="556" y2="385" stroke="#245A6B" stroke-width="2" marker-end="url(#arr-flow)"/>
+  <line x1="798" y1="385" x2="822" y2="385" stroke="#8C3E1B" stroke-width="2" marker-end="url(#arr-warn)"/>
+
+  <!-- Downlink A -> B -->
+  <line x1="899" y1="260" x2="679" y2="286" stroke="#245A6B" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#arr-flow)"/>
+</svg>

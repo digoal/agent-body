@@ -14,6 +14,7 @@ mod role_pack_recall;
 pub mod role_pack_exam;
 pub mod role_pack_studio;
 pub mod role_pack_m3;
+mod role_pack_export;
 mod governance_scan;
 mod governance_collision;
 mod skill_vault_fs;

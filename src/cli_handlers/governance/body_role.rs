@@ -9,7 +9,7 @@ use agent_body::ecosystem::role_pack_exam::{
     promote_role_pack, run_role_exam, RoleExamOptions, RolePromoteOptions,
 };
 use agent_body::ecosystem::role_pack_m3::{
-    aggregate_role_gaps, export_sanitized_role_pack, RoleExportOptions,
+    aggregate_role_gaps, export_sanitized_role_pack, load_alias_map_file, RoleExportOptions,
 };
 use agent_body::ecosystem::role_pack_ops::{
     ingest_role_pack, recall_for_role, RoleIngestOptions,
@@ -369,24 +369,34 @@ pub(super) fn handle_body_role(
             dir,
             out,
             sanitize,
+            alias_map,
             force,
             json,
         } => {
+            let loaded_aliases = match alias_map.as_deref() {
+                Some(p) => load_alias_map_file(Path::new(p))?,
+                None => Default::default(),
+            };
             let report = export_sanitized_role_pack(
                 Path::new(&dir),
                 Path::new(&out),
-                &RoleExportOptions { sanitize, force },
+                &RoleExportOptions {
+                    sanitize,
+                    force,
+                    alias_map: loaded_aliases,
+                },
             )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 println!(
-                    "📦 去敏结晶导出完成: {} -> {} (files={}, placeholders={}, redacted_tables={}, sanitized_ok={})",
+                    "📦 去敏结晶导出完成: {} -> {} (files={}, placeholders={}, redacted_tables={}, aliases={}, sanitized_ok={})",
                     report.role_id,
                     report.out_dir,
                     report.exported_files.len(),
                     report.placeholder_corpus_files,
                     report.redacted_table_names,
+                    report.applied_alias_rules,
                     report.sanitized_ok
                 );
             }

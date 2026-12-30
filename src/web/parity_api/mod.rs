@@ -36,6 +36,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
 pub mod core_endpoints;
+pub mod employee_endpoints;
 pub mod enterprise_endpoints;
 pub mod evolution_collect_endpoints;
 pub mod fact_manual_endpoints;
@@ -54,6 +55,7 @@ pub mod skill_vault_endpoints;
 pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
 pub use core_endpoints::*;
+pub use employee_endpoints::*;
 pub use enterprise_endpoints::*;
 pub use evolution_collect_endpoints::*;
 pub use fact_manual_endpoints::*;
@@ -102,6 +104,9 @@ pub fn try_route_prefixed(
     }
     if path == "/api/v1/body/roles" || path.starts_with("/api/v1/body/roles/") {
         return try_route_body_roles(req, storage, auth_token);
+    }
+    if path == "/api/v1/body/employees" || path.starts_with("/api/v1/body/employees/") {
+        return try_route_body_employees(req, storage, auth_token);
     }
     if path.starts_with("/api/v1/feedback/anti-entropy") {
         return try_route_anti_entropy(req, storage, auth_token);

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="100%" height="auto">
+  <rect width="1120" height="560" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="36" fill="#1B2B33" font-size="18" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent Body 竞争护城河双轮模型：6 大硬实力 × 7 大软优势</text>
+  <text x="36" y="57" fill="#46585F" font-size="11.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">硬实力决定「今天能不能安全上生产」，软优势决定「3–5 年生态滚雪球与不可替代性」</text>
+  <line x1="36" y1="70" x2="1084" y2="70" stroke="#D9D5CB" stroke-width="1"/>
+
+  <!-- ==================== Left Panel: 6 Hard Strengths ==================== -->
+  <rect x="36" y="88" width="500" height="394" rx="8" fill="#EBF1EE" stroke="#245A6B" stroke-width="1.5"/>
+  <rect x="36" y="88" width="500" height="34" rx="8" fill="#245A6B"/>
+  <rect x="36" y="108" width="500" height="14" fill="#245A6B"/>
+  <text x="286" y="110" fill="#FFFFFF" font-size="12.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">硬实力支柱（Hard Power · 当下可实测验收）</text>
+
+  <!-- Hard 1 -->
+  <rect x="52" y="134" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="153" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">1. 单二进制微秒级确定性</text>
+  <text x="66" y="171" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Rust + SQLite 内嵌 · 0 外部依赖 · PDP P99=28µs · Shim p50=1µs</text>
+
+  <!-- Hard 2 -->
+  <rect x="52" y="191" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="210" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">2. 跨大脑零锁定连续性主权</text>
+  <text x="66" y="228" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">6 家客户端共享 &lt;=300 tok 胶囊 · Track 3 总 Token -47.28% · 轮次 -33.33%</text>
+
+  <!-- Hard 3 -->
+  <rect x="52" y="248" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="267" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">3. 环外 Fail-Closed 安全控制面</text>
+  <text x="66" y="285" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">对抗 42/42 (0% ASR) · CaMeL 污点 v2 · Gateway P99&lt;2ms · 钉扎验真</text>
+
+  <!-- Hard 4 -->
+  <rect x="52" y="305" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="324" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">4. 宿主机物理感官与多 Agent 并发控制</text>
+  <text x="66" y="342" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">端口防撞 · WFG 死锁消解 · 零 eBPF 写穿屏障 · 12 Agent CAS 零脑裂</text>
+
+  <!-- Hard 5 -->
+  <rect x="52" y="362" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="381" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">5. 企业级数字员工治理闭环 (RFC 25~32)</text>
+  <text x="66" y="399" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">幂等去重 · 载荷绑定审批 · Saga 补偿 · HMAC 工单回执 · 变更冻结窗</text>
+
+  <!-- Hard 6 -->
+  <rect x="52" y="419" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
+  <text x="66" y="438" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">6. 双口径诚实实证与 1536 项工程回归</text>
+  <text x="66" y="456" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Bench v4.1 (W1~W22) + 68 组配对真机 A/B · 0 unwrap/expect · 7 门禁</text>
+
+  <!-- ==================== Center Connector ==================== -->
+  <line x1="560" y1="100" x2="560" y2="470" stroke="#74A5AD" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <circle cx="560" cy="285" r="15" fill="#F7F6F2" stroke="#245A6B" stroke-width="1.5"/>
+  <text x="560" y="290" fill="#1E4B5A" font-size="15" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">×</text>
+
+  <!-- ==================== Right Panel: 7 Soft Advantages ==================== -->
+  <rect x="584" y="88" width="500" height="394" rx="8" fill="#F6EFEA" stroke="#BE653B" stroke-width="1.5"/>
+  <rect x="584" y="88" width="500" height="34" rx="8" fill="#BE653B"/>
+  <rect x="584" y="108" width="500" height="14" fill="#BE653B"/>
+  <text x="834" y="110" fill="#FFFFFF" font-size="12.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">软优势护城河（Soft Power · 决定 3–5 年生态壁垒）</text>
+
+  <!-- Soft 1 (Highlighted) -->
+  <rect x="600" y="131" width="468" height="44" rx="5" fill="#FFF8F3" stroke="#BE653B" stroke-width="1.5"/>
+  <text x="614" y="149" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">1. PG 级四层可扩展生态（核心软优势）</text>
+  <text x="614" y="166" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">零编译包 → 轨 B FDW 沙盒 → 12 contrib/ 插件 → 3 款精简发行版</text>
+
+  <!-- Soft 2 -->
+  <rect x="600" y="181" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="198" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">2. 商业中立性与「独立裁判位」</text>
+  <text x="614" y="214" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">不卖 Token / 不绑云席位 · 敢于披露竞品与自家 Track 1 冷启动税</text>
+
+  <!-- Soft 3 -->
+  <rect x="600" y="228" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="245" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">3. 反虚胖 / 诚实度量文化</text>
+  <text x="614" y="261" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">FEATURE_CATALOG 6 态裁决（敢标 Vaporware）· 三档执行力诚实分级</text>
+
+  <!-- Soft 4 -->
+  <rect x="600" y="275" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="292" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">4. 递弱代偿与极简可组合性</text>
+  <text x="614" y="308" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">不替编排/沙箱/KMS/OLTP · 借势 LangGraph / E2B / Docker 共生</text>
+
+  <!-- Soft 5 -->
+  <rect x="600" y="322" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="339" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">5. FDE × 企业 HR 组织语言落地力</text>
+  <text x="614" y="355" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">岗位包一键入职 / 脱敏导出 (alias-map) · DEID / OKR / KPI / 周报</text>
+
+  <!-- Soft 6 -->
+  <rect x="600" y="369" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="386" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">6. O(1) 一等公民纪律与活体自进化</text>
+  <text x="614" y="402" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">16 类资产零漂移审计 · 8 篇扩展最佳实践 + 32 张 SVG 可复现样板</text>
+
+  <!-- Soft 7 -->
+  <rect x="600" y="416" width="468" height="41" rx="5" fill="#FFFFFF" stroke="#DFC8B9" stroke-width="1"/>
+  <text x="614" y="433" fill="#8D4C2D" font-size="10.5" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">7. Apache-2.0 商业友好与渐进隐私主权</text>
+  <text x="614" y="449" fill="#46585F" font-size="9.2" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">无 AGPL 传染风险 · 本地零上传默认安全 · 支持内网离线合规部署</text>
+
+  <!-- ==================== Bottom Flywheel Bar ==================== -->
+  <rect x="36" y="498" width="1048" height="44" rx="6" fill="#FFFFFF" stroke="#D9D5CB" stroke-width="1.2"/>
+  <text x="560" y="524" fill="#1E4B5A" font-size="11.5" font-weight="bold" text-anchor="middle" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">飞轮闭环：硬实力赢下第一批生产信任  →  四层扩展与开源样板吸引社区共建  →  商业中立与诚实度量沉淀长期迁移壁垒</text>
+</svg>

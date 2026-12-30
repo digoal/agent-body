@@ -4,6 +4,7 @@ use agent_body::config::Config;
 use agent_body::storage::Storage;
 
 mod cli_args;
+mod cli_emp_args;
 mod cli_fact_subcommands;
 mod cli_memory_args;
 mod cli_role_args;
@@ -555,6 +556,10 @@ mod tests {
 
     #[test]
     fn test_cli_1to1_mcp_subcommands_parse() {
+        std::thread::Builder::new()
+            .name("cli-parse-test".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
         assert!(Cli::try_parse_from(["agent-body", "asset", "register", "--path", "/root/new/tmp/a.py", "--type", "script"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "pre", "--tool-name", "bind_port", "--args", "{\"port\":8080}"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "post", "--tool-name", "write_file", "--args", "{\"path\":\"/tmp/a\"}"]).is_ok());
@@ -652,5 +657,11 @@ mod tests {
             b_confirm.command,
             Commands::Body { action: BodyCommands::Branches { restore: Some(ref id), confirm: true, gc: false, branch_dir: Some(_), .. } } if id == "br-demo-1"
         ));
+        assert!(Cli::try_parse_from(["agent-body", "body", "emp", "init", "--tenant", "acme", "--role-family", "pg-dba", "--name", "demo"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "emp", "report", "deid:acme:pg-dba:001", "--cadence", "weekly", "--format", "html", "--narrative"]).is_ok());
+            })
+            .expect("spawn cli parse test thread")
+            .join()
+            .expect("cli parse test thread panicked");
     }
 }

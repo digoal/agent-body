@@ -96,7 +96,7 @@ fn core_profile_strictly_frozen_and_new_actions_parity() {
 
 #[test]
 fn feature_catalog_18_and_wave3_calibration_regressions() {
-    assert_eq!(FEATURE_CATALOG.len(), 23);
+    assert_eq!(FEATURE_CATALOG.len(), 24);
     let storage = Storage::open_in_memory().expect("open_in_memory");
 
     // Wave 3 calibration: undo_checkpoint dry_run excluded & deleted_new_file counted ok
