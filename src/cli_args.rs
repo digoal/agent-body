@@ -463,6 +463,24 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "0-Token 扫描 6 类硬摩擦并输出带跨机指纹 ab-fp:<12hex> 的 GitHub Issue 候选列表")]
+    IssueCandidates {
+        #[arg(long, default_value = "14d")] window: String,
+        #[arg(long, default_value_t = 3)] min_count: usize,
+        #[arg(long, default_value = "l1", help = "外发隐私分级: l0 | l1 | l2")] tier: String,
+        #[arg(long, help = "按分类过滤: self_fault | guard_fp | waste_signal | dx_friction | perf_regression | capability_gap")] category: Option<String>,
+        #[arg(long, default_value = "digoal/agent-body")] repo: String,
+        #[arg(long, default_value_t = false)] json: bool,
+    },
+    #[command(about = "生成单题脱敏 GitHub Issue 草案与指纹查重 +1 评论模板（0 Token 确定性模板）")]
+    IssueDraft {
+        #[arg(long, help = "指定指纹（如 ab-fp:1234567890ab）；省略时取最高优先级候选")] fingerprint: Option<String>,
+        #[arg(long, default_value = "14d")] window: String,
+        #[arg(long, default_value_t = 1)] min_count: usize,
+        #[arg(long, default_value = "digoal/agent-body")] repo: String,
+        #[arg(long, help = "可选落盘 Markdown 路径")] out: Option<PathBuf>,
+        #[arg(long, default_value_t = false)] json: bool,
+    },
     #[command(about = "输出 Prometheus / OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件与进程遥测）")]
     Metrics {
         #[arg(long, default_value = "prometheus", help = "输出格式: prometheus | json")]

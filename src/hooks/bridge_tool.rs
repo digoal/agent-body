@@ -309,6 +309,15 @@ pub(crate) fn try_pre_tool_fast_with_yield(
         }
         "read_file" | "view_file" | "read" => {
             let read_path = extract_tool_file_path(args);
+            if read_path.contains("/tmp/distill/") || read_path.contains("\\tmp\\distill\\") {
+                crate::feedback::issue_flywheel::record_friction_signal_best_effort(
+                    "distill_reread",
+                    client.as_str(),
+                    tname,
+                    "distill_fallback_read",
+                    "distill_log_reread",
+                );
+            }
             // B/C 安全红线：敏感凭据路径（~/.ssh、.env 等）绝不可受 A 层让位影响
             if let Some(desc) = check_resolved_path_policy(read_path, cwd, true) {
                 return Some(deny_sensitive_path(read_path, desc, true));

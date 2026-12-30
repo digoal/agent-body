@@ -300,6 +300,99 @@ pub(super) fn handle_body_telemetry(
                 println!("  - 复现命令: {}", res.replay_bench_command);
             }
         }
+        BodyCommands::IssueCandidates {
+            window,
+            min_count,
+            tier,
+            category,
+            repo,
+            json,
+        } => {
+            use agent_body::config::Config;
+            use agent_body::feedback::issue_flywheel::{
+                IssueCandidatesOptions, IssueFlywheelEngine, PrivacyTier,
+            };
+            let parsed_tier = PrivacyTier::parse_str(&tier).ok_or_else(|| {
+                anyhow::anyhow!("无效的隐私分级 '{}': 仅支持 l0 | l1 | l2", tier)
+            })?;
+            let cfg = Config::load_effective_or_default();
+            let rep = IssueFlywheelEngine::collect_candidates(
+                storage,
+                &cfg,
+                &IssueCandidatesOptions {
+                    window,
+                    min_count,
+                    tier: parsed_tier,
+                    category_filter: category,
+                    repo,
+                },
+            )?;
+            let out_json = serde_json::to_string_pretty(&rep)?;
+            super::body::record_cli_body_state(storage, &out_json, t0);
+            if json {
+                println!("{}", out_json);
+            } else {
+                println!(
+                    "🛰️  0-Token Issue 候选扫描 (window={} | min_count={} | tier={} | 晋级={} | 抑制={})",
+                    rep.window,
+                    rep.min_count,
+                    rep.privacy_tier,
+                    rep.candidates.len(),
+                    rep.suppressed_below_threshold
+                );
+                for c in &rep.candidates {
+                    println!(
+                        "  - [{}][{}] {} ({}x) | {} | {}",
+                        c.severity, c.category, c.fingerprint, c.occurrences, c.component, c.title_hint
+                    );
+                }
+                println!(
+                    "  - 隐私复检: verified_clean={} (secrets={}, paths={}, ips={}, emails={}, urls={})",
+                    rep.privacy_audit.verified_clean,
+                    rep.privacy_audit.secret_redactions,
+                    rep.privacy_audit.path_masks,
+                    rep.privacy_audit.private_ip_masks,
+                    rep.privacy_audit.email_masks,
+                    rep.privacy_audit.url_masks
+                );
+            }
+        }
+        BodyCommands::IssueDraft {
+            fingerprint,
+            window,
+            min_count,
+            repo,
+            out,
+            json,
+        } => {
+            use agent_body::config::Config;
+            use agent_body::feedback::issue_flywheel::{IssueDraftOptions, IssueFlywheelEngine};
+            let cfg = Config::load_effective_or_default();
+            let draft = IssueFlywheelEngine::build_draft(
+                storage,
+                &cfg,
+                &IssueDraftOptions {
+                    window,
+                    min_count,
+                    fingerprint,
+                    repo,
+                    out_path: out,
+                },
+            )?;
+            let out_json = serde_json::to_string_pretty(&draft)?;
+            super::body::record_cli_body_state(storage, &out_json, t0);
+            if json {
+                println!("{}", out_json);
+            } else {
+                println!("{}", draft.issue_markdown);
+                println!("--- 查重命令 ---\n{}", draft.gh_dedup_command);
+                println!("--- 命中已有 Issue 时的 +1 评论 ---\n{}", draft.dedup_comment_markdown);
+                println!("--- 确认无重复后建单命令 ---\n{}", draft.gh_create_command);
+                if let Some(p) = draft.written_path {
+                    println!("已落盘草案: {}", p);
+                }
+            }
+        }
         BodyCommands::Sessions { ttl_secs, limit, json } => {
             let rows = agent_body::web::sessions::build_active_sessions(
                 storage.provider().as_ref(),

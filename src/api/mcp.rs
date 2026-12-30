@@ -272,11 +272,27 @@ impl McpServer {
                         }
                     }
                     Err(e) => {
+                        let msg = e.to_string();
+                        let lower = msg.to_ascii_lowercase();
+                        let is_dx = msg.contains("缺少")
+                            || msg.contains("不支持")
+                            || msg.contains("必填")
+                            || lower.contains("missing")
+                            || lower.contains("invalid")
+                            || lower.contains("unknown");
+                        let (kind, action) = if is_dx {
+                            ("dx_friction", "mcp_param_error")
+                        } else {
+                            ("self_fault", "mcp_internal_error")
+                        };
+                        crate::feedback::issue_flywheel::record_friction_signal_best_effort(
+                            kind, "mcp", tool_name, action, &msg,
+                        );
                         let result = serde_json::json!({
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": format!("Tool execution error: {}", e)
+                                    "text": format!("Tool execution error: {}", msg)
                                 }
                             ],
                             "isError": true
