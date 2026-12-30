@@ -406,6 +406,32 @@ pub fn compute_employee_kpi(
     compute_kpi_for_profile(storage, &profile, start, end)
 }
 
+/// 确定性指标键白名单（`auto_metric` KR 与 `counter_metrics` 唯一真相源）
+pub const KNOWN_AUTO_METRIC_KEYS: &[&str] = &[
+    "closed_tickets",
+    "first_pass_rate",
+    "tool_success_rate",
+    "redline_breach_count",
+    "redline_breaches",
+    "rollback_rate",
+    "idempotency_blocks",
+    "independent_closure_rate",
+    "handoff_escalations",
+    "loop_breaker_triggers",
+    "est_tokens_saved",
+    "budget_compliance_rate",
+    "knowledge_gap_signals",
+    "zero_hit_count",
+    "exam_pass_rate",
+    "overall_kpi_score",
+];
+
+/// 判断指标键是否在确定性指标字典中
+pub fn is_known_auto_metric_key(metric_key: &str) -> bool {
+    let norm = metric_key.trim().to_ascii_lowercase();
+    KNOWN_AUTO_METRIC_KEYS.contains(&norm.as_str())
+}
+
 /// 确定性指标字典（`auto_metric` KR 与 `counter_metrics` 唯一真相源）
 pub fn lookup_auto_metric(kpi: &KpiFiveDimReport, metric_key: &str) -> Option<f64> {
     match metric_key.trim().to_ascii_lowercase().as_str() {

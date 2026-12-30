@@ -1,6 +1,7 @@
 pub mod asset_links;
 pub mod core;
 pub mod fact_manual;
+pub(crate) mod gateway_config;
 pub mod governance;
 pub mod init;
 pub mod memory_core;

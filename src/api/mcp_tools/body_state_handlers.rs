@@ -816,7 +816,12 @@ impl McpToolRegistry {
                     "revoked" | "revoke" => crate::body::approval::ApprovalRequestStatus::Revoked,
                     other => bail!("无效审批裁决: {other}"),
                 };
-                let decided_by = arg_str_trimmed(args, "decided_by").unwrap_or("human-operator");
+                if decision == crate::body::approval::ApprovalRequestStatus::Approved {
+                    bail!(
+                        "职责分离(SoD)阻断: MCP 工具面属于 Agent 执行信道，禁止通过 MCP 直接放行 HITL 审批 (decision=approved)。请由人类审批人通过受控 CLI (`agent-body body approval-decide`) 或鉴权 Web 控制台 (`POST /api/v1/body/approvals/decide`) 裁决；MCP 仅允许查询或撤回/拒绝 (`revoked`/`rejected`)。"
+                    );
+                }
+                let decided_by = arg_str_trimmed(args, "decided_by").unwrap_or("mcp-agent");
                 let req = crate::body::approval::decide_approval(
                     self.storage.provider().as_ref(),
                     request_id,

@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::benchmark::provenance::sha256_hex;
 use crate::body::employee_identity::{emit_employee_telemetry, require_employee, TimelineMarker};
-pub use super::employee_kpi_calc::{compute_employee_kpi, lookup_auto_metric};
+pub use super::employee_kpi_calc::{
+    compute_employee_kpi, is_known_auto_metric_key, lookup_auto_metric, KNOWN_AUTO_METRIC_KEYS,
+};
 use crate::hooks::prescription::truncate_utf8_bytes;
 use crate::scanner::SecretRedactor;
 use crate::storage::canonical::CANONICAL_AUDIT_SOURCE;
@@ -405,9 +407,19 @@ pub fn parse_okr_contract_str(raw: &str, hint_ext: Option<&str>) -> Result<OkrCo
     if contract.objectives.is_empty() {
         bail!("OKR 契约至少需要定义一个 Objective");
     }
-    // 硬不变量 DE-H7: 反指标护栏强制必填
+    // 硬不变量 DE-H7: 反指标护栏强制必填且指标键必须命中确定性白名单
     if contract.counter_metrics.is_empty() {
         bail!("OKR 契约必须至少声明一条反指标护栏 (counter_metrics) — 禁止无安全护栏上岗");
+    }
+    for cm in &contract.counter_metrics {
+        if !is_known_auto_metric_key(&cm.metric_key) {
+            bail!(
+                "OKR 反指标 '{}' 使用了未知 metric_key '{}'；合法指标键: {}",
+                cm.id,
+                cm.metric_key,
+                KNOWN_AUTO_METRIC_KEYS.join(", ")
+            );
+        }
     }
     for obj in &contract.objectives {
         if obj.key_results.is_empty() {
@@ -475,6 +487,23 @@ pub fn save_okr_contract(
             "counter_metrics empty",
         );
         bail!("OKR 契约必须至少声明一条反指标护栏 (counter_metrics)");
+    }
+    for cm in &contract.counter_metrics {
+        if !is_known_auto_metric_key(&cm.metric_key) {
+            emit_employee_telemetry(
+                storage,
+                "okr_set",
+                "rejected_invalid_counter_metric",
+                &profile.deid,
+                &cm.metric_key,
+            );
+            bail!(
+                "OKR 反指标 '{}' 使用了未知 metric_key '{}'；合法指标键: {}",
+                cm.id,
+                cm.metric_key,
+                KNOWN_AUTO_METRIC_KEYS.join(", ")
+            );
+        }
     }
     let now = Utc::now().to_rfc3339();
     contract.schema_version = DE_OKR_SCHEMA_VERSION.to_string();
@@ -714,9 +743,17 @@ pub fn evaluate_employee_okr(
     let mut counter_results = Vec::new();
     let mut veto_reasons = Vec::new();
     for cm in &contract.counter_metrics {
-        let actual = lookup_auto_metric(kpi, &cm.metric_key).unwrap_or(0.0);
-        let passed = cm.op.evaluate(actual, cm.threshold);
-        if !passed {
+        let (actual, passed) = match lookup_auto_metric(kpi, &cm.metric_key) {
+            Some(val) => (val, cm.op.evaluate(val, cm.threshold)),
+            None => {
+                veto_reasons.push(format!(
+                    "[{}] {} (metric_key '{}' 未知或不可用，按 fail-closed 阻断): {}",
+                    cm.id, cm.title, cm.metric_key, cm.veto_reason
+                ));
+                (0.0, false)
+            }
+        };
+        if !passed && lookup_auto_metric(kpi, &cm.metric_key).is_some() {
             veto_reasons.push(format!(
                 "[{}] {} (actual={actual}, threshold={} {}): {}",
                 cm.id,
@@ -967,5 +1004,69 @@ veto_reason = "触碰安全红线"
             .expect("some");
         assert!(!eval.veto_triggered);
         assert_eq!(eval.weighted_kr_score, 1.0);
+    }
+
+    #[test]
+    fn rejects_unknown_counter_metric_key_on_parse_and_save() {
+        let bad_toml = r#"
+contract_id = "okr-bad-key"
+period = "2026-Q4"
+[[objectives]]
+obj_id = "O1"
+title = "Test"
+[[objectives.key_results]]
+kr_id = "KR1"
+title = "Do stuff"
+kind = "human_milestone"
+op = "gte"
+target = 1.0
+[[counter_metrics]]
+id = "CM1"
+title = "拼错反指标键"
+metric_key = "safety.redline_breaches"
+op = "eq"
+threshold = 0.0
+veto_reason = "触碰安全红线"
+"#;
+        let err = parse_okr_contract_str(bad_toml, Some("toml")).expect_err("unknown metric_key must fail");
+        assert!(err.to_string().contains("safety.redline_breaches"));
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let p = register_employee(
+            &storage,
+            &RegisterEmployeeInput {
+                tenant: "acme".into(),
+                role_family: "sre".into(),
+                display_name: "值班 SRE".into(),
+                ..Default::default()
+            },
+        )
+        .expect("register");
+        let mut legacy: OkrContract = toml::from_str(bad_toml).expect("raw deserialize");
+        legacy.deid = p.deid.clone();
+        let save_err = save_okr_contract(&storage, &p.deid, legacy.clone(), Some("lead"))
+            .expect_err("save must reject unknown metric_key");
+        assert!(save_err.to_string().contains("未知 metric_key"));
+
+        let now = Utc::now().to_rfc3339();
+        legacy.schema_version = DE_OKR_SCHEMA_VERSION.to_string();
+        legacy.created_at = now.clone();
+        legacy.updated_at = now.clone();
+        append_okr_event(
+            &storage,
+            &p.deid,
+            EVENT_OKR_SET,
+            &now,
+            serde_json::to_value(&legacy).expect("serialize legacy"),
+        )
+        .expect("append legacy event");
+
+        let kpi = compute_employee_kpi(&storage, &p.deid, None, None).expect("kpi");
+        let eval = evaluate_employee_okr(&storage, &p.deid, Some("2026-Q4"), &kpi)
+            .expect("eval")
+            .expect("some");
+        assert!(eval.veto_triggered);
+        assert!(!eval.counter_results[0].passed);
+        assert!(eval.recommendation.reasons[0].contains("fail-closed"));
     }
 }

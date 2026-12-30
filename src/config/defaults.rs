@@ -777,9 +777,14 @@ pub fn default_skills_dirs() -> Vec<PathBuf> {
         default_workspace_base().join("skills"),
         home.join(".agent-body").join("skills"),
         home.join(".gemini/config/skills"),
+        home.join(".gemini/skills"),
         home.join(".agents/skills"),
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/antigravity-cli/builtin/skills"),
+        home.join(".claude/skills"),
+        home.join(".cursor/skills"),
+        home.join(".codex/skills"),
+        home.join(".hermes/skills"),
     ];
     let mut out = Vec::new();
     for c in candidates {

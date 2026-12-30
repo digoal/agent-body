@@ -215,7 +215,7 @@ impl SkillCatalogScanner {
         Self { storage }
     }
 
-    /// 扫描默认宿主机 SKILL 目录集合及冷库停泊目录
+    /// 扫描默认宿主机 SKILL 目录集合及冷库停泊目录，并同步 skill 资产表以打通 `skill collisions`
     pub fn scan_default_roots(&self) -> Result<(usize, usize)> {
         let roots = crate::config::Config::load_effective_or_default().effective_skills_dirs();
         let (mut cnt, mut tokens) = self.scan_roots(&roots)?;
@@ -226,6 +226,15 @@ impl SkillCatalogScanner {
                 tokens += vtok;
             }
         }
+        let default_sources = super::governance_scan::default_scan_sources();
+        let skill_only_sources = super::governance::ArtifactScanSources {
+            skill_roots: default_sources.skill_roots,
+            mcp_configs: Vec::new(),
+            script_roots: Vec::new(),
+            verify_envs: Vec::new(),
+            verify_env_roots: Vec::new(),
+        };
+        super::governance_scan::sync_from_sources(&self.storage, &skill_only_sources)?;
         Ok((cnt, tokens))
     }
 
@@ -507,6 +516,54 @@ mcp_servers:
         assert!(!rec.description.contains("sk-proj-abcdefghijklmnopqrstuvwxyz"));
         assert!(rec.description.starts_with("[EXTERNAL_UNTRUSTED_TEXT]"));
         assert!(!rec.description.contains("<system>"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_default_skills_dirs_include_claude_and_cursor() {
+        let dirs = crate::config::default_skills_dirs();
+        assert!(dirs.iter().any(|p| p.ends_with(".claude/skills")));
+        assert!(dirs.iter().any(|p| p.ends_with(".cursor/skills")));
+    }
+
+    #[test]
+    fn test_skill_sync_feeds_collision_detection() {
+        let tmp = std::env::temp_dir().join(format!("body_skill_col_{}", uuid::Uuid::new_v4()));
+        let root_a = tmp.join("claude_skills");
+        let root_b = tmp.join("cursor_skills");
+        let skill_a = root_a.join("dup-skill");
+        let skill_b = root_b.join("dup-skill");
+        fs::create_dir_all(&skill_a).expect("mkdir a");
+        fs::create_dir_all(&skill_b).expect("mkdir b");
+        let body = "---\nname: dup-skill\ndescription: Duplicate skill for collision test\n---\n# body\n";
+        fs::write(skill_a.join("SKILL.md"), body).expect("write a");
+        fs::write(skill_b.join("SKILL.md"), body).expect("write b");
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let scanner = SkillCatalogScanner::new(storage.clone());
+        let (cnt, _) = scanner.scan_roots(&[root_a.clone(), root_b.clone()]).expect("scan");
+        assert_eq!(cnt, 2);
+
+        let sources = crate::ecosystem::governance::ArtifactScanSources {
+            skill_roots: vec![
+                ("claude".to_string(), root_a),
+                ("cursor".to_string(), root_b),
+            ],
+            mcp_configs: Vec::new(),
+            script_roots: Vec::new(),
+            verify_envs: Vec::new(),
+            verify_env_roots: Vec::new(),
+        };
+        crate::ecosystem::governance_scan::sync_from_sources(&storage, &sources).expect("sync");
+        let col = crate::ecosystem::governance::detect_collisions_in_storage(
+            &storage,
+            Some("skill"),
+            false,
+        )
+        .expect("detect");
+        assert!(col.total_artifacts >= 2, "expected >=2 artifacts, got {}", col.total_artifacts);
+        assert!(col.total_collisions >= 1, "expected >=1 collision, got {}", col.total_collisions);
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -156,26 +156,40 @@ pub(super) fn handle_body_role(
                 },
             )?;
             let mut config_mounted = false;
+            let mut unmounted_role_guards = Vec::new();
             if let Some(cfg_path) = mount_config {
                 let p = Path::new(&cfg_path);
                 let raw = fs::read_to_string(p)
                     .with_context(|| format!("读取配置文件失败: {}", p.display()))?;
-                let (updated, added, enabled_changed, _final_enabled) =
-                    crate::cli_handlers::ops::upsert_gateway_gene_pack_toml(
+                let stale_role_guards: Vec<String> = list_roles_projection(storage)?
+                    .roles
+                    .into_iter()
+                    .filter(|r| r.role_id != report.role_id)
+                    .filter_map(|r| r.guards_path)
+                    .filter(|gp| gp.trim() != report.guards_path.trim())
+                    .collect();
+                let (updated, added, removed, enabled_changed, _final_enabled) =
+                    crate::cli_handlers::gateway_config::replace_role_gateway_gene_pack_toml(
                         &raw,
                         &report.guards_path,
+                        &stale_role_guards,
                         enable_gateway,
                     )?;
-                if added || enabled_changed {
+                if added || !removed.is_empty() || enabled_changed {
                     fs::write(p, updated)
                         .with_context(|| format!("写回配置文件失败: {}", p.display()))?;
                     config_mounted = true;
                 }
+                unmounted_role_guards = removed;
             }
             if json {
                 let mut val = serde_json::to_value(&report)?;
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("config_mounted".to_string(), serde_json::json!(config_mounted));
+                    obj.insert(
+                        "unmounted_role_guards".to_string(),
+                        serde_json::json!(unmounted_role_guards),
+                    );
                 }
                 println!("{}", serde_json::to_string_pretty(&val)?);
             } else {
@@ -188,6 +202,9 @@ pub(super) fn handle_body_role(
                 );
                 if config_mounted {
                     println!("   已幂等挂载 guards.toml -> {}", report.guards_path);
+                }
+                if !unmounted_role_guards.is_empty() {
+                    println!("   已卸载旧角色 guards.toml -> {:?}", unmounted_role_guards);
                 }
             }
         }
@@ -276,28 +293,42 @@ pub(super) fn handle_body_role(
                 },
             )?;
             let mut config_mounted = false;
+            let mut unmounted_role_guards = Vec::new();
             if let (Some(cfg_path), Some(guards_path)) =
                 (mount_config, report.guards_path.as_deref())
             {
                 let p = Path::new(&cfg_path);
                 let raw = fs::read_to_string(p)
                     .with_context(|| format!("读取配置文件失败: {}", p.display()))?;
-                let (updated, added, enabled_changed, _final_enabled) =
-                    crate::cli_handlers::ops::upsert_gateway_gene_pack_toml(
+                let stale_role_guards: Vec<String> = list_roles_projection(storage)?
+                    .roles
+                    .into_iter()
+                    .filter(|r| r.role_id != report.active_role_id)
+                    .filter_map(|r| r.guards_path)
+                    .filter(|gp| gp.trim() != guards_path.trim())
+                    .collect();
+                let (updated, added, removed, enabled_changed, _final_enabled) =
+                    crate::cli_handlers::gateway_config::replace_role_gateway_gene_pack_toml(
                         &raw,
                         guards_path,
+                        &stale_role_guards,
                         enable_gateway,
                     )?;
-                if added || enabled_changed {
+                if added || !removed.is_empty() || enabled_changed {
                     fs::write(p, updated)
                         .with_context(|| format!("写回配置文件失败: {}", p.display()))?;
                     config_mounted = true;
                 }
+                unmounted_role_guards = removed;
             }
             if json {
                 let mut val = serde_json::to_value(&report)?;
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("config_mounted".to_string(), serde_json::json!(config_mounted));
+                    obj.insert(
+                        "unmounted_role_guards".to_string(),
+                        serde_json::json!(unmounted_role_guards),
+                    );
                 }
                 println!("{}", serde_json::to_string_pretty(&val)?);
             } else {
@@ -309,6 +340,9 @@ pub(super) fn handle_body_role(
                     report.version,
                     &report.pack_sha256[..report.pack_sha256.len().min(12)]
                 );
+                if !unmounted_role_guards.is_empty() {
+                    println!("   已卸载旧角色 guards.toml -> {:?}", unmounted_role_guards);
+                }
             }
         }
         RoleCommands::Report {

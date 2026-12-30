@@ -807,6 +807,23 @@ pub fn decide_approval_at(
         );
     }
 
+    if decision == ApprovalRequestStatus::Approved
+        && actor.eq_ignore_ascii_case(req.requested_by.trim())
+    {
+        emit_hitl_telemetry(
+            provider,
+            &req.action,
+            "hitl_resolve",
+            "rejected_sod",
+            &format!("req={request_id} self_approve={actor}"),
+        );
+        bail!(
+            "职责分离(SoD)阻断: 申请人 '{}' 不可审批自身提交的请求 {}",
+            actor,
+            req.request_id
+        );
+    }
+
     req.status = decision;
     req.decided_by = Some(actor.to_string());
     req.decided_at = Some(now.to_rfc3339());
@@ -856,6 +873,97 @@ mod tests {
     use super::*;
     use crate::hooks::telemetry_sink::load_recent_hook_telemetry_events;
     use crate::storage::Storage;
+
+    #[test]
+    fn rejects_self_approval_sod() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let store = storage.provider();
+        let req = request_approval(
+            store.as_ref(),
+            &ApprovalQueueInput {
+                action: "deploy_prod".to_string(),
+                target: Some("svc-api".to_string()),
+                requested_by: "agent-ops".to_string(),
+                reason: "hotfix".to_string(),
+                payload_sha256: None,
+                ttl_secs: 300,
+            },
+        )
+        .expect("request approval");
+
+        let err = decide_approval(
+            store.as_ref(),
+            &req.request_id,
+            ApprovalRequestStatus::Approved,
+            "agent-ops",
+            Some("self-lgtm"),
+        )
+        .expect_err("self-approval must be blocked by SoD");
+        assert!(err.to_string().contains("职责分离(SoD)阻断"));
+
+        let err_case = decide_approval(
+            store.as_ref(),
+            &req.request_id,
+            ApprovalRequestStatus::Approved,
+            "Agent-Ops",
+            Some("case-bypass"),
+        )
+        .expect_err("case-insensitive self-approval must be blocked by SoD");
+        assert!(err_case.to_string().contains("职责分离(SoD)阻断"));
+
+        let pending = list_pending_approvals(store.as_ref());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].status, ApprovalRequestStatus::Pending);
+    }
+
+    #[test]
+    fn allows_requester_to_revoke_or_reject_own_request_and_distinct_human_approver() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let store = storage.provider();
+        let req1 = request_approval(
+            store.as_ref(),
+            &ApprovalQueueInput {
+                action: "deploy_prod".to_string(),
+                target: Some("svc-a".to_string()),
+                requested_by: "agent-ops".to_string(),
+                reason: "cancel".to_string(),
+                payload_sha256: None,
+                ttl_secs: 300,
+            },
+        )
+        .expect("req1");
+        let revoked = decide_approval(
+            store.as_ref(),
+            &req1.request_id,
+            ApprovalRequestStatus::Revoked,
+            "agent-ops",
+            Some("withdrawn"),
+        )
+        .expect("requester may revoke own request");
+        assert_eq!(revoked.status, ApprovalRequestStatus::Revoked);
+
+        let req2 = request_approval(
+            store.as_ref(),
+            &ApprovalQueueInput {
+                action: "deploy_prod".to_string(),
+                target: Some("svc-b".to_string()),
+                requested_by: "agent-ops".to_string(),
+                reason: "approve".to_string(),
+                payload_sha256: None,
+                ttl_secs: 300,
+            },
+        )
+        .expect("req2");
+        let approved = decide_approval(
+            store.as_ref(),
+            &req2.request_id,
+            ApprovalRequestStatus::Approved,
+            "human-lead",
+            Some("lgtm"),
+        )
+        .expect("distinct human approver succeeds");
+        assert_eq!(approved.status, ApprovalRequestStatus::Approved);
+    }
 
     #[test]
     fn issue_and_consume_single_use_and_reject_replay() {
