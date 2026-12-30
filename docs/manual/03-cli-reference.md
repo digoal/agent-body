@@ -722,6 +722,8 @@ agent-body [OPTIONS] <COMMAND>
   - `evolution [--window 24h|7d|30d|all] [--snapshot] [--history 10] [--features] [--json]`: **终局罗盘 v2 (`v2_endgame`)** 产品自进化可观测性体检台（0 新表 / 0 新 SPI / 0 新 MCP 工具）：按 4 大加权支柱评估 **10 项终局护城河断言**（象限 B `35%`: `B1~B4`、象限 C `40%`: `C1~C4` 含去噪 `C4_AOPCC_TRUE_RECOVERY`、象限 A `15%`: `A1_TRANSITIONAL_TOKEN_ROI`、底盘 `10%`: `R1_BENCHMARK_AND_RUNTIME_FLOOR`）与 **Layer 0 反指标护栏**（`G1~G3`），输出 `FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列、失败聚类（`FailureCluster`）与 CLI/MCP 采纳度；传 `--snapshot` 时写入 `kernel_event_log`（stream `"evolution_obs"`），跨模型比较（`v1_claims` → `v2_endgame`）置 `model_changed: true` 并附 `comparison_note`；传 `--features` 时追加输出 Wave 3/4/5 **反虚胖 Feature Scorecard**（基于 `FEATURE_CATALOG` **22 项**合约的 6 态裁决：`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`、慢漂移告警与 O(1) 失败分类汇总 `failure_taxonomy_summary`）。
   - `evolution-collect [--mode off|standard|deep] [--snapshot-interval-secs <N>] [--shadow-sample-rate <0..1>] [--harvest <true|false>] [--json]`: 查看或持久化日常零额外 Token 产品进化采集档位（`[evolution]`，默认 `standard`；**严格保证 `+0 tokens` / 100% 本地确定性 Rust / 0 新 MCP 工具**）。`deep` 模式仅在 `body_only` 下按采样率静音旁路运行只读 Shadow A/B 落库，绝不修改 LLM 返回正文。
   - `evolution-export [--window 14d] [--out <DIR>] [--json]`: 一键导出脱敏产品改进包（`evolution_digest.md` + 可直接喂给 `hooks replay-bench` 的 `harvest_regression.jsonl` + 含 SHA-256 与隐私审计证明的 `manifest.json`），写盘后执行 fail-closed 零明文凭据/零裸 `$HOME` 复核。
+  - `issue-candidates [--window 14d] [--min-count 3] [--tier l0|l1|l2] [--category <CAT>] [--repo digoal/agent-body] [--json]`: **RFC 36** 零 Token 扫描 6 类硬摩擦（`self_fault` / `guard_fp` / `waste_signal` / `dx_friction` / `perf_regression` / `capability_gap`），按跨机稳定指纹 `ab-fp:<12hex>` 归并并执行 L0/L1/L2 白名单脱敏与 fail-closed 复检。
+  - `issue-draft [--fingerprint <ab-fp:12hex>] [--window 14d] [--min-count 1] [--repo digoal/agent-body] [--out <FILE>] [--json]`: 生成单题 GitHub Issue Markdown 草案（内嵌 `<!-- ab-fp:<12hex> -->`）及命中已有 Issue 时的 `+1` 环境矩阵评论模板与 `gh` 查重/建单命令（配套 Skill: `skills/agent-body-issue-reporter/SKILL.md`）。
   - `approve --action <ACTION> [--target <TARGET>] [--issued-by <USER>] [--ttl-secs 300] [--payload-sha256 <HASH>] [--ticket-ref <REF>] [--bound-agent <ID>] [--risk-summary <TEXT>] [--json]`: 签发带外一次性 L2 审批令牌（用于 `lock_force_release` / `env_gc` / `link_repair_apply` / `runtime_mode_update` 等高风险操作，防 AI 自确认、原子防重放；Wave 4 新增参数/工单/Agent 绑定字段，防「批 A 执 B」）。
   - `receipt [--session-id <ID>] [--ticket-ref <REF>] [--agent-id <ID>] [--file <PATH>...] [--verify <RECEIPT_ID>] [--list] [--limit 20] [--json]`: **Wave 4 防篡改工单回执**，按会话/工单生成含 SHA-256 指纹的交付回执、支持 `--verify` 离线验真或 `--list` 列出近期回执（0 新建表）。
   - `idempotency-list [--limit 20] [--json]`: **Wave 4 幂等去重守卫** 只读列表，核验高风险副作用拦截与缓存重放记录。
@@ -765,6 +767,8 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body evolution-collect
   agent-body body evolution-collect --mode deep --shadow-sample-rate 0.15
   agent-body body evolution-export --window 14d --json
+  agent-body body issue-candidates --window 14d --min-count 3 --tier l1 --json
+  agent-body body issue-draft --window 14d --out /tmp/ab-issue-draft.md --json
   agent-body body undo-list --limit 20
   agent-body body undo-rollback --snapshot-id <ID> --dry-run true
   agent-body body preflight-edit README.md

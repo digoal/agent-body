@@ -188,6 +188,7 @@ CITIZEN_REGISTRY: list[dict] = [
             "skills/agent-body-citizen-align/SKILL.md",
             "skills/agent-body-retrospective/SKILL.md",
             "skills/agent-body-evolution-radar/SKILL.md",
+            "skills/agent-body-issue-reporter/SKILL.md",
             "skills/fde-onboarder/SKILL.md",
         ],
         "verify": "make evolution-check && make citizen-audit",
