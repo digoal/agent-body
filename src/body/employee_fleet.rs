@@ -35,6 +35,7 @@ pub const DE_FLEET_SCHEMA_VERSION: &str = "agent-body.de_fleet.v1";
 pub const DEFAULT_FLEET_WINDOW_HOURS: i64 = 24 * 7;
 pub const DEFAULT_DAILY_SWEEP_INTERVAL_HOURS: i64 = 20;
 pub const DEFAULT_WEEKLY_SWEEP_INTERVAL_HOURS: i64 = 156;
+pub const DEFAULT_MONTHLY_SWEEP_INTERVAL_HOURS: i64 = 600;
 pub const DEFAULT_SWEEP_MAX_PER_BATCH: usize = 10;
 
 #[derive(Debug, Clone, Default)]
@@ -177,6 +178,7 @@ impl ReportSweepOptions {
         let default_interval = match cadence {
             ReportCadence::Daily => DEFAULT_DAILY_SWEEP_INTERVAL_HOURS,
             ReportCadence::Weekly => DEFAULT_WEEKLY_SWEEP_INTERVAL_HOURS,
+            ReportCadence::Monthly => DEFAULT_MONTHLY_SWEEP_INTERVAL_HOURS,
         };
         Self {
             cadence,

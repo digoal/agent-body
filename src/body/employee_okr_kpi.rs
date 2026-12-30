@@ -115,6 +115,10 @@ fn default_weight() -> f64 {
 pub struct ObjectiveSpec {
     pub obj_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_obj_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_statement: Option<String>,
     pub key_results: Vec<KeyResultSpec>,
 }
 
@@ -136,6 +140,10 @@ pub struct OkrContract {
     #[serde(default)]
     pub deid: String,
     pub period: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_goal_ref: Option<String>,
+    #[serde(default)]
+    pub status: String,
     #[serde(default)]
     pub owner: String,
     pub objectives: Vec<ObjectiveSpec>,
@@ -157,6 +165,12 @@ pub struct OkrCheckinRecord {
     pub period: String,
     pub kr_id: String,
     pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_action: Option<String>,
     #[serde(default)]
     pub note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,6 +313,10 @@ pub struct KeyResultEval {
     pub progress: f64,
     pub met: bool,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_light: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_note: Option<String>,
 }
@@ -571,7 +589,7 @@ pub fn load_latest_okr_contract(
     Ok(latest)
 }
 
-/// 人工里程碑签字 Check-in
+/// 人工里程碑签字 Check-in（兼容旧签名，默认无信心指数）
 #[allow(clippy::too_many_arguments)]
 pub fn record_okr_checkin(
     storage: &Storage,
@@ -583,20 +601,29 @@ pub fn record_okr_checkin(
     evidence_ref: Option<&str>,
     signed_by: Option<&str>,
 ) -> Result<OkrCheckinRecord> {
+    record_okr_checkin_ex(storage, id_or_alias, kr_id, value, period, note, evidence_ref, signed_by, None, None, None)
+}
+
+/// 扩展 Check-in（支持周度信心指数 0~1、卡点分类与下一步结果动作）
+#[allow(clippy::too_many_arguments)]
+pub fn record_okr_checkin_ex(
+    storage: &Storage,
+    id_or_alias: &str,
+    kr_id: &str,
+    value: f64,
+    period: Option<&str>,
+    note: Option<&str>,
+    evidence_ref: Option<&str>,
+    signed_by: Option<&str>,
+    confidence: Option<f64>,
+    blocker_category: Option<&str>,
+    next_action: Option<&str>,
+) -> Result<OkrCheckinRecord> {
     let profile = require_employee(storage, id_or_alias)?;
     let contract = load_latest_okr_contract(storage, &profile.deid, period)?
         .ok_or_else(|| anyhow::anyhow!("数字员工 {} 尚未设置 OKR 契约", profile.deid))?;
-    let kr_exists = contract
-        .objectives
-        .iter()
-        .flat_map(|o| &o.key_results)
-        .any(|k| k.kr_id.eq_ignore_ascii_case(kr_id.trim()));
-    if !kr_exists {
-        bail!(
-            "OKR 契约 '{}' 中不存在 KeyResult '{}'",
-            contract.contract_id,
-            kr_id
-        );
+    if !contract.objectives.iter().flat_map(|o| &o.key_results).any(|k| k.kr_id.eq_ignore_ascii_case(kr_id.trim())) {
+        bail!("OKR 契约 '{}' 中不存在 KeyResult '{}'", contract.contract_id, kr_id);
     }
     let now = Utc::now().to_rfc3339();
     let rec = OkrCheckinRecord {
@@ -605,25 +632,16 @@ pub fn record_okr_checkin(
         period: contract.period,
         kr_id: kr_id.trim().to_string(),
         value,
+        confidence: confidence.map(|c| c.clamp(0.0, 1.0)),
+        blocker_category: blocker_category.map(sanitize_note).filter(|s| !s.is_empty()),
+        next_action: next_action.map(sanitize_note).filter(|s| !s.is_empty()),
         note: note.map(sanitize_note).unwrap_or_default(),
-        evidence_ref: evidence_ref
-            .map(sanitize_note)
-            .filter(|s| !s.is_empty()),
-        signed_by: signed_by
-            .map(sanitize_note)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "operator".to_string()),
+        evidence_ref: evidence_ref.map(sanitize_note).filter(|s| !s.is_empty()),
+        signed_by: signed_by.map(sanitize_note).filter(|s| !s.is_empty()).unwrap_or_else(|| "operator".to_string()),
         checked_in_at: now.clone(),
     };
-    let payload = serde_json::to_value(&rec).context("序列化 OKR Check-in 失败")?;
-    append_okr_event(storage, &profile.deid, EVENT_OKR_CHECKIN, &now, payload)?;
-    emit_employee_telemetry(
-        storage,
-        "okr_checkin",
-        "recorded",
-        &profile.deid,
-        &format!("kr={} value={value}", rec.kr_id),
-    );
+    append_okr_event(storage, &profile.deid, EVENT_OKR_CHECKIN, &now, serde_json::to_value(&rec)?)?;
+    emit_employee_telemetry(storage, "okr_checkin", "recorded", &profile.deid, &format!("kr={} value={value}", rec.kr_id));
     Ok(rec)
 }
 
@@ -716,6 +734,11 @@ pub fn evaluate_employee_okr(
             };
             weight_sum += kr.weight;
             weighted_progress_sum += progress * kr.weight;
+            let latest_ci = checkins.iter().rev().find(|c| c.kr_id.eq_ignore_ascii_case(&kr.kr_id));
+            let confidence = latest_ci.and_then(|c| c.confidence);
+            let confidence_light = confidence.map(|c| {
+                if c >= 0.7 { "green" } else if c >= 0.4 { "yellow" } else { "red" }.to_string()
+            });
             kr_results.push(KeyResultEval {
                 obj_id: obj.obj_id.clone(),
                 kr_id: kr.kr_id.clone(),
@@ -729,6 +752,8 @@ pub fn evaluate_employee_okr(
                 progress: (progress * 10000.0).round() / 10000.0,
                 met,
                 status,
+                confidence,
+                confidence_light,
                 evidence_note,
             });
         }
@@ -914,6 +939,33 @@ pub fn collect_employee_risks(
             remediation: "确认权威版本并在 corpus.toml 中显式声明 supersedes".to_string(),
         });
     }
+    if let Ok(shadow) = crate::body::employee_shadow::summarize_shadow_probation(
+        storage,
+        &kpi.deid,
+        &crate::body::employee_shadow::ShadowReadinessPolicy::default(),
+    ) {
+        if shadow.policy_breach_count > 0 {
+            risks.push(RiskItem {
+                severity: "critical".to_string(),
+                category: "SHADOW_POLICY_BREACH".to_string(),
+                title: "影子实习期存在策略越权红线违规".to_string(),
+                count: shadow.policy_breach_count,
+                evidence_ref: Some(format!("emp:{}:shadow", kpi.deid)),
+                remediation: "阻断转正并核查对应影子对账样本与 guards.toml 红线策略".to_string(),
+            });
+        }
+        if shadow.process_drift_count > 0 {
+            risks.push(RiskItem {
+                severity: "warning".to_string(),
+                category: "SHADOW_PROCESS_DRIFT".to_string(),
+                title: "影子实习期存在结果一致但过程轨迹偏离样本".to_string(),
+                count: shadow.process_drift_count,
+                evidence_ref: Some(format!("emp:{}:shadow", kpi.deid)),
+                remediation: "补充 role-pack process_rubric 考卷并对齐标准 SOP 步骤".to_string(),
+            });
+        }
+    }
+    crate::body::employee_lease::append_lease_and_delegation_risks(storage, &kpi.deid, &mut risks);
     Ok(risks)
 }
 

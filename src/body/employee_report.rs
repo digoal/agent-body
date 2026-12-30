@@ -39,6 +39,7 @@ pub const EVENT_REPORT_SNAPSHOT_SAVED: &str = "report.snapshot_saved";
 pub enum ReportCadence {
     Daily,
     Weekly,
+    Monthly,
 }
 
 impl ReportCadence {
@@ -46,6 +47,7 @@ impl ReportCadence {
         match self {
             Self::Daily => "daily",
             Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
         }
     }
 
@@ -53,7 +55,8 @@ impl ReportCadence {
         match raw.trim().to_ascii_lowercase().as_str() {
             "daily" | "day" | "shift" => Ok(Self::Daily),
             "weekly" | "week" | "ops" => Ok(Self::Weekly),
-            other => bail!("无效的报告周期 '{other}'，合法值: daily | weekly"),
+            "monthly" | "month" | "retro" => Ok(Self::Monthly),
+            other => bail!("无效的报告周期 '{other}'，合法值: daily | weekly | monthly"),
         }
     }
 
@@ -61,6 +64,7 @@ impl ReportCadence {
         match self {
             Self::Daily => 24,
             Self::Weekly => 24 * 7,
+            Self::Monthly => 24 * 30,
         }
     }
 
@@ -68,6 +72,7 @@ impl ReportCadence {
         match self {
             Self::Daily => "值班日报 (Shift Brief)",
             Self::Weekly => "运营周报 (Weekly Ops Review)",
+            Self::Monthly => "月度跟踪复盘 (Monthly Outcome Review)",
         }
     }
 }
@@ -169,6 +174,8 @@ pub struct EmployeeWorkReport {
     pub recommendation: Option<HitlRecommendation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narrative_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_retro: Option<crate::body::employee_monthly::MonthlyRetroSummary>,
     pub body_sha256: String,
 }
 
@@ -203,7 +210,7 @@ pub fn escape_html(raw: &str) -> String {
 
 /// 计算报告正文规范 SHA-256（不含 `body_sha256` 字段本身）
 pub fn compute_report_body_sha256(report: &EmployeeWorkReport) -> String {
-    let body = json!({
+    let mut body = json!({
         "badge": report.badge,
         "cadence": report.cadence,
         "completed_receipts": report.completed_receipts,
@@ -228,6 +235,11 @@ pub fn compute_report_body_sha256(report: &EmployeeWorkReport) -> String {
         "window_end": report.window_end,
         "window_start": report.window_start,
     });
+    if let Some(ref mr) = report.monthly_retro {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("monthly_retro".to_string(), json!(mr));
+        }
+    }
     let canonical = canonical_json_string(&body);
     sdk_sha256_hex(canonical.as_bytes())
 }
@@ -518,6 +530,21 @@ pub fn generate_employee_report(
     let now = Utc::now().to_rfc3339();
     let report_id = format!("rep-{}-{}", cadence.as_str(), &Uuid::new_v4().simple().to_string()[..12]);
 
+    let monthly_retro = if cadence == ReportCadence::Monthly {
+        Some(crate::body::employee_monthly::build_monthly_retro(
+            storage,
+            &profile,
+            start,
+            end,
+            &kpi,
+            okr_eval.as_ref(),
+            &top_gaps,
+            &risks,
+        ))
+    } else {
+        None
+    };
+
     let mut report = EmployeeWorkReport {
         schema_version: DE_REPORT_SCHEMA_VERSION.to_string(),
         report_id: report_id.clone(),
@@ -542,6 +569,7 @@ pub fn generate_employee_report(
         timeline_markers: kpi.brain_markers,
         recommendation,
         narrative_prompt: None,
+        monthly_retro,
         body_sha256: String::new(),
     };
     if include_narrative_prompt {
@@ -725,6 +753,10 @@ fn render_markdown(r: &EmployeeWorkReport) -> String {
         s.push('\n');
     }
 
+    if let Some(ref mr) = r.monthly_retro {
+        s.push_str(&crate::body::employee_monthly::render_monthly_retro_md(mr));
+    }
+
     if let Some(ref prompt) = r.narrative_prompt {
         s.push_str("## 外部大脑叙事 Prompt 模板 (--narrative)\n\n```text\n");
         s.push_str(prompt);
@@ -792,6 +824,12 @@ fn render_html(r: &EmployeeWorkReport) -> String {
         String::new()
     };
 
+    let monthly_block = r
+        .monthly_retro
+        .as_ref()
+        .map(crate::body::employee_monthly::render_monthly_retro_html)
+        .unwrap_or_default();
+
     let sha_prefix: String = r.body_sha256.chars().take(16).collect();
     format!(
         r#"<!DOCTYPE html>
@@ -830,6 +868,7 @@ code{{background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:12px}}
     </table>
   </section>
   {okr_block}
+  {monthly_block}
   <section class="card"><h2>已完成工单回执</h2><ul>{receipts_html}</ul></section>
   <section class="card"><h2>在途阻塞</h2><ul>{blockers_html}</ul></section>
   <section class="card"><h2>风险雷达</h2><ul>{risks_html}</ul></section>
@@ -863,6 +902,7 @@ code{{background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:12px}}
         gaps = r.kpi.evolution.knowledge_gap_signals,
         zh = r.kpi.evolution.zero_hit_count,
         okr_block = okr_block,
+        monthly_block = monthly_block,
         receipts_html = receipts_html,
         blockers_html = blockers_html,
         risks_html = risks_html,

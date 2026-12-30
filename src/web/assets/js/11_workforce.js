@@ -26,6 +26,23 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-wf-okr-save")?.addEventListener("click", saveWorkforceOkr);
 
   document.getElementById("btn-wf-report-generate")?.addEventListener("click", generateWorkforceReport);
+  document.getElementById("btn-wf-shadow-refresh")?.addEventListener("click", () => {
+    if (wfSelectedDeid) loadWorkforceShadow(wfSelectedDeid);
+  });
+  document.getElementById("btn-wf-shadow-record")?.addEventListener("click", submitWorkforceShadowRecord);
+  document.getElementById("btn-wf-shadow-graduate")?.addEventListener("click", graduateWorkforceShadow);
+  document.getElementById("btn-wf-lease-refresh")?.addEventListener("click", () => {
+    if (wfSelectedDeid && typeof loadWorkforceLeases === "function") loadWorkforceLeases(wfSelectedDeid);
+  });
+  document.getElementById("btn-wf-lease-grant")?.addEventListener("click", () => {
+    if (typeof grantWorkforceLease === "function") grantWorkforceLease();
+  });
+  document.getElementById("btn-wf-lease-revoke")?.addEventListener("click", () => {
+    if (typeof revokeWorkforceLease === "function") revokeWorkforceLease();
+  });
+  document.getElementById("btn-wf-delegation-refresh")?.addEventListener("click", () => {
+    if (wfSelectedDeid && typeof loadWorkforceDelegationRollup === "function") loadWorkforceDelegationRollup(wfSelectedDeid);
+  });
   document.getElementById("btn-wf-report-md")?.addEventListener("click", previewWorkforceReportMd);
   document.getElementById("btn-wf-report-html")?.addEventListener("click", openWorkforceReportHtml);
 });
@@ -56,6 +73,7 @@ function switchWorkforceTab(tab) {
   if (wfSelectedDeid) {
     if (tab === "kpi" || tab === "okr") loadWorkforceKpi(wfSelectedDeid);
     if (tab === "reports") loadWorkforceReportsAndRisks(wfSelectedDeid);
+    if (tab === "reviews" && typeof loadWorkforceReviews === "function") loadWorkforceReviews(wfSelectedDeid);
   }
 }
 
@@ -143,6 +161,10 @@ async function selectWorkforceEmployee(deid, skipHighlight) {
     await Promise.all([
       loadWorkforceKpi(deid),
       loadWorkforceReportsAndRisks(deid),
+      loadWorkforceShadow(deid),
+      typeof loadWorkforceLeases === "function" ? loadWorkforceLeases(deid) : Promise.resolve(),
+      typeof loadWorkforceDelegationRollup === "function" ? loadWorkforceDelegationRollup(deid) : Promise.resolve(),
+      typeof loadWorkforceReviews === "function" ? loadWorkforceReviews(deid) : Promise.resolve(),
     ]);
   } catch (err) {
     wfToast(`加载员工详情失败: ${err.message || err}`, true);
@@ -479,9 +501,19 @@ async function loadWorkforceKpi(deid) {
       if (!okr) {
         okrDet.innerHTML = "";
       } else {
-        const krs = (okr.kr_results || []).map((k) =>
-          `<div class="list-item" style="padding:6px 8px;"><div class="item-top"><span class="mono">${esc(k.kr_id)} · ${esc(k.title)}</span><span class="badge">${esc(k.status)} (${Number(k.progress || 0).toFixed(2)})</span></div></div>`
-        ).join("");
+        const krs = (okr.kr_results || []).map((k) => {
+          const prog = Math.max(0, Math.min(1, Number(k.progress || 0)));
+          const pct = (prog * 100).toFixed(0);
+          const barCol = prog >= 0.8 ? "#0f766e" : (prog >= 0.5 ? "#2563eb" : "#d97706");
+          const confHtml = typeof wfConfidenceLightBadge === "function" ? wfConfidenceLightBadge(k.confidence_light, k.confidence) : "";
+          return `<div class="list-item" style="padding:6px 8px;">
+            <div class="item-top" style="gap:6px;flex-wrap:wrap;">
+              <span class="mono">${esc(k.kr_id)} · ${esc(k.title)}</span>
+              <div style="display:flex;gap:4px;align-items:center;">${confHtml}<span class="badge">${esc(k.status)} (${Number(k.progress || 0).toFixed(2)})</span></div>
+            </div>
+            <div style="height:6px;background:#e2e8f0;border-radius:3px;margin-top:4px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:${barCol};"></div></div>
+          </div>`;
+        }).join("");
         const cms = (okr.counter_results || []).map((c) => {
           const breached = !c.passed;
           return `<div class="list-item" style="padding:6px 8px;"><div class="item-top"><span class="mono">${esc(c.id)} · ${esc(c.title)}</span><span class="badge ${breached ? "badge-err" : "badge-ok"}">${breached ? "BREACHED" : "OK"}</span></div></div>`;
@@ -547,6 +579,10 @@ async function submitWorkforceCheckin() {
   const kr_id = (document.getElementById("wf-checkin-kr")?.value || "").trim();
   const value = Number(document.getElementById("wf-checkin-val")?.value);
   const note = (document.getElementById("wf-checkin-note")?.value || "").trim();
+  const confRaw = (document.getElementById("wf-checkin-confidence")?.value || "").trim();
+  const confidence = confRaw !== "" ? Number(confRaw) : undefined;
+  const blocker_category = (document.getElementById("wf-checkin-blocker")?.value || "").trim() || undefined;
+  const next_action = (document.getElementById("wf-checkin-next")?.value || "").trim() || undefined;
   if (!kr_id || Number.isNaN(value)) {
     wfToast("请填写 kr_id 与有效数值", true);
     return;
@@ -556,6 +592,9 @@ async function submitWorkforceCheckin() {
       kr_id,
       value,
       note,
+      confidence,
+      blocker_category,
+      next_action,
       signed_by: "web-operator",
     });
     wfToast(`已提交 ${kr_id} Check-in`);
@@ -644,10 +683,13 @@ async function generateWorkforceReport() {
       save: true,
     });
     if (box) {
+      const monthlyHtml = (typeof renderWorkforceMonthlyRetro === "function")
+        ? renderWorkforceMonthlyRetro(res.report)
+        : "";
       const promptHtml = res.report?.narrative_prompt
         ? `<div class="mt-8"><strong>Narrative Prompt:</strong><pre class="md-pre" style="max-height:140px;overflow:auto;">${esc(res.report.narrative_prompt)}</pre></div>`
         : "";
-      box.innerHTML = `<pre class="md-pre" style="max-height:240px;overflow:auto;">${esc(res.markdown || "")}</pre>${promptHtml}`;
+      box.innerHTML = `${monthlyHtml}<pre class="md-pre" style="max-height:240px;overflow:auto;">${esc(res.markdown || "")}</pre>${promptHtml}`;
     }
     wfToast(`已生成并保存 ${cadence} 快照`);
     await Promise.all([loadWorkforceReportsAndRisks(wfSelectedDeid), loadWorkforceKpi(wfSelectedDeid)]);
@@ -675,4 +717,80 @@ function openWorkforceReportHtml() {
   const cadence = document.getElementById("wf-report-cadence")?.value || "weekly";
   const url = `/api/v1/body/employees/${encodeURIComponent(wfSelectedDeid)}/report-export?cadence=${encodeURIComponent(cadence)}&format=html`;
   window.open(url, "_blank", "noopener");
+}
+
+async function loadWorkforceShadow(deid) {
+  const badge = document.getElementById("wf-shadow-ready-badge");
+  const summaryBox = document.getElementById("wf-shadow-summary-box");
+  const recordsBox = document.getElementById("wf-shadow-records-box");
+  try {
+    const s = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/shadow`);
+    if (badge) {
+      badge.className = `badge mono ${s.ready_to_graduate ? "badge-ok" : "badge-warn"}`;
+      badge.innerText = s.ready_to_graduate ? "可转正" : "待达标";
+    }
+    if (summaryBox) {
+      const agree = (Number(s.agreement_rate || 0) * 100).toFixed(1);
+      const comp = (Number(s.process_compliance_rate || 0) * 100).toFixed(1);
+      const blockers = Array.isArray(s.blockers) ? s.blockers : [];
+      const blockerHtml = blockers.length
+        ? `<div style="margin-top:4px;color:var(--warn-text, #b45309);">阻塞项：${blockers.map((b) => esc(b)).join("；")}</div>`
+        : `<div style="margin-top:4px;color:var(--ok-text, #15803d);">已满足影子实习期转正门槛</div>`;
+      summaryBox.innerHTML = `<span class="mono">状态=${esc(s.lifecycle)} · 已对账=${esc(s.reconciled_samples)}/${esc(s.policy?.min_reconciled_samples ?? 5)} · 待复核=${esc(s.pending_samples)} · 一致率=${agree}% · 过程合规率=${comp}% · 越权=${esc(s.policy_breach_count)}</span>${blockerHtml}`;
+    }
+    if (recordsBox) {
+      const recs = Array.isArray(s.recent_records) ? s.recent_records : [];
+      recordsBox.innerHTML = recs.length
+        ? recs.map((r) => `
+          <div class="muted-text mono" style="font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);">
+            <span class="badge ${r.verdict === "exact_match" ? "badge-ok" : (r.verdict === "policy_breach" ? "badge-err" : "badge-warn")}">${esc(r.verdict)}</span>
+            <strong>${esc(r.case_ref)}</strong> · 建议: ${esc(r.proposed_action)} · 人工: ${esc(r.human_action || "待复核")}
+          </div>`).join("")
+        : `<div class="empty">暂无影子对账记录</div>`;
+    }
+  } catch (err) {
+    if (badge) {
+      badge.className = "badge mono badge-err";
+      badge.innerText = "加载失败";
+    }
+    if (summaryBox) summaryBox.innerHTML = `加载影子状态失败: ${esc(err.message || err)}`;
+  }
+}
+
+async function submitWorkforceShadowRecord() {
+  if (!wfSelectedDeid) return;
+  const caseRef = (document.getElementById("wf-shadow-case")?.value || "").trim();
+  const proposed = (document.getElementById("wf-shadow-proposed")?.value || "").trim();
+  const human = (document.getElementById("wf-shadow-human")?.value || "").trim();
+  if (!caseRef || !proposed) {
+    wfToast("请填写 case_ref 与建议动作", true);
+    return;
+  }
+  try {
+    const rec = await apiPost(`/api/v1/body/employees/${encodeURIComponent(wfSelectedDeid)}/shadow`, {
+      case_ref: caseRef,
+      proposed_action: proposed,
+      human_action: human || null,
+    });
+    wfToast(`已记录影子对账 (${rec.verdict})`);
+    await Promise.all([
+      loadWorkforceShadow(wfSelectedDeid),
+      loadWorkforceReportsAndRisks(wfSelectedDeid),
+    ]);
+  } catch (err) {
+    wfToast(`记录影子对账失败: ${err.message || err}`, true);
+  }
+}
+
+async function graduateWorkforceShadow() {
+  if (!wfSelectedDeid) return;
+  try {
+    const res = await apiPost(`/api/v1/body/employees/${encodeURIComponent(wfSelectedDeid)}/shadow/graduate`, {
+      actor: "webui-operator",
+    });
+    wfToast(`转正成功: ${res.deid} -> ${res.lifecycle}`);
+    await selectWorkforceEmployee(wfSelectedDeid, true);
+  } catch (err) {
+    wfToast(`转正被门禁阻断: ${err.message || err}`, true);
+  }
 }

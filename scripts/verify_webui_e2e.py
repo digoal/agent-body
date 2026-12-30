@@ -646,6 +646,7 @@ def run_browser_checks(
         page.wait_for_selector("#fde-asset-onboarding-card", state="visible", timeout=10000)
         page.wait_for_selector("#fde-lifecycle-pipeline", state="visible", timeout=10000)
         page.wait_for_selector("#fde-roles-list", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-exam-trials", state="visible", timeout=10000)
         page.wait_for_selector("#btn-fde-xray-run", state="visible", timeout=10000)
         page.wait_for_selector("#fde-gaps-box", state="visible", timeout=10000)
         roles_api_ok = page.evaluate(
@@ -666,7 +667,7 @@ def run_browser_checks(
                     auto_ingest: true
                 });
                 const assets = await apiGet('/api/v1/body/roles/e2e-web-role/assets');
-                const exam = await apiPost('/api/v1/body/roles/e2e-web-role/exam', {});
+                const exam = await apiPost('/api/v1/body/roles/e2e-web-role/exam', { trials: 3 });
                 await loadBodyRolesStudio();
                 await loadFdeRoleAssets('e2e-web-role');
                 return Boolean(
@@ -675,15 +676,49 @@ def run_browser_checks(
                     && created && created.role_id === 'e2e-web-role'
                     && upserted && upserted.ingested === true
                     && assets && Array.isArray(assets.ingested_assets) && assets.ingested_assets.length > 0
-                    && exam && exam.passed === true
+                    && exam && exam.passed === true && exam.trials_k === 3 && exam.pass_k_rate === 1.0
                 );
             }"""
         )
         if not roles_api_ok:
             errors.append("FDE Web 原生建档/资产录入/考卷/gaps REST 契约异常")
+        bp_dry_ok = page.evaluate(
+            """async () => {
+                const bp = await apiPost('/api/v1/body/roles/pg-dba-fde/revoke-blueprint', { dry_run: true, reason: 'e2e check' });
+                return Boolean(bp && bp.dry_run === true && bp.role_id === 'pg-dba-fde' && typeof bp.matched_count === 'number');
+            }"""
+        )
+        if not bp_dry_ok:
+            errors.append("FDE 蓝图批量熔断 dry-run REST 契约异常")
         page.click('button.fde-asset-tab-btn[data-fde-tab="assets"]')
         page.wait_for_selector("#fde-role-assets-list", state="visible", timeout=10000)
-        print("  ✅ [14/16] 顶层 #view-fde（建档 / 资产录入 / 考卷流水线 / 盲区飞轮）与 REST 契约 200 OK 正常")
+        fde_scroll_ok = page.evaluate(
+            """() => {
+                const sc = document.querySelector('#view-fde .scroll-panel');
+                const target = document.querySelector('#fde-gaps-box');
+                if (!sc || !target) return { ok: false, reason: 'missing container or target' };
+                const cs = getComputedStyle(sc);
+                const overflowOk = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
+                const canScroll = sc.scrollHeight > sc.clientHeight;
+                sc.scrollTop = sc.scrollHeight;
+                const moved = sc.scrollTop > 0;
+                const rect = target.getBoundingClientRect();
+                const reachable = rect.top < window.innerHeight;
+                sc.scrollTop = 0;
+                return {
+                    ok: overflowOk && canScroll && moved && reachable,
+                    overflowY: cs.overflowY,
+                    scrollHeight: sc.scrollHeight,
+                    clientHeight: sc.clientHeight,
+                    moved,
+                    rectTop: Math.round(rect.top),
+                    innerHeight: window.innerHeight,
+                };
+            }"""
+        )
+        if not fde_scroll_ok.get("ok"):
+            errors.append(f"#view-fde 滚动容器不可滚动或底部不可达: {fde_scroll_ok}")
+        print("  ✅ [14/16] 顶层 #view-fde（建档 / 资产录入 / 考卷流水线 / 蓝图熔断 / 盲区飞轮 / 可滚动）与 REST 契约 200 OK 正常")
 
         # [15/16] RFC 32 M2 + Live Drift & HITL Queue: Top-level #view-workforce
         page.click('button.nav-btn[data-view="workforce"]')
@@ -723,12 +758,82 @@ def run_browser_checks(
                     note: 'e2e approved'
                 }) : null;
                 await loadWorkforceLiveDriftAndHitl();
+                const shadowPost = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/shadow`, {
+                    case_ref: 'E2E-SHD-1',
+                    proposed_action: 'inspect_metrics',
+                    human_action: 'inspect_metrics'
+                });
+                const shadowGet = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/shadow`);
+                await loadWorkforceShadow(deid);
+                const leaseGrant = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/leases`, {
+                    tier: 'L2_SUPERVISED',
+                    ttl_secs: 3600,
+                    scope_note: 'e2e lease'
+                });
+                const leaseGet = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/leases`);
+                const leaseRev = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/leases/revoke`, {
+                    reason: 'e2e revoke'
+                });
+                const rollup = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/delegation-rollup?max_depth=4`);
+                await loadWorkforceLeases(deid);
+                await loadWorkforceDelegationRollup(deid);
+                // RFC 34: Monthly retro + 360 review lifecycle + calibration strip
+                const monthlyRep = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/reports`, {
+                    cadence: 'monthly',
+                    narrative: false,
+                    save: true
+                });
+                const revOpen = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/reviews`, {
+                    period: '2026-12',
+                    cycle_kind: 'monthly',
+                    opened_by: 'e2e-mgr'
+                });
+                const revSelf = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/reviews/self`, {
+                    period: '2026-12',
+                    submitted_by: deid,
+                    proposed_grade: 'B',
+                    claims: [{ summary: 'e2e claim', evidence_refs: [] }],
+                    missed_targets_rca: 'none'
+                });
+                const revPeer = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/reviews/peer`, {
+                    period: '2026-12',
+                    reviewer_id: 'e2e-peer',
+                    reviewer_role: 'peer',
+                    evidence_case_ref: 'CASE-E2E-1',
+                    outcome_accuracy: 4.5,
+                    sla_reliability: 4.0,
+                    handoff_clarity: 4.0,
+                    zero_collateral_damage: 5.0
+                });
+                const revMgr = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/reviews/manager`, {
+                    period: '2026-12',
+                    manager_id: 'e2e-mgr',
+                    manager_score_100: 82,
+                    final_grade: 'B',
+                    rationale: 'e2e outcome ok',
+                    finalize: true,
+                    submit_hitl_proposal: false
+                });
+                const cal = await apiGet('/api/v1/body/employees/calibration');
+                await loadWorkforceFleetCalibration();
                 return {
                     ok: Boolean(
                         kpi && kpi.kpi && typeof kpi.kpi.overall_score === 'number'
                         && risks && Array.isArray(risks.risks)
                         && ov && typeof ov.employees_count === 'number' && typeof ov.fde_roles_count === 'number'
                         && decided && decided.status === 'approved'
+                        && shadowPost && shadowPost.verdict === 'exact_match'
+                        && shadowGet && shadowGet.reconciled_samples >= 1
+                        && leaseGrant && leaseGrant.status === 'active'
+                        && leaseGet && leaseGet.effective_tier === 'L2_SUPERVISED'
+                        && leaseRev && leaseRev.status === 'revoked'
+                        && rollup && typeof rollup.total_contracts === 'number'
+                        && monthlyRep && monthlyRep.report && monthlyRep.report.monthly_retro
+                        && revOpen && revOpen.review_id
+                        && revSelf && revSelf.self_review && revSelf.self_review.unverified_claim_count === 1
+                        && revPeer && Array.isArray(revPeer.peer_reviews) && revPeer.peer_reviews.length >= 1
+                        && revMgr && revMgr.status === 'finalized'
+                        && cal && cal.forced_ranking_disabled === true
                     ),
                     deid,
                     decidedStatus: decided && decided.status
@@ -740,7 +845,40 @@ def run_browser_checks(
         page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
         page.wait_for_selector("#workforce-radar-svg svg", state="visible", timeout=10000)
         page.wait_for_selector("#workforce-trend-svg svg", state="visible", timeout=10000)
-        print("  ✅ [15/16] 顶层 #view-workforce（在岗偏离雷达 / HITL SoD 审批队列 / 纯 SVG 雷达趋势图）正常")
+        page.wait_for_selector("#workforce-shadow-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-lease-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-delegation-rollup-panel", state="visible", timeout=10000)
+        page.click('button.wf-tab-btn[data-wf-tab="reviews"]')
+        page.wait_for_selector("#wf-review-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-fleet-calibration-strip", state="visible", timeout=10000)
+        page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
+        wf_scroll_ok = page.evaluate(
+            """() => {
+                const sc = document.querySelector('#view-workforce .scroll-panel');
+                const target = document.querySelector('#workforce-delegation-rollup-panel');
+                if (!sc || !target) return { ok: false, reason: 'missing container or target' };
+                const cs = getComputedStyle(sc);
+                const overflowOk = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
+                const canScroll = sc.scrollHeight > sc.clientHeight;
+                sc.scrollTop = sc.scrollHeight;
+                const moved = sc.scrollTop > 0;
+                const rect = target.getBoundingClientRect();
+                const reachable = rect.top < window.innerHeight;
+                sc.scrollTop = 0;
+                return {
+                    ok: overflowOk && canScroll && moved && reachable,
+                    overflowY: cs.overflowY,
+                    scrollHeight: sc.scrollHeight,
+                    clientHeight: sc.clientHeight,
+                    moved,
+                    rectTop: Math.round(rect.top),
+                    innerHeight: window.innerHeight,
+                };
+            }"""
+        )
+        if not wf_scroll_ok.get("ok"):
+            errors.append(f"#view-workforce 滚动容器不可滚动或底部不可达: {wf_scroll_ok}")
+        print("  ✅ [15/16] 顶层 #view-workforce（在岗偏离雷达 / HITL SoD 审批队列 / 租约与委托上卷 / 纯 SVG 雷达趋势图 / 可滚动）正常")
 
         # [16/16] RFC 32 M3: Fleet rollup cockpit, safety-first SVG leaderboard & dry-run sweep
         page.wait_for_selector("#workforce-fleet-panel", state="visible", timeout=10000)

@@ -12,11 +12,17 @@ pub mod approval;
 pub mod capsule_lease;
 pub mod continuity;
 mod continuity_scope;
+pub mod employee_delegation_rollup;
 pub mod employee_fleet;
 pub mod employee_identity;
 pub mod employee_kpi_calc;
+pub mod employee_lease;
+pub mod employee_monthly;
 pub mod employee_okr_kpi;
 pub mod employee_report;
+pub mod employee_review;
+pub mod employee_review_calibration;
+pub mod employee_shadow;
 pub mod envelope;
 pub mod ifc_vault;
 #[cfg(feature = "kernel-runtime")]

@@ -2,7 +2,7 @@
   <rect width="960" height="520" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
 
   <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent Body 全景分层架构 · 旗舰主干 × 纯微内核 (kernel/) × 周边扩展 (contrib/)</text>
-  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">v1.5.1 · 27 模块 · 47 MCP · 34 CLI · 66 核心 SPI · 微内核 3 Crates · 周边 12 五件套 · 3 精简发行版 · Brain-Body Bus &amp; Bench v4.1</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">v1.5.1 · 27 模块 · 47 MCP · 34 CLI · 66 核心 SPI · 微内核 3 Crates · 周边 13 五件套 · 3 精简发行版 · Brain-Body Bus &amp; Bench v4.1</text>
   <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
 
   <!-- Layer 1: Interface & Observability -->
@@ -61,7 +61,7 @@
 
   <!-- Layer 3: Microkernel & Contrib & Slim Distributions -->
   <rect x="32" y="282" width="896" height="96" rx="6" fill="#E5EFF0" stroke="#1E4B5A" stroke-width="1.2"/>
-  <text x="48" y="302" fill="#1E4B5A" font-size="12" font-weight="bold">Layer 3 · 微内核 (kernel/) × 12 周边扩展 (contrib/) · 3 发行版按需构建</text>
+  <text x="48" y="302" fill="#1E4B5A" font-size="12" font-weight="bold">Layer 3 · 微内核 (kernel/) × 13 周边扩展 (contrib/) · 3 发行版按需构建</text>
 
   <rect x="48" y="312" width="276" height="54" rx="4" fill="#FFFFFF" stroke="#245A6B"/>
   <text x="186" y="330" fill="#245A6B" font-size="10.5" font-weight="bold" text-anchor="middle">纯机制微内核 (3 Crates)</text>
@@ -69,8 +69,8 @@
   <text x="186" y="357" fill="#2F7A66" font-size="8.5" font-weight="bold" text-anchor="middle">ObservabilityProvider · Trace 贯通 · 轨 B 沙盒</text>
 
   <rect x="338" y="312" width="318" height="54" rx="4" fill="#FFFFFF" stroke="#2F7A6B"/>
-  <text x="497" y="330" fill="#2F7A6B" font-size="10.5" font-weight="bold" text-anchor="middle">独立周边 (12 五件套 · ext_*__ 前缀隔离)</text>
-  <text x="497" y="344" fill="#46585F" font-size="8.5" text-anchor="middle">主仓活跃：mem_pg_tx · mem_seekdb · graph_relate</text>
+  <text x="497" y="330" fill="#2F7A6B" font-size="10.5" font-weight="bold" text-anchor="middle">独立周边 (13 五件套 · ext_*__ 前缀隔离)</text>
+  <text x="497" y="344" fill="#46585F" font-size="8.5" text-anchor="middle">活跃：mem_pg_tx · mem_seekdb · graph_relate · workforce_hr_adapter</text>
   <text x="497" y="357" fill="#BE653B" font-size="8.5" font-weight="bold" text-anchor="middle">解耦企业扩展 9 套（make check-extensions）</text>
 
   <rect x="670" y="312" width="242" height="54" rx="4" fill="#FFFFFF" stroke="#BE653B"/>

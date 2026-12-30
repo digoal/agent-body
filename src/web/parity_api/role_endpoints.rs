@@ -229,6 +229,11 @@ pub fn try_route_body_roles(
                 Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
             })
         }
+        (Method::Post, "revoke-blueprint") => Some(
+            super::employee_lease_endpoints::handle_role_revoke_blueprint(
+                req, storage, auth_token, &role_id,
+            ),
+        ),
         _ => None,
     }
 }

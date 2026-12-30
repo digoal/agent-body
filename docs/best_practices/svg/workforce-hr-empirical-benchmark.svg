@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500">
+  <defs>
+    <filter id="bsh" x="-3%" y="-3%" width="106%" height="106%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1120" height="500" fill="#F7F6F2"/>
+  <rect x="0" y="0" width="1120" height="72" fill="#FFFFFF"/>
+  <line x1="0" y1="72" x2="1120" y2="72" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <text x="36" y="34" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif" font-size="22" font-weight="700" fill="#0F172A">实测延迟与回归验证数据（100% 本机真实采样）</text>
+  <text x="36" y="57" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif" font-size="13" fill="#475569">环境：8 vCPU / 15Gi RAM / Linux 6.12.107 / Python 3.13.5 / Rust debug 构建（target/debug/agent-body）</text>
+
+  <!-- Left Panel: Latency Horizontal Bar Chart -->
+  <rect x="36" y="100" width="660" height="364" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#bsh)"/>
+  <text x="62" y="132" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">端到端延迟分布（毫秒，越低越快）</text>
+  <text x="62" y="152" font-family="system-ui, sans-serif" font-size="12" fill="#64748B">比例尺：0 ~ 50 ms（包含进程冷启动 + JSON-RPC/SQLite I/O + HMAC 签名）</text>
+
+  <!-- Grid lines (x=210 is 0ms, x=650 is 50ms -> 8.8 px per ms) -->
+  <line x1="210" y1="175" x2="210" y2="415" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="298" y1="175" x2="298" y2="415" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="386" y1="175" x2="386" y2="415" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="474" y1="175" x2="474" y2="415" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="562" y1="175" x2="562" y2="415" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="650" y1="175" x2="650" y2="415" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+
+  <text x="210" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">0</text>
+  <text x="298" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">10</text>
+  <text x="386" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">20</text>
+  <text x="474" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">30</text>
+  <text x="562" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">40</text>
+  <text x="650" y="434" text-anchor="middle" font-family="monospace" font-size="11" fill="#64748B">50 ms</text>
+
+  <!-- Group 1: Track-B hr_okr_fdw.py (n=20) -->
+  <text x="62" y="200" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#0F766E">Track-B FDW (n=20)</text>
+  <text x="62" y="218" font-family="monospace" font-size="11" fill="#64748B">hr_okr_fdw.py</text>
+
+  <text x="200" y="200" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">P50</text>
+  <rect x="210" y="186" width="241.5" height="20" rx="4" fill="#0D9488"/>
+  <text x="458" y="200" font-family="monospace" font-size="11.5" font-weight="700" fill="#0F172A">27.44 ms</text>
+
+  <text x="200" y="226" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">P95</text>
+  <rect x="210" y="212" width="251.3" height="20" rx="4" fill="#14B8A6"/>
+  <text x="468" y="226" font-family="monospace" font-size="11.5" font-weight="700" fill="#0F172A">28.56 ms</text>
+
+  <text x="200" y="252" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">Max</text>
+  <rect x="210" y="238" width="272.6" height="20" rx="4" fill="#99F6E4" stroke="#0D9488" stroke-width="1"/>
+  <text x="490" y="252" font-family="monospace" font-size="11.5" fill="#334155">30.98 ms</text>
+
+  <!-- Group 2: CLI calibration (n=10) -->
+  <text x="62" y="316" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#1E40AF">CLI 校准+卡片 (n=10)</text>
+  <text x="62" y="334" font-family="monospace" font-size="11" fill="#64748B">body emp calibration</text>
+
+  <text x="200" y="316" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">P50</text>
+  <rect x="210" y="302" width="307.5" height="20" rx="4" fill="#2563EB"/>
+  <text x="524" y="316" font-family="monospace" font-size="11.5" font-weight="700" fill="#0F172A">34.94 ms</text>
+
+  <text x="200" y="342" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">Avg</text>
+  <rect x="210" y="328" width="313.4" height="20" rx="4" fill="#3B82F6"/>
+  <text x="530" y="342" font-family="monospace" font-size="11.5" font-weight="700" fill="#0F172A">35.61 ms</text>
+
+  <text x="200" y="368" text-anchor="end" font-family="system-ui, sans-serif" font-size="11.5" fill="#475569">P95 / Max</text>
+  <rect x="210" y="354" width="363.0" height="20" rx="4" fill="#BFDBFE" stroke="#2563EB" stroke-width="1"/>
+  <text x="580" y="368" font-family="monospace" font-size="11.5" fill="#334155">41.25 ms</text>
+
+  <text x="62" y="452" font-family="system-ui, sans-serif" font-size="11" fill="#64748B">注：CLI 采样在空租户+飞书签名卡片下执行（min=34.31ms）；FDW 采样 min=26.54ms、avg=27.56ms。</text>
+
+  <!-- Right Panel: Verification Scorecards -->
+  <rect x="720" y="100" width="364" height="364" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#bsh)"/>
+  <text x="744" y="132" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">自动化回归与隔离核验</text>
+
+  <rect x="744" y="154" width="316" height="68" rx="10" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="760" y="178" font-family="monospace" font-size="12" font-weight="700" fill="#166534">ext-workforce-hr-adapter</text>
+  <text x="760" y="198" font-family="system-ui, sans-serif" font-size="12" fill="#334155">4 passed · 0 failed（耗时 0.40s）</text>
+  <text x="760" y="214" font-family="system-ui, sans-serif" font-size="10.5" fill="#64748B">含 Track-B 超时强杀与纯 Rust HMAC 验签</text>
+
+  <rect x="744" y="236" width="316" height="68" rx="10" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="760" y="260" font-family="monospace" font-size="11.5" font-weight="700" fill="#166534">workforce_hr_adapter_integration</text>
+  <text x="760" y="280" font-family="system-ui, sans-serif" font-size="12" fill="#334155">3 passed · 0 failed（耗时 0.08s）</text>
+  <text x="760" y="296" font-family="system-ui, sans-serif" font-size="10.5" fill="#64748B">REST 投影 + FDW→OKR 落盘 + Mock 飞书零泄漏</text>
+
+  <rect x="744" y="318" width="316" height="68" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="760" y="342" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#1E40AF">强制 271 拒载实测</text>
+  <text x="760" y="362" font-family="monospace" font-size="11" fill="#334155">forced_ranking_disabled: true</text>
+  <text x="760" y="378" font-family="monospace" font-size="11" fill="#1D4ED8">forced_ranking_rejected: true</text>
+
+  <rect x="744" y="400" width="316" height="44" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+  <text x="760" y="427" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#92400E">Core 零膨胀：33 表 · 47 MCP · 34 CLI</text>
+</svg>

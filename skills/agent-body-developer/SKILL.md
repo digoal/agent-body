@@ -67,7 +67,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
     - 坚持 **47 个顶层 MCP 工具 (+0)**、**34 个顶层 CLI 组 (+0)** 与 **`core` 档位绝对冻结**（10 工具 / 7 `body_state` actions / `< 4096 B`）；
     - RFC 28 四个领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`）在 `dev` 与 `ops` 档位必须各自严守 **`<= 4075 B`**（预留 21 B 给 `defer_loading`）；
     - Wave 5 新增企业级能力（`temporal_policy_guard` / `change_window_guard` / `saga_lifecycle` / `delegation_contract`、HITL 审批队列、任务 TTL 续租）必须零新增 SQLite 表、零新增 `core` 体积、高危写动作（`approval_decide` / `saga_compensate` / `task_delegate`）强制归类 `L2_SUPERVISED`；
-    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)；数字员工唯一身份（DEID）与 OKR/KPI/日报周报绩效运营层见 [32-digital-employee-identity-and-performance-ops-spec.md](../../docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md)。
+    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)；数字员工唯一身份（DEID）与 OKR/KPI/日报周报绩效运营层见 [32-digital-employee-identity-and-performance-ops-spec.md](../../docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md)；FDE 考卷 `pass^k`/过程门禁、影子实习转正及可撤销自治租约见 [33-fde-hr-probation-rubric-and-autonomy-lease-spec.md](../../docs/design_doc/33-fde-hr-probation-rubric-and-autonomy-lease-spec.md)；目标导向 OKR 信心指数、月度跟踪复盘与 360 证据锚定考评校准见 [34-goal-outcome-performance-review-spec.md](../../docs/design_doc/34-goal-outcome-performance-review-spec.md)；Core 契约与 `contrib/` 企业定制适配器分层边界见 [35-core-contract-and-contrib-enterprise-adapters-spec.md](../../docs/design_doc/35-core-contract-and-contrib-enterprise-adapters-spec.md)。
 
 ---
 
@@ -77,7 +77,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 |---|---|---|
 | `Cargo.toml`, `Cargo.lock` | Rust 依赖与工作空间配置（旗舰 root + `kernel/*` + `contrib/*` + `distributions/*`） | 引入新 crate 需考虑编译耗时与轻量化 |
 | `kernel/` | 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`） | 单向依赖隔离，0 业务词污染（`make arch-check`） |
-| `contrib/` | 独立周边扩展插件目录（12 个标准五件套模块，含 `obs_telemetry`、`mem_pg_tx`、`mem_seekdb` 与 `graph_relate`） | 严格 `ext_<id>__*` 前缀、`body_module_magic!()` 与 `contrib/<ext>/tests/regress.rs` |
+| `contrib/` | 独立周边扩展插件目录（13 个标准五件套模块，含 `obs_telemetry`、`mem_pg_tx`、`mem_seekdb`、`graph_relate` 与 `workforce_hr_adapter`） | 严格 `ext_<id>__*` 前缀、`body_module_magic!()` 与 `contrib/<ext>/tests/regress.rs` |
 | `distributions/` | 多发行版组装入口（3 精简版：`kernel-minimal` / `aiops-probe` / `dba-sentinel`） | 精简版 0 DuckDB / 0 C++ 运行时依赖，内置 `self-check` |
 | `scripts/arch_boundary_check.py` | 微内核防腐与 `contrib/` 五件套边界门禁脚本 | 纳管于 `make quality-gate` |
 | `src/` | Rust 旗舰版源码目录（27 个顶层模块） | 旗舰业务实现与单元测试所在（`<1000L` / 模块） |

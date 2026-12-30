@@ -2,7 +2,7 @@
 
 这里沉淀 **Agent Body 扩展机制的实战百科**：每一篇都坚持“代码真实落盘、环境真实跑通、数据真实实测、图解清晰直观、步骤可复现”，既方便开发者、数据库与中间件厂商照着抄作业，也适合直接用于技术社区和公众号传播。
 
-## 目录索引（`01` ~ `08` 全景覆盖）
+## 目录索引（`01` ~ `09` 全景覆盖）
 
 | 编号 | 扩展平面 / 主题 | 核心价值 | 对应实现 |
 | --- | --- | --- | --- |
@@ -14,18 +14,19 @@
 | [06](06-index-am-and-rrf-retrieval-extension.md) | **检索索引访问方法：`IndexAmRoutine`、`OpStrategy` 与 RRF 多路融合** | 拆解驼峰/蛇形拆词、BM25、Bigram Jaccard、有界 Levenshtein、`amcostestimate` 与 RRF 融合，附 **ES / OpenSearch / Tantivy / Qdrant / Milvus 6 步蓝图** | [`contrib/idx_fts_fuzzy/`](../../contrib/idx_fts_fuzzy/) · [`rrf_executor.rs`](../../kernel/body-kernel/src/rrf_executor.rs) |
 | [07](07-infra-probes-observability-and-custom-distro.md) | **基础设施探针、可观测诊断与零 C++ 精简发行版裁剪组装** | 实测 `probe_linux_ops` / `probe_db_engines` / `probe_jvm_middleware` / `obs_telemetry` 与 **3 套瘦身 92%+ 发行版**（零 `libstdc++6` / 零 `duckdb`）与 **信创/AIOps 6 步蓝图** | [`contrib/probe_linux_ops/`](../../contrib/probe_linux_ops/) · [`contrib/probe_db_engines/`](../../contrib/probe_db_engines/) · [`contrib/obs_telemetry/`](../../contrib/obs_telemetry/) · [`distributions/`](../../distributions/) |
 | [08](08-zero-compile-gene-and-role-packs-extension.md) | **零编译扩展双杀：基因包（RFC 27）× FDE 岗位包（RFC 31）× MCP 安全套壳** | 无需一行 Rust 代码即可把任意 MCP Server 升级为带 `R0~R3` 事务、Saga 补偿与防篡改回执的生产能力包，附三层选型决策树与 **零代码 6 步发布蓝图** | [`examples/gene_packs/pg-dba/`](../../examples/gene_packs/pg-dba/) · [`examples/role_packs/`](../../examples/role_packs/) |
+| [09](09-core-contract-and-workforce-hr-contrib-adapter.md) | **Core 契约 × `contrib/` 企业适配器：大厂绩效模板与飞书/钉钉 OKR** | 拆解 RFC 35 四大标准接缝、禁用强制 271 与红线封顶、零依赖 Python 3 轨 B FDW 净化、纯 Rust RFC 2104 HMAC 签名卡片，附本机实测延迟与 **企业 HR/IM 6 步接入蓝图** | [`contrib/workforce_hr_adapter/`](../../contrib/workforce_hr_adapter/) · [`tests/workforce_hr_adapter_integration.rs`](../../tests/workforce_hr_adapter_integration.rs) |
 
 ## 三层扩展选型速查表
 
 | 你的场景 | 推荐扩展路径 | 开发语言 / 编译要求 | 参考实战 |
 | --- | --- | --- | --- |
 | 已有 MCP Server 或行业 SOP/考卷，想快速加护栏、回滚与回执 | **零编译 TOML 包**（RFC 27 基因包 / RFC 31 FDE 岗位包） | 纯 TOML / Markdown（0 编译） | [08](08-zero-compile-gene-and-role-packs-extension.md) |
-| 对接 Jira、飞书、钉钉、ServiceNow、CMDB 等企业 HTTP/SDK 系统 | **轨 B 进程外 FDW 沙盒**（`stdio_jsonrpc` / `unix_socket`） | Python / Go / Node.js 任意语言 | [04](04-out-of-process-fdw-sandbox-extension.md) |
-| 数据库存储引擎、图引擎、安全拦截 Hook、高并发索引 AM、定制精简发行版 | **轨 A `contrib/` 标准五件套**（仅依赖 `agent-body-sdk`） | Rust（隔离编译，微内核零侵入） | [01](01-database-extension-seekdb.md) · [02](02-pg-tx-multi-tenant-isolation.md) · [03](03-graph-knowledge-network-extension.md) · [05](05-security-compliance-hook-chain-extension.md) · [06](06-index-am-and-rrf-retrieval-extension.md) · [07](07-infra-probes-observability-and-custom-distro.md) |
+| 对接 Jira、飞书、钉钉、ServiceNow、CMDB 等企业 HTTP/SDK 系统 | **轨 B 进程外 FDW 沙盒**（`stdio_jsonrpc` / `unix_socket`） | Python / Go / Node.js 任意语言 | [04](04-out-of-process-fdw-sandbox-extension.md) · [09](09-core-contract-and-workforce-hr-contrib-adapter.md) |
+| 数据库存储引擎、图引擎、安全拦截 Hook、高并发索引 AM、大厂绩效模板与定制精简发行版 | **轨 A `contrib/` 标准五件套**（仅依赖 `agent-body-sdk`） | Rust（隔离编译，微内核零侵入） | [01](01-database-extension-seekdb.md) · [02](02-pg-tx-multi-tenant-isolation.md) · [03](03-graph-knowledge-network-extension.md) · [05](05-security-compliance-hook-chain-extension.md) · [06](06-index-am-and-rrf-retrieval-extension.md) · [07](07-infra-probes-observability-and-custom-distro.md) · [09](09-core-contract-and-workforce-hr-contrib-adapter.md) |
 
 ## 阅读与复现约定
 
-- **图表规范**：全部 32 张示意图均以独立 SVG 文件存于 [`svg/`](svg/) 子目录，采用统一浅底高对比工程风配色，经 Playwright 无头 Chromium 校验零渲染错误、零黑底、零越界。
+- **图表规范**：全部 36 张示意图均以独立 SVG 文件存于 [`svg/`](svg/) 子目录，采用统一浅底高对比工程风配色，经 Playwright 无头 Chromium 校验零渲染错误、零黑底、零越界。
 - **实证原则**：文中性能数据、版本号、二进制体积与命令输出均来自本机真实启动的数据库、测试套件与 CLI，并明确注明硬件配置与 `debug`/`release` 构建模式；凡未实测的指标绝不脑补。
 - **开发规约**：新增任何扩展均遵循「微内核零侵入 + 标准五件套 + `ext_*__` 表前缀隔离 + 16 类一等公民对齐 + `make quality-gate` 全绿」，详见根目录 [`EVOLUTION_GUIDE.md`](../../EVOLUTION_GUIDE.md)。
 

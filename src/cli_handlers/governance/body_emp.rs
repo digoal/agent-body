@@ -15,7 +15,7 @@ use agent_body::body::employee_identity::{
 };
 use agent_body::body::employee_okr_kpi::{
     collect_employee_risks, compute_employee_kpi, evaluate_employee_okr, parse_okr_contract_str,
-    record_okr_checkin, save_okr_contract,
+    record_okr_checkin_ex, save_okr_contract,
 };
 use agent_body::body::employee_report::{
     generate_employee_report, render_employee_report, ReportCadence, ReportExportFormat,
@@ -288,9 +288,12 @@ pub(super) fn handle_body_emp(
             note,
             evidence_ref,
             signed_by,
+            confidence,
+            blocker,
+            next_action,
             json,
         } => {
-            let rec = record_okr_checkin(
+            let rec = record_okr_checkin_ex(
                 storage,
                 &id,
                 &kr,
@@ -299,6 +302,9 @@ pub(super) fn handle_body_emp(
                 note.as_deref(),
                 evidence_ref.as_deref(),
                 signed_by.as_deref(),
+                confidence,
+                blocker.as_deref(),
+                next_action.as_deref(),
             )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rec)?);
@@ -545,6 +551,241 @@ pub(super) fn handle_body_emp(
                     res.deferred_batch_cap
                 );
             }
+        }
+        EmpCommands::ShadowRecord {
+            id,
+            case_ref,
+            proposed,
+            proposed_steps,
+            human,
+            human_steps,
+            policy_breach,
+            reviewer,
+            notes,
+            json,
+        } => {
+            let split_steps = |raw: Option<String>| -> Vec<String> {
+                raw.unwrap_or_default()
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            };
+            let rec = agent_body::body::employee_shadow::record_shadow_reconciliation(
+                storage,
+                &id,
+                agent_body::body::employee_shadow::ShadowProposalInput {
+                    case_ref,
+                    proposed_action: proposed,
+                    proposed_steps: split_steps(proposed_steps),
+                    human_action: human,
+                    human_steps: split_steps(human_steps),
+                    policy_breach,
+                    reviewer,
+                    notes,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rec)?);
+            } else {
+                println!(
+                    "✅ 已记录影子对账 {} (deid={} case={} verdict={})",
+                    rec.record_id,
+                    rec.deid,
+                    rec.case_ref,
+                    rec.verdict.as_str()
+                );
+            }
+        }
+        EmpCommands::ShadowStatus {
+            id,
+            min_samples,
+            min_agreement,
+            json,
+        } => {
+            let mut policy = agent_body::body::employee_shadow::ShadowReadinessPolicy::default();
+            if let Some(n) = min_samples {
+                policy.min_reconciled_samples = n;
+            }
+            if let Some(r) = min_agreement {
+                policy.min_agreement_rate = r;
+            }
+            let summary =
+                agent_body::body::employee_shadow::summarize_shadow_probation(storage, &id, &policy)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "{} 影子实习状态 (deid={} lifecycle={}): samples={}/{} agreement={:.1}% process_compliance={:.1}% breaches={}",
+                    if summary.ready_to_graduate { "✅ [READY]" } else { "⏳ [BLOCKED]" },
+                    summary.deid,
+                    summary.lifecycle,
+                    summary.reconciled_samples,
+                    summary.policy.min_reconciled_samples,
+                    summary.agreement_rate * 100.0,
+                    summary.process_compliance_rate * 100.0,
+                    summary.policy_breach_count
+                );
+                for b in &summary.blockers {
+                    println!("   - 阻塞项: {b}");
+                }
+            }
+        }
+        EmpCommands::ShadowGraduate {
+            id,
+            actor,
+            ticket,
+            min_samples,
+            min_agreement,
+            json,
+        } => {
+            let mut policy = agent_body::body::employee_shadow::ShadowReadinessPolicy::default();
+            if let Some(n) = min_samples {
+                policy.min_reconciled_samples = n;
+            }
+            if let Some(r) = min_agreement {
+                policy.min_agreement_rate = r;
+            }
+            let res = agent_body::body::employee_shadow::graduate_employee_from_shadow(
+                storage,
+                &id,
+                &policy,
+                actor.as_deref(),
+                ticket.as_deref(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "🎓 数字员工已通过影子实习转正: {} -> {} (graduated_at={})",
+                    res.deid, res.lifecycle, res.graduated_at
+                );
+            }
+        }
+        EmpCommands::LeaseGrant {
+            id,
+            tier,
+            ttl_secs,
+            scope_note,
+            granted_by,
+            ticket,
+            json,
+        } => {
+            let view = agent_body::body::employee_lease::grant_autonomy_lease(
+                storage,
+                &id,
+                agent_body::body::employee_lease::GrantLeaseInput {
+                    tier,
+                    ttl_secs,
+                    scope_note,
+                    granted_by,
+                    ticket,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&view)?);
+            } else {
+                println!(
+                    "🔑 已签发自治租约 {} (deid={} tier={} status={} expires_at={})",
+                    view.lease.lease_id,
+                    view.lease.deid,
+                    view.effective_tier,
+                    view.status.as_str(),
+                    view.lease.expires_at
+                );
+            }
+        }
+        EmpCommands::LeaseRevoke {
+            id,
+            lease_id,
+            reason,
+            actor,
+            json,
+        } => {
+            let view = agent_body::body::employee_lease::revoke_autonomy_lease(
+                storage,
+                &id,
+                lease_id.as_deref(),
+                reason.as_deref(),
+                actor.as_deref(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&view)?);
+            } else {
+                println!(
+                    "🛑 已撤销自治租约 {} (deid={} effective_tier={})",
+                    view.lease.lease_id, view.lease.deid, view.effective_tier
+                );
+            }
+        }
+        EmpCommands::LeaseStatus { id, json } => {
+            let decision =
+                agent_body::body::employee_lease::evaluate_effective_autonomy(storage, &id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&decision)?);
+            } else {
+                println!(
+                    "🔐 自治租约状态 (deid={} lifecycle={}): configured={} effective={} ({})",
+                    decision.deid,
+                    decision.lifecycle,
+                    decision.configured_tier,
+                    decision.effective_tier,
+                    decision.reason
+                );
+                for v in &decision.leases {
+                    println!(
+                        "   - {} [{}] tier={} eff={} rem={}s",
+                        v.lease.lease_id,
+                        v.status.as_str(),
+                        v.lease.tier,
+                        v.effective_tier,
+                        v.remaining_secs
+                    );
+                }
+            }
+        }
+        EmpCommands::DelegationRollup {
+            id,
+            since,
+            until,
+            max_depth,
+            json,
+        } => {
+            let report = agent_body::body::employee_delegation_rollup::rollup_delegation_tree(
+                storage,
+                &id,
+                since.as_deref(),
+                until.as_deref(),
+                max_depth,
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "🌳 委托子树 KPI 上卷 (root={} depth={}/{} cycle={}): contracts={} descendants={} tickets={} redlines={} rollbacks={} risks={}",
+                    report.root_deid,
+                    report.depth_reached,
+                    report.max_depth,
+                    report.cycle_detected,
+                    report.total_contracts,
+                    report.total_descendants,
+                    report.total_closed_tickets,
+                    report.total_redline_breaches,
+                    report.total_rollback_count,
+                    report.propagated_risks.len()
+                );
+                for r in &report.propagated_risks {
+                    println!("   - ⚠️  {r}");
+                }
+            }
+        }
+        other @ (EmpCommands::ReviewStart { .. }
+        | EmpCommands::ReviewSelf { .. }
+        | EmpCommands::ReviewPeer { .. }
+        | EmpCommands::ReviewManager { .. }
+        | EmpCommands::ReviewList { .. }
+        | EmpCommands::Calibration { .. }) => {
+            super::body_emp_review::handle_body_emp_review(other, storage)?;
         }
     }
     Ok(())

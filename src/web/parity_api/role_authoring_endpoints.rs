@@ -696,6 +696,8 @@ struct RolePackDirBody {
     ticket: Option<String>,
     #[serde(default)]
     approver: Option<String>,
+    #[serde(default)]
+    trials: Option<usize>,
 }
 
 /// `POST /api/v1/body/roles/:id/ingest`
@@ -752,7 +754,14 @@ pub fn handle_role_exam(
         Ok(p) => p,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e),
     };
-    match run_role_exam(&pack_dir, &RoleExamOptions::default(), Some(storage)) {
+    match run_role_exam(
+        &pack_dir,
+        &RoleExamOptions {
+            out_report: None,
+            trials: body.trials,
+        },
+        Some(storage),
+    ) {
         Ok(rep) => WebResponse::success(json!(rep)),
         Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
     }

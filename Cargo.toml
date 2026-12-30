@@ -47,6 +47,9 @@ ext-mem-seekdb = { path = "contrib/mem_seekdb" }
 # 独立周边嵌入式 openCypher 图谱扩展包 (dlopen librelate_ffi.so v2，0 内核污染)
 ext-graph-relate = { path = "contrib/graph_relate" }
 
+# RFC 35: 独立周边企业 HR/OKR 轨 B FDW、大厂校准模板与飞书/钉钉卡片扩展 (0 Core 厂商污染)
+ext-workforce-hr-adapter = { path = "contrib/workforce_hr_adapter" }
+
 # 系统信息采集与进程监控
 sysinfo = "0.30"
 
@@ -71,7 +74,7 @@ tui = []
 tempfile = "3.10"
 
 [workspace]
-members = [".", "kernel/*", "contrib/mem_pg_tx", "contrib/mem_seekdb", "contrib/graph_relate"]
+members = [".", "kernel/*", "contrib/mem_pg_tx", "contrib/mem_seekdb", "contrib/graph_relate", "contrib/workforce_hr_adapter"]
 exclude = [
     "contrib/probe_linux_ops",
     "contrib/idx_fts_fuzzy",

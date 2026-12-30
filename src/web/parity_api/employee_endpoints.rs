@@ -33,7 +33,7 @@ use crate::body::employee_identity::{
 };
 use crate::body::employee_okr_kpi::{
     collect_employee_risks, compute_employee_kpi, evaluate_employee_okr, load_latest_okr_contract,
-    parse_okr_contract_str, record_okr_checkin, save_okr_contract, OkrContract,
+    parse_okr_contract_str, record_okr_checkin_ex, save_okr_contract, OkrContract,
 };
 use crate::body::employee_report::{
     generate_employee_report, list_employee_reports, render_employee_report, ReportCadence,
@@ -60,7 +60,7 @@ fn decode_employee_segment(raw: &str) -> Option<String> {
     Some(clean.to_string())
 }
 
-fn opt_query<'a>(req: &'a HttpRequest, key: &str) -> Option<&'a str> {
+pub(super) fn opt_query<'a>(req: &'a HttpRequest, key: &str) -> Option<&'a str> {
     req.query_params
         .get(key)
         .map(String::as_str)
@@ -129,6 +129,9 @@ struct OkrCheckinBody {
     note: Option<String>,
     evidence_ref: Option<String>,
     signed_by: Option<String>,
+    confidence: Option<f64>,
+    blocker_category: Option<String>,
+    next_action: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -564,6 +567,12 @@ pub fn try_route_body_employees(
             _ => None,
         };
     }
+    if path == "/api/v1/body/employees/calibration" {
+        return match req.method {
+            Method::Get => Some(super::employee_review_endpoints::handle_fleet_calibration(req, storage)),
+            _ => None,
+        };
+    }
 
     let rest = path.strip_prefix("/api/v1/body/employees/")?;
     let mut parts = rest.split('/');
@@ -710,7 +719,7 @@ pub fn try_route_body_employees(
                 }
             };
             Some(
-                match record_okr_checkin(
+                match record_okr_checkin_ex(
                     storage,
                     &emp_id,
                     &body.kr_id,
@@ -719,6 +728,9 @@ pub fn try_route_body_employees(
                     body.note.as_deref(),
                     body.evidence_ref.as_deref(),
                     body.signed_by.as_deref(),
+                    body.confidence,
+                    body.blocker_category.as_deref(),
+                    body.next_action.as_deref(),
                 ) {
                     Ok(rec) => WebResponse::success(json!(rec)),
                     Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
@@ -784,6 +796,52 @@ pub fn try_route_body_employees(
         (Method::Get, Some("report-export"), None) => {
             Some(handle_report_export(req, storage, &emp_id))
         }
+        (Method::Post, Some("shadow"), Some("graduate")) => Some(
+            super::employee_shadow_endpoints::handle_shadow_graduate(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Get, Some("shadow"), None) => Some(
+            super::employee_shadow_endpoints::handle_shadow_get(req, storage, &emp_id),
+        ),
+        (Method::Post, Some("shadow"), None) => Some(
+            super::employee_shadow_endpoints::handle_shadow_record(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Post, Some("leases"), Some("revoke")) => Some(
+            super::employee_lease_endpoints::handle_lease_revoke(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Get, Some("leases"), None) => Some(
+            super::employee_lease_endpoints::handle_leases_get(storage, &emp_id),
+        ),
+        (Method::Post, Some("leases"), None) => Some(
+            super::employee_lease_endpoints::handle_lease_grant(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Get, Some("delegation-rollup"), None) => Some(
+            super::employee_lease_endpoints::handle_delegation_rollup(req, storage, &emp_id),
+        ),
+        (Method::Get, Some("reviews"), None) => Some(
+            super::employee_review_endpoints::handle_reviews_list(req, storage, &emp_id),
+        ),
+        (Method::Post, Some("reviews"), None) => Some(
+            super::employee_review_endpoints::handle_review_open(req, storage, auth_token, &emp_id),
+        ),
+        (Method::Post, Some("reviews"), Some("self")) => Some(
+            super::employee_review_endpoints::handle_review_self(req, storage, auth_token, &emp_id),
+        ),
+        (Method::Post, Some("reviews"), Some("peer")) => Some(
+            super::employee_review_endpoints::handle_review_peer(req, storage, auth_token, &emp_id),
+        ),
+        (Method::Post, Some("reviews"), Some("manager")) => Some(
+            super::employee_review_endpoints::handle_review_manager(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
         (Method::Get, Some("risks"), None) => Some(
             match collect_employee_risks(
                 storage,

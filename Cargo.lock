@@ -23,6 +23,7 @@ dependencies = [
  "ext-graph-relate",
  "ext-mem-pg-tx",
  "ext-mem-seekdb",
+ "ext-workforce-hr-adapter",
  "flate2",
  "globset",
  "notify",
@@ -902,6 +903,21 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "ext-workforce-hr-adapter"
+version = "0.1.0"
+dependencies = [
+ "agent-body-kernel",
+ "agent-body-protocol",
+ "agent-body-sdk",
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

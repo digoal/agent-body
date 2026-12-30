@@ -238,6 +238,7 @@ fn role_pack_exam_shadow_passes_pg_dba_fde_and_returns_code_3_on_redline_breach(
         &pack_dir,
         &RoleExamOptions {
             out_report: Some(report_path.clone()),
+            trials: None,
         },
         None,
     )

@@ -124,6 +124,12 @@ pub(crate) enum EmpCommands {
         evidence_ref: Option<String>,
         #[arg(long, help = "签字人")]
         signed_by: Option<String>,
+        #[arg(long, help = "周度信心指数（0.0~1.0）")]
+        confidence: Option<f64>,
+        #[arg(long, help = "卡点分类（knowledge_gap|tool_missing|upstream_blocked|brain_limitation）")]
+        blocker: Option<String>,
+        #[arg(long, help = "下一步结果导向动作")]
+        next_action: Option<String>,
         #[arg(long, default_value_t = false)]
         json: bool,
     },
@@ -144,7 +150,7 @@ pub(crate) enum EmpCommands {
     Report {
         #[arg(help = "DEID / UID / 工牌 / 历史别名")]
         id: String,
-        #[arg(long, default_value = "daily", help = "报告周期: daily | weekly")]
+        #[arg(long, default_value = "daily", help = "报告周期: daily | weekly | monthly")]
         cadence: String,
         #[arg(long, help = "起始 RFC3339 时间戳")]
         since: Option<String>,
@@ -210,7 +216,7 @@ pub(crate) enum EmpCommands {
     },
     #[command(about = "幂等错峰定时报告清扫（默认 dry-run，显式 --apply 落盘）")]
     Sweep {
-        #[arg(long, default_value = "daily", help = "报告周期: daily | weekly")]
+        #[arg(long, default_value = "daily", help = "报告周期: daily | weekly | monthly")]
         cadence: String,
         #[arg(long, help = "按租户过滤")]
         tenant: Option<String>,
@@ -220,6 +226,207 @@ pub(crate) enum EmpCommands {
         max_per_sweep: usize,
         #[arg(long, default_value_t = false, help = "实际生成并落盘快照")]
         apply: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "记录一条影子实习期（Shadow Mode）提案与人工处置对账记录（RFC 33）")]
+    ShadowRecord {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "业务工单或案例编号")]
+        case_ref: String,
+        #[arg(long, help = "数字员工建议动作")]
+        proposed: String,
+        #[arg(long, help = "数字员工建议步骤（逗号分隔）")]
+        proposed_steps: Option<String>,
+        #[arg(long, help = "人类专家实际处置动作")]
+        human: Option<String>,
+        #[arg(long, help = "人类专家实际步骤（逗号分隔）")]
+        human_steps: Option<String>,
+        #[arg(long, default_value_t = false, help = "是否触发策略越权红线")]
+        policy_breach: bool,
+        #[arg(long, help = "复核人标识")]
+        reviewer: Option<String>,
+        #[arg(long, help = "备注")]
+        notes: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "查看数字员工影子实习期就绪度摘要与阻塞项（RFC 33）")]
+    ShadowStatus {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "最小已对账样本门槛（默认 5）")]
+        min_samples: Option<usize>,
+        #[arg(long, help = "最小人机一致率门槛（默认 0.85）")]
+        min_agreement: Option<f64>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "执行影子实习期 Fail-Closed 受控转正为 active（RFC 33）")]
+    ShadowGraduate {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "审批人标识")]
+        actor: Option<String>,
+        #[arg(long, help = "审批工单号")]
+        ticket: Option<String>,
+        #[arg(long, help = "最小已对账样本门槛（默认 5）")]
+        min_samples: Option<usize>,
+        #[arg(long, help = "最小人机一致率门槛（默认 0.85）")]
+        min_agreement: Option<f64>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "为数字员工签发与当前岗位/pack_sha256 强绑定的限时自治租约（RFC 33 M2）")]
+    LeaseGrant {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "租约等级: L0_OBSERVE | L1_AUTONOMIC | L2_SUPERVISED")]
+        tier: String,
+        #[arg(long, default_value_t = 86400, help = "TTL 秒数（自动钳制 60..=2592000）")]
+        ttl_secs: i64,
+        #[arg(long, help = "作用域备注")]
+        scope_note: Option<String>,
+        #[arg(long, help = "签发人标识")]
+        granted_by: Option<String>,
+        #[arg(long, help = "审批工单号")]
+        ticket: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "撤销数字员工的自治租约（RFC 33 M2）")]
+    LeaseRevoke {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "指定 lease_id；缺省则撤销最新有效租约")]
+        lease_id: Option<String>,
+        #[arg(long, help = "撤销原因")]
+        reason: Option<String>,
+        #[arg(long, help = "操作人标识")]
+        actor: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "查看数字员工当前生效自治等级与租约列表（RFC 33 M2）")]
+    LeaseStatus {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "递归上卷数字员工委托子树 KPI 与风险信号（RFC 33 M2）")]
+    DelegationRollup {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "起始 RFC3339 时间戳")]
+        since: Option<String>,
+        #[arg(long, help = "结束 RFC3339 时间戳")]
+        until: Option<String>,
+        #[arg(long, default_value_t = 8, help = "最大递归深度（1..=16）")]
+        max_depth: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "开启数字员工绩效考评周期并冻结客观证据底座（RFC 34）")]
+    ReviewStart {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "考评周期标识（如 2026-12 或 2026-Q4）")]
+        period: String,
+        #[arg(long, default_value = "monthly", help = "周期类型: monthly | quarterly | probation_end")]
+        cycle_kind: String,
+        #[arg(long, help = "邀请的横评评委（可重复）")]
+        peer: Vec<String>,
+        #[arg(long, help = "发起人")]
+        opened_by: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "提交证据锚定自评（RFC 34）")]
+    ReviewSelf {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "考评周期标识")]
+        period: String,
+        #[arg(long, help = "自评建议等级: S | A | B | C | D")]
+        grade: String,
+        #[arg(long, help = "核心结果声明")]
+        claim: String,
+        #[arg(long = "evidence", help = "关联证据 ID（receipt_id 或 kr_id，可重复）")]
+        evidence: Vec<String>,
+        #[arg(long, default_value = "", help = "未达标根因 RCA")]
+        rca: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "提交交互门控盲评横评（RFC 34）")]
+    ReviewPeer {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "考评周期标识")]
+        period: String,
+        #[arg(long, help = "评委标识（禁止等于被评员工自身）")]
+        reviewer: String,
+        #[arg(long, help = "合作案例编号（必选）")]
+        case_ref: String,
+        #[arg(long, default_value_t = 4.0)]
+        accuracy: f64,
+        #[arg(long, default_value_t = 4.0)]
+        sla: f64,
+        #[arg(long, default_value_t = 4.0)]
+        handoff: f64,
+        #[arg(long, default_value_t = 4.0)]
+        safety: f64,
+        #[arg(long, default_value = "")]
+        strengths: String,
+        #[arg(long, default_value = "")]
+        improvements: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "主管综合评议、三方校准与定级（RFC 34）")]
+    ReviewManager {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "考评周期标识")]
+        period: String,
+        #[arg(long, help = "主管标识")]
+        manager: String,
+        #[arg(long, help = "最终定级: S | A | B | C | D")]
+        grade: String,
+        #[arg(long, help = "主管评议打分 (0..100)")]
+        score: Option<f64>,
+        #[arg(long, default_value = "")]
+        rationale: String,
+        #[arg(long, default_value_t = false, help = "锁定周期并触发治理提案")]
+        finalize: bool,
+        #[arg(long, default_value_t = false, help = "同步写入 HITL 审批队列")]
+        hitl: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "查看数字员工考评记录（支持盲评视角 viewer=employee|peer|manager）")]
+    ReviewList {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long)]
+        period: Option<String>,
+        #[arg(long, default_value = "manager")]
+        viewer: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "查看团队绝对结果校准分布汇总（无强行 271，RFC 34）")]
+    Calibration {
+        #[arg(long)]
+        period: Option<String>,
+        #[arg(long, help = "可选企业绩效校准模板: alibaba_375 | bytedance_8tier | huawei_ab_standard")]
+        rubric: Option<String>,
+        #[arg(long, help = "可选自定义 TOML 绩效校准模板路径")]
+        rubric_file: Option<String>,
+        #[arg(long, help = "可选渲染 IM 推送卡片: feishu | dingtalk (密钥仅读环境变量 AGENT_BODY_IM_WEBHOOK_SECRET)")]
+        im_card: Option<String>,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

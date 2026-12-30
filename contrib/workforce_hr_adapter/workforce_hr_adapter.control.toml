@@ -1,0 +1,16 @@
+[extension]
+id = "workforce_hr_adapter"
+version = "0.1.0"
+kind = "compiled_crate"
+min_sdk_version = "2.0"
+requires = []
+relocatable = true
+
+[schema]
+migration_dir = "sql"
+table_prefix = "ext_workforce_hr_adapter__"
+default_autonomy = "L0_OBSERVE"
+
+[capabilities]
+provides_types = ["entity:hr_okr_goal", "entity:hr_perf_signal"]
+provides_procs = ["body_workforce_rubric_calibrate", "body_workforce_im_card"]

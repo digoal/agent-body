@@ -60,6 +60,9 @@ async function loadWorkforceFleet() {
     const lcFilter = document.getElementById("workforce-lifecycle-filter")?.value || "";
     const qs = lcFilter ? `?lifecycle=${encodeURIComponent(lcFilter)}` : "";
     const data = await apiGet(`/api/v1/body/employees/fleet${qs}`);
+    if (typeof loadWorkforceFleetCalibration === "function") {
+      loadWorkforceFleetCalibration();
+    }
     const t = data.totals || {};
     const rows = Array.isArray(data.leaderboard) ? data.leaderboard : [];
     const brains = Array.isArray(data.by_brain) ? data.by_brain : [];
@@ -310,5 +313,112 @@ async function decideWorkforceHitl(requestId, decision) {
     if (typeof loadOverview === "function") await loadOverview();
   } catch (err) {
     wfFleetToast(`审批裁决失败: ${err.message || err}`, true);
+  }
+}
+
+/* ─── RFC 33 M2: 可撤销自治租约与递归委托 KPI 上卷面板 ───────────────────── */
+async function loadWorkforceLeases(deid) {
+  const badge = document.getElementById("wf-lease-effective-badge");
+  const summaryBox = document.getElementById("wf-lease-summary-box");
+  const listBox = document.getElementById("wf-lease-list-box");
+  if (!deid) return;
+  try {
+    const d = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/leases`);
+    if (badge) {
+      const eff = String(d.effective_tier || "L0_OBSERVE");
+      badge.className = `badge mono ${eff === "L1_AUTONOMIC" ? "badge-ok" : (eff === "L2_SUPERVISED" ? "badge-warn" : "")}`;
+      badge.innerText = eff;
+    }
+    if (summaryBox) {
+      summaryBox.innerHTML = `<span class="mono">配置=${esc(d.configured_tier || "-")} · 生效=${esc(d.effective_tier || "L0_OBSERVE")} · ${esc(d.reason || "")}</span>`;
+    }
+    if (listBox) {
+      const leases = Array.isArray(d.leases) ? d.leases : [];
+      listBox.innerHTML = leases.length
+        ? leases.map((v) => {
+          const l = v.lease || {};
+          const cls = v.status === "active" ? "badge-ok" : (v.status === "pack_drift" ? "badge-err" : "badge-warn");
+          return `<div class="muted-text mono" style="font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);">
+            <span class="badge ${cls}">${esc(v.status)}</span>
+            <strong>${esc(l.lease_id || "-")}</strong> · tier=${esc(l.tier || "-")} · eff=${esc(v.effective_tier || "-")} · rem=${esc(v.remaining_secs ?? 0)}s
+            ${v.drift_reason ? ` · ${esc(v.drift_reason)}` : ""}
+          </div>`;
+        }).join("")
+        : `<div class="empty">暂无自治租约（默认 Fail-Closed 至 L0_OBSERVE）</div>`;
+    }
+  } catch (err) {
+    if (summaryBox) summaryBox.innerHTML = `加载自治租约失败: ${esc(err.message || err)}`;
+  }
+}
+
+async function grantWorkforceLease() {
+  if (!wfSelectedDeid) return;
+  const tier = document.getElementById("wf-lease-tier")?.value || "L2_SUPERVISED";
+  const ttlRaw = parseInt(document.getElementById("wf-lease-ttl")?.value || "86400", 10);
+  const ttl_secs = Number.isFinite(ttlRaw) ? ttlRaw : 86400;
+  const scope_note = (document.getElementById("wf-lease-note")?.value || "").trim() || undefined;
+  try {
+    const view = await apiPost(`/api/v1/body/employees/${encodeURIComponent(wfSelectedDeid)}/leases`, {
+      tier,
+      ttl_secs,
+      scope_note,
+      granted_by: "webui-operator",
+    });
+    wfFleetToast(`已签发自治租约 ${view.lease?.lease_id || ""} (${view.effective_tier || tier})`);
+    await Promise.all([
+      loadWorkforceLeases(wfSelectedDeid),
+      loadWorkforceReportsAndRisks(wfSelectedDeid),
+    ]);
+  } catch (err) {
+    wfFleetToast(`签发自治租约失败: ${err.message || err}`, true);
+  }
+}
+
+async function revokeWorkforceLease() {
+  if (!wfSelectedDeid) return;
+  try {
+    const view = await apiPost(`/api/v1/body/employees/${encodeURIComponent(wfSelectedDeid)}/leases/revoke`, {
+      reason: "webui manual revoke",
+      actor: "webui-operator",
+    });
+    wfFleetToast(`已撤销自治租约 ${view.lease?.lease_id || ""} -> ${view.effective_tier || "L0_OBSERVE"}`);
+    await Promise.all([
+      loadWorkforceLeases(wfSelectedDeid),
+      loadWorkforceReportsAndRisks(wfSelectedDeid),
+    ]);
+  } catch (err) {
+    wfFleetToast(`撤销自治租约失败: ${err.message || err}`, true);
+  }
+}
+
+async function loadWorkforceDelegationRollup(deid) {
+  const badge = document.getElementById("wf-delegation-badge");
+  const summaryBox = document.getElementById("wf-delegation-summary-box");
+  const listBox = document.getElementById("wf-delegation-list-box");
+  if (!deid) return;
+  try {
+    const r = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/delegation-rollup?max_depth=8`);
+    if (badge) {
+      badge.className = `badge mono ${(r.propagated_risks || []).length ? "badge-warn" : ""}`;
+      badge.innerText = `${r.total_contracts ?? 0} 契约 · 风险=${(r.propagated_risks || []).length}`;
+    }
+    if (summaryBox) {
+      summaryBox.innerHTML = `<span class="mono">深度=${esc(r.depth_reached ?? 0)}/${esc(r.max_depth ?? 8)} · 环检测=${esc(r.cycle_detected)} · 后代=${esc(r.total_descendants ?? 0)} · 工单=${esc(r.total_closed_tickets ?? 0)} · 红线=${esc(r.total_redline_breaches ?? 0)} · 回滚=${esc(r.total_rollback_count ?? 0)}</span>`;
+    }
+    if (listBox) {
+      const desc = Array.isArray(r.descendants) ? r.descendants : [];
+      const risks = Array.isArray(r.propagated_risks) ? r.propagated_risks : [];
+      const riskHtml = risks.length
+        ? `<div class="muted-text mono" style="font-size:11px;color:var(--warn-text,#b45309);margin-bottom:4px;">上卷风险：${risks.map((x) => esc(x)).join("；")}</div>`
+        : "";
+      listBox.innerHTML = riskHtml + (desc.length
+        ? desc.map((d) => `<div class="muted-text mono" style="font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);">
+            <span class="badge">${esc(d.status)}</span>
+            d=${esc(d.depth)} <strong>${esc(d.child_deid || d.child_agent)}</strong> · kpi=${esc(d.kpi_score ?? "-")} · tickets=${esc(d.closed_tickets)} · redlines=${esc(d.redline_breaches)} · tier=${esc(d.effective_tier || "-")}
+          </div>`).join("")
+        : `<div class="empty">当前无下级委托契约</div>`);
+    }
+  } catch (err) {
+    if (summaryBox) summaryBox.innerHTML = `加载委托上卷失败: ${esc(err.message || err)}`;
   }
 }

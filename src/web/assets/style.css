@@ -503,6 +503,7 @@ body {
   gap: 8px;
   margin-bottom: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 .topo-toolbar { margin-bottom: 10px; gap: 8px; }
 .toolbar-left,
@@ -694,7 +695,9 @@ body {
 
 /* ─── Cards, Grids & Missing Utility Classes ─────────────────────────── */
 .scroll-panel,
-.workbench-wrap {
+.workbench-wrap,
+.scroll-area,
+.panel-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -735,14 +738,18 @@ body {
   box-shadow: var(--shadow-card);
   transition: border-color 0.15s ease;
 }
-/* 修复 Benchmark/Audit/Body 中无 card-header 的卡片内边距 */
+/* 修复 Benchmark/Audit/Body/FDE/Workforce 中无 card-header 的卡片内边距 */
 #view-benchmark .card,
 #view-audit .card,
-#view-body .card {
+#view-body .card,
+#view-fde .card,
+#view-workforce .card {
   padding: 14px 16px;
 }
 #view-benchmark .card .card,
-#view-body .card .card {
+#view-body .card .card,
+#view-fde .card .card,
+#view-workforce .card .card {
   box-shadow: var(--shadow-sm);
   border-radius: 9px;
 }

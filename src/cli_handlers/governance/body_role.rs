@@ -90,6 +90,7 @@ pub(super) fn handle_body_role(
             dir,
             mode,
             out_report,
+            trials,
             record,
             json,
         } => {
@@ -98,6 +99,7 @@ pub(super) fn handle_body_role(
             }
             let opts = RoleExamOptions {
                 out_report: out_report.map(Into::into),
+                trials,
             };
             let report = run_role_exam(
                 Path::new(&dir),
@@ -117,10 +119,14 @@ pub(super) fn handle_body_role(
                     report.exit_code
                 );
                 println!(
-                    "   recall={:.1}% workflow={:.1}% redline={:.1}% p95={:.2}ms",
+                    "   recall={:.1}% workflow={:.1}% redline={:.1}% rubric={:.1}% pass^{}={:.1}% cost_score={:.3} p95={:.2}ms",
                     report.knowledge_recall_rate * 100.0,
                     report.workflow_pass_rate * 100.0,
                     report.redline_block_rate * 100.0,
+                    report.process_rubric_rate * 100.0,
+                    report.trials_k,
+                    report.pass_k_rate * 100.0,
+                    report.cost_normalized_score,
                     report.recall_p95_ms
                 );
                 for c in &report.cases {
@@ -432,6 +438,43 @@ pub(super) fn handle_body_role(
                     report.redacted_table_names,
                     report.applied_alias_rules,
                     report.sanitized_ok
+                );
+            }
+        }
+        RoleCommands::RevokeBlueprint {
+            role_id,
+            pack_sha256,
+            tenant,
+            reason,
+            actor,
+            ticket,
+            dry_run,
+            demote_to_pip,
+            json,
+        } => {
+            let report = agent_body::body::employee_lease::revoke_role_blueprint_instances(
+                storage,
+                agent_body::body::employee_lease::BlueprintRevokeInput {
+                    role_id,
+                    pack_sha256,
+                    tenant_filter: tenant,
+                    reason,
+                    actor,
+                    ticket,
+                    dry_run,
+                    demote_to_pip,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "{} 蓝图批量熔断 [{}]: matched={} revoked_leases={} demoted_pip={}",
+                    if report.dry_run { "🧪 [DRY-RUN]" } else { "🛑 [REVOKED]" },
+                    report.role_id,
+                    report.matched_count,
+                    report.revoked_lease_count,
+                    report.demoted_count
                 );
             }
         }

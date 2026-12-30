@@ -34,6 +34,8 @@ pub(crate) enum RoleCommands {
         mode: String,
         #[arg(long, help = "输出 JSON 报告路径")]
         out_report: Option<String>,
+        #[arg(long, help = "pass^k 稳定性试验次数（1..=10，默认读取 exam.toml 或 1）")]
+        trials: Option<usize>,
         #[arg(long, default_value_t = false, help = "将考卷结果写入宿主 fde_role_lifecycle 事件流")]
         record: bool,
         #[arg(long, default_value_t = false)]
@@ -122,6 +124,27 @@ pub(crate) enum RoleCommands {
         alias_map: Option<String>,
         #[arg(long, default_value_t = false, help = "覆盖非空目标目录")]
         force: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "蓝图→实例批量熔断：撤销指定岗位下在岗员工的有效自治租约并可选降级 PIP（RFC 33 M2）")]
+    RevokeBlueprint {
+        #[arg(help = "岗位 ID")]
+        role_id: String,
+        #[arg(long, help = "仅匹配指定 pack_sha256")]
+        pack_sha256: Option<String>,
+        #[arg(long, help = "仅匹配指定租户")]
+        tenant: Option<String>,
+        #[arg(long, help = "熔断原因")]
+        reason: Option<String>,
+        #[arg(long, help = "操作人标识")]
+        actor: Option<String>,
+        #[arg(long, help = "审批工单号")]
+        ticket: Option<String>,
+        #[arg(long, default_value_t = false, help = "仅预演影响范围，不落盘撤销")]
+        dry_run: bool,
+        #[arg(long, default_value_t = false, help = "同步将受影响员工降级为 pip_restricted")]
+        demote_to_pip: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

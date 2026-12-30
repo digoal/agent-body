@@ -93,6 +93,7 @@ agent-body/
 │   ├── probe_db_engines/              # 【Phase K4 新增】PG / 达梦 / 人大金仓 / Redis 实例配置与参数漂移探针
 │   ├── fdw_codegraph/                 # FDW 扩展：CodeGraph 符号地图只读外部包装器
 │   ├── fdw_cmdb_ticket/               # 【Phase K4 新增】轨 B 外部扩展模板：CMDB 台账 / 发布单 / 工单只读连接器
+│   ├── workforce_hr_adapter/          # 【RFC 35 新增 · 第 13 个五件套】企业绩效校准模板、飞书/钉钉 OKR 轨 B FDW 与 HMAC 签名卡片
 │   ├── hook_auth_mtls_rbac/           # 【Phase K4 新增】ClientAuthHook + ObjectAccessHook (mTLS + 读鉴权 + 租户 RLS)
 │   ├── hook_gov_compliance/           # 【Phase K4 新增】TupleRedactHook（政务 PII/Java -D 精准脱敏 + host_labels）
 │   ├── hook_audit_siem/               # 【Phase K4 新增】EmitAuditHook（只读取证审计 + Syslog/OTLP/Webhook SIEM 外发）

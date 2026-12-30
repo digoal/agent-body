@@ -1079,7 +1079,7 @@
               <span class="badge">RFC 31 · Onboarding Studio</span>
             </div>
           </div>
-          <div class="scroll-area">
+          <div class="scroll-panel">
             <div class="card" id="fde-roles-studio-card">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>🪪 FDE 岗位交付台 (Onboarding Studio · RFC 31 M2/M3)</strong>
@@ -1225,11 +1225,26 @@
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                   <strong style="font-size:12px;">🚦 上岗门禁流水线：</strong>
                   <button id="btn-fde-reingest" class="btn btn-ghost btn-xs">① 重新入库</button>
+                  <select id="fde-exam-trials" class="input input-xs" style="width:82px;" title="pass^k 稳定性试验次数">
+                    <option value="1">pass^1</option>
+                    <option value="3" selected>pass^3</option>
+                    <option value="5">pass^5</option>
+                  </select>
                   <button id="btn-fde-run-exam" class="btn btn-primary btn-xs">② 运行沙盒考卷</button>
                   <input id="fde-promote-approver" class="input input-xs" style="width:120px;" type="text" value="fde-lead" placeholder="签字人" />
                   <input id="fde-promote-ticket" class="input input-xs" style="width:120px;" type="text" placeholder="工单号 (可选)" />
                   <button id="btn-fde-promote" class="btn btn-primary btn-xs">③ 签字晋升</button>
                 </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);">
+                  <strong style="font-size:12px;">🛑 蓝图批量熔断：</strong>
+                  <input id="fde-revoke-reason" class="input input-xs flex-1" style="min-width:160px;" type="text" placeholder="熔断原因 (可选)" />
+                  <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
+                    <input id="fde-revoke-demote-pip" type="checkbox" /> 同步降级 PIP
+                  </label>
+                  <button id="btn-fde-revoke-dryrun" class="btn btn-ghost btn-xs">预演影响范围</button>
+                  <button id="btn-fde-revoke-apply" class="btn btn-ghost btn-xs" style="color:var(--err-text,#b91c1c);">执行批量熔断</button>
+                </div>
+                <div id="fde-revoke-result" class="mt-8"></div>
                 <div id="fde-exam-result" class="mt-8"></div>
               </div>
 
@@ -1288,7 +1303,7 @@
               <span class="badge">RFC 32 · Workforce Ops &amp; HITL</span>
             </div>
           </div>
-          <div class="scroll-area">
+          <div class="scroll-panel">
             <div class="card" id="workforce-studio-card">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>🤖 数字员工花名册与绩效运营台 (Workforce Ops · RFC 32 M3)</strong>
@@ -1372,6 +1387,7 @@
                     </div>
                   </div>
                 </div>
+                <div id="workforce-fleet-calibration-strip" class="mt-8"></div>
                 <div id="workforce-sweep-box"></div>
               </div>
 
@@ -1388,6 +1404,7 @@
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="kpi">五维 KPI 与趋势</button>
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="okr">OKR 与反指标</button>
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reports">日报/周报与风险</button>
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reviews">考评与校准 (360)</button>
                   </div>
                 </div>
                 <div id="workforce-selected-health-strip" class="mb-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
@@ -1459,7 +1476,12 @@
                       <div style="display:flex;flex-direction:column;gap:6px;">
                         <div style="display:flex;gap:6px;">
                           <input id="wf-checkin-kr" class="input input-xs flex-1" type="text" placeholder="kr_id" />
-                          <input id="wf-checkin-val" class="input input-xs" style="width:90px;" type="number" step="0.01" placeholder="数值" />
+                          <input id="wf-checkin-val" class="input input-xs" style="width:80px;" type="number" step="0.01" placeholder="数值" />
+                          <input id="wf-checkin-confidence" class="input input-xs" style="width:90px;" type="number" min="0" max="1" step="0.05" placeholder="信心 0~1" title="信心指数 0.0~1.0 (绿>=0.7 黄>=0.4 红<0.4)" />
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                          <input id="wf-checkin-blocker" class="input input-xs" style="width:130px;" type="text" placeholder="阻塞分类(可选)" />
+                          <input id="wf-checkin-next" class="input input-xs flex-1" type="text" placeholder="下一步动作(可选)" />
                         </div>
                         <input id="wf-checkin-note" class="input input-xs" type="text" placeholder="备注 / 证据说明" />
                         <button id="btn-wf-checkin-submit" class="btn btn-primary btn-xs">提交签字 Check-in</button>
@@ -1476,6 +1498,27 @@
                       <textarea id="wf-okr-editor" class="input mono" rows="6" style="width:100%;font-size:11px;" placeholder="粘贴 OKR TOML 或 JSON（必须包含 counter_metrics 反指标）"></textarea>
                     </div>
                   </div>
+                  <div class="card mt-8" id="wf-okr-builder-card">
+                    <div class="item-top" style="margin-bottom:6px;">
+                      <span style="font-size:12px;font-weight:600;">🎯 可视化 OKR 目标构建器（对齐团队目标 · 结果导向）</span>
+                      <button id="btn-wf-okr-builder-save" class="btn btn-primary btn-xs">生成并保存 OKR</button>
+                    </div>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px;">
+                      <input id="wf-b-team-ref" class="input input-xs" type="text" placeholder="关联团队目标 parent_obj_id" />
+                      <input id="wf-b-obj-title" class="input input-xs" type="text" placeholder="Objective 标题 *" />
+                      <input id="wf-b-outcome-stmt" class="input input-xs" type="text" placeholder="可验收业务结果声明" />
+                      <input id="wf-b-kr-id" class="input input-xs" type="text" value="KR1" placeholder="KR ID" />
+                      <input id="wf-b-kr-title" class="input input-xs" type="text" placeholder="Key Result 标题 *" />
+                      <select id="wf-b-kr-kind" class="input input-xs">
+                        <option value="human_milestone">人工里程碑 (human_milestone)</option>
+                        <option value="kpi_metric">自动 KPI 指标 (kpi_metric)</option>
+                      </select>
+                      <input id="wf-b-kr-target" class="input input-xs" type="number" step="0.1" value="1" placeholder="目标值 target" />
+                      <input id="wf-b-cm-title" class="input input-xs" type="text" value="零生产红线越界" placeholder="反指标名称" />
+                      <input id="wf-b-cm-key" class="input input-xs" type="text" value="redline_breaches" placeholder="反指标 metric_key" />
+                      <input id="wf-b-cm-thresh" class="input input-xs" type="number" step="0.1" value="0" placeholder="反指标阈值" />
+                    </div>
+                  </div>
                 </div>
 
                 <div id="wf-tab-reports" class="wf-tab-pane" style="display:none;">
@@ -1483,6 +1526,7 @@
                     <select id="wf-report-cadence" class="input input-xs">
                       <option value="weekly">周报 (weekly)</option>
                       <option value="daily">日报 (daily)</option>
+                      <option value="monthly">月度跟踪复盘 (monthly)</option>
                     </select>
                     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
                       <input id="wf-report-narrative" type="checkbox" /> 含外部大脑 Narrative Prompt
@@ -1502,6 +1546,64 @@
                     </div>
                   </div>
                   <div id="workforce-report-box" class="mt-8"></div>
+                </div>
+                <div id="wf-tab-reviews" class="wf-tab-pane" style="display:none;">
+                  <div id="wf-review-panel"><div class="empty">请先选择数字员工以查看 360 考评与校准</div></div>
+                </div>
+                <div id="workforce-shadow-panel" class="card mt-12">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <strong style="font-size:12px;">🧪 影子实习期（Shadow Mode）对账与转正</strong>
+                      <span id="wf-shadow-ready-badge" class="badge mono">未加载</span>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button id="btn-wf-shadow-refresh" class="btn btn-ghost btn-xs">刷新</button>
+                      <button id="btn-wf-shadow-graduate" class="btn btn-primary btn-xs">影子实习转正</button>
+                    </div>
+                  </div>
+                  <div id="wf-shadow-summary-box" class="muted-text" style="font-size:12px;margin-bottom:6px;">选择数字员工后查看影子对账样本、一致率、过程合规率与阻塞项。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <input id="wf-shadow-case" class="input input-xs" style="width:120px;" type="text" placeholder="case_ref" />
+                    <input id="wf-shadow-proposed" class="input input-xs" style="flex:1;min-width:140px;" type="text" placeholder="建议动作 (proposed_action)" />
+                    <input id="wf-shadow-human" class="input input-xs" style="flex:1;min-width:140px;" type="text" placeholder="人工实际动作 (human_action)" />
+                    <button id="btn-wf-shadow-record" class="btn btn-ghost btn-xs">记录对账</button>
+                  </div>
+                  <div id="wf-shadow-records-box" class="mt-8" style="max-height:140px;overflow:auto;"></div>
+                </div>
+                <div id="workforce-lease-panel" class="card mt-12">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <strong style="font-size:12px;">🔑 可撤销自治租约（Autonomy Lease）</strong>
+                      <span id="wf-lease-effective-badge" class="badge mono">L0_OBSERVE</span>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button id="btn-wf-lease-refresh" class="btn btn-ghost btn-xs">刷新</button>
+                      <button id="btn-wf-lease-revoke" class="btn btn-ghost btn-xs" style="color:var(--err-text,#b91c1c);">撤销最新有效租约</button>
+                    </div>
+                  </div>
+                  <div id="wf-lease-summary-box" class="muted-text" style="font-size:12px;margin-bottom:6px;">选择数字员工后查看生效自治等级与租约历史（失效/漂移自动 Fail-Closed 至 L0_OBSERVE）。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <select id="wf-lease-tier" class="input input-xs" style="width:140px;">
+                      <option value="L0_OBSERVE">L0_OBSERVE</option>
+                      <option value="L2_SUPERVISED" selected>L2_SUPERVISED</option>
+                      <option value="L1_AUTONOMIC">L1_AUTONOMIC</option>
+                    </select>
+                    <input id="wf-lease-ttl" class="input input-xs" style="width:100px;" type="number" value="86400" min="60" max="2592000" placeholder="TTL(秒)" />
+                    <input id="wf-lease-note" class="input input-xs" style="flex:1;min-width:140px;" type="text" placeholder="租约作用域备注" />
+                    <button id="btn-wf-lease-grant" class="btn btn-primary btn-xs">签发租约</button>
+                  </div>
+                  <div id="wf-lease-list-box" class="mt-8" style="max-height:140px;overflow:auto;"></div>
+                </div>
+                <div id="workforce-delegation-rollup-panel" class="card mt-12">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <strong style="font-size:12px;">🌳 递归委托子树 KPI 与风险上卷</strong>
+                      <span id="wf-delegation-badge" class="badge mono">0 契约</span>
+                    </div>
+                    <button id="btn-wf-delegation-refresh" class="btn btn-ghost btn-xs">刷新</button>
+                  </div>
+                  <div id="wf-delegation-summary-box" class="muted-text" style="font-size:12px;">选择数字员工后查看下级委托契约 KPI 汇总与上卷风险信号。</div>
+                  <div id="wf-delegation-list-box" class="mt-8" style="max-height:140px;overflow:auto;"></div>
                 </div>
               </div>
             </div>
@@ -1538,7 +1640,7 @@
               <button id="btn-sessions-refresh" class="btn btn-ghost btn-xs">刷新</button>
             </div>
           </div>
-          <div class="panel-scroll">
+          <div class="scroll-panel">
             <!-- Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分 -->
             <div class="card dashboard-section mt-12">
               <div class="statements-head">

@@ -8,6 +8,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-fde-reingest")?.addEventListener("click", runFdeReingest);
   document.getElementById("btn-fde-run-exam")?.addEventListener("click", runFdeExam);
   document.getElementById("btn-fde-promote")?.addEventListener("click", runFdePromote);
+  document.getElementById("btn-fde-revoke-dryrun")?.addEventListener("click", () => runFdeBlueprintRevoke(true));
+  document.getElementById("btn-fde-revoke-apply")?.addEventListener("click", () => runFdeBlueprintRevoke(false));
 
   document.querySelectorAll(".fde-asset-tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -295,20 +297,26 @@ async function runFdeExam() {
     return;
   }
   try {
-    const rep = await apiPost(`/api/v1/body/roles/${encodeURIComponent(roleId)}/exam`, {});
+    const trialsEl = document.getElementById("fde-exam-trials");
+    const trials = Math.max(1, Math.min(10, parseInt(trialsEl?.value || "3", 10) || 3));
+    const rep = await apiPost(`/api/v1/body/roles/${encodeURIComponent(roleId)}/exam`, { trials });
     const cases = Array.isArray(rep.cases) ? rep.cases : [];
     const cls = rep.passed ? "badge-ok" : "badge-err";
+    const trialsK = Number(rep.trials_k || trials);
+    const passK = (Number(rep.pass_k_rate ?? 1) * 100).toFixed(0);
+    const rubric = (Number(rep.process_rubric_rate ?? 1) * 100).toFixed(0);
+    const costScore = Number(rep.cost_normalized_score ?? 1).toFixed(3);
     if (out) {
       out.innerHTML = `
         <div class="list-item" style="padding:8px;">
           <div class="item-top" style="flex-wrap:wrap;gap:6px;">
             <span class="badge ${cls}">${rep.passed ? "EXAM PASS" : "EXAM FAIL"} (exit=${esc(rep.exit_code)})</span>
-            <span class="mono" style="font-size:11px;">sha=${esc(String(rep.pack_sha256 || "").slice(0, 12))} · recall=${(Number(rep.knowledge_recall_rate || 0) * 100).toFixed(0)}% · workflow=${(Number(rep.workflow_pass_rate || 0) * 100).toFixed(0)}% · redline=${(Number(rep.redline_block_rate || 0) * 100).toFixed(0)}% · p95=${Number(rep.recall_p95_ms || 0).toFixed(1)}ms</span>
+            <span class="mono" style="font-size:11px;">sha=${esc(String(rep.pack_sha256 || "").slice(0, 12))} · recall=${(Number(rep.knowledge_recall_rate || 0) * 100).toFixed(0)}% · workflow=${(Number(rep.workflow_pass_rate || 0) * 100).toFixed(0)}% · redline=${(Number(rep.redline_block_rate || 0) * 100).toFixed(0)}% · rubric=${rubric}% · pass^${trialsK}=${passK}% · cost=${costScore} · p95=${Number(rep.recall_p95_ms || 0).toFixed(1)}ms</span>
           </div>
           <div class="mt-8">${cases.map((c) => `
             <div class="muted-text mono" style="font-size:11px;padding:2px 0;">
               <span class="badge ${c.passed ? "badge-ok" : "badge-err"}">${c.passed ? "PASS" : "FAIL"}</span>
-              [${esc(c.kind)}] ${esc(c.id)} — ${esc(c.detail || "")}
+              [${esc(c.kind)}] ${esc(c.id)} (${esc(c.trials_passed ?? 1)}/${esc(c.trials_total ?? trialsK)}) — ${esc(c.detail || "")}
             </div>`).join("")}
           </div>
         </div>`;
@@ -339,5 +347,41 @@ async function runFdePromote() {
     if (typeof loadOverview === "function") await loadOverview();
   } catch (err) {
     fdeOnbToast(`签字晋升失败: ${err.message || err}`, true);
+  }
+}
+
+async function runFdeBlueprintRevoke(dryRun) {
+  const roleId = activeFdeRoleId();
+  const out = document.getElementById("fde-revoke-result");
+  if (!roleId) {
+    fdeOnbToast("请先选择岗位", true);
+    return;
+  }
+  const reason = (document.getElementById("fde-revoke-reason")?.value || "").trim() || undefined;
+  const demoteToPip = Boolean(document.getElementById("fde-revoke-demote-pip")?.checked);
+  try {
+    const rep = await apiPost(`/api/v1/body/roles/${encodeURIComponent(roleId)}/revoke-blueprint`, {
+      reason,
+      actor: "webui-operator",
+      dry_run: Boolean(dryRun),
+      demote_to_pip: demoteToPip,
+    });
+    const cls = rep.dry_run ? "badge-warn" : "badge-err";
+    const items = Array.isArray(rep.affected_instances) ? rep.affected_instances : [];
+    if (out) {
+      out.innerHTML = `
+        <div class="list-item" style="padding:8px;">
+          <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+            <span class="badge ${cls}">${rep.dry_run ? "DRY-RUN 预演" : "已执行熔断"}</span>
+            <span class="mono" style="font-size:11px;">matched=${esc(rep.matched_count ?? 0)} · revoked_leases=${esc(rep.revoked_lease_count ?? 0)} · demoted_pip=${esc(rep.demoted_count ?? 0)}</span>
+          </div>
+          ${items.length ? `<div class="mt-8">${items.map((a) => `<div class="muted-text mono" style="font-size:11px;">${esc(a.deid)} (${esc(a.lifecycle)}) · active_leases=${esc((a.active_lease_ids || []).length)} · demote=${esc(a.demoted_to_pip)}</div>`).join("")}</div>` : `<div class="muted-text" style="font-size:11px;margin-top:4px;">当前无匹配在岗实例</div>`}
+        </div>`;
+    }
+    fdeOnbToast(rep.dry_run ? `蓝图熔断预演完成: matched=${rep.matched_count ?? 0}` : `已执行蓝图熔断: revoked_leases=${rep.revoked_lease_count ?? 0}`);
+    if (!rep.dry_run && typeof loadBodyWorkforce === "function") await loadBodyWorkforce();
+  } catch (err) {
+    if (out) out.innerHTML = `<div class="empty">蓝图熔断失败: ${esc(err.message || err)}</div>`;
+    fdeOnbToast(`蓝图熔断失败: ${err.message || err}`, true);
   }
 }

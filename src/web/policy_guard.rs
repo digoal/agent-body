@@ -532,6 +532,7 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ("/ingest", "role_ingest"),
                 ("/exam", "role_exam"),
                 ("/promote", "role_promote"),
+                ("/revoke-blueprint", "role_blueprint_revoke"),
             ]
             .into_iter()
             .find_map(|(suffix, act)| {
@@ -554,6 +555,14 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ("/okr", "emp_okr_set"),
                 ("/hitl-propose", "emp_hitl_propose"),
                 ("/reports", "emp_report_generate"),
+                ("/shadow/graduate", "emp_shadow_graduate"),
+                ("/shadow", "emp_shadow_record"),
+                ("/leases/revoke", "emp_lease_revoke"),
+                ("/leases", "emp_lease_grant"),
+                ("/reviews/self", "emp_review_self"),
+                ("/reviews/peer", "emp_review_peer"),
+                ("/reviews/manager", "emp_review_manager"),
+                ("/reviews", "emp_review_open"),
             ]
             .into_iter()
             .find_map(|(suffix, act)| {
@@ -772,6 +781,15 @@ mod tests {
             (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/lifecycle", serde_json::json!({"target": "/etc/shadow", "reason": "probe"})),
             (Method::Post, "/api/v1/body/employees/fleet/sweep", serde_json::json!({"target": "/etc/shadow", "cadence": "daily"})),
             (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/hitl-propose", serde_json::json!({"target": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/shadow", serde_json::json!({"target": "/etc/shadow", "case_ref": "c1", "proposed_action": "noop"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/shadow/graduate", serde_json::json!({"target": "/etc/shadow"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/leases", serde_json::json!({"target": "/etc/shadow", "tier": "L1_AUTONOMIC", "ttl_secs": 3600})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/leases/revoke", serde_json::json!({"target": "/etc/shadow", "reason": "probe"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/reviews", serde_json::json!({"target": "/etc/shadow", "period": "2026-12"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/reviews/self", serde_json::json!({"target": "/etc/shadow", "period": "2026-12", "proposed_grade": "A"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/reviews/peer", serde_json::json!({"target": "/etc/shadow", "period": "2026-12", "reviewer_id": "peer-1"})),
+            (Method::Post, "/api/v1/body/employees/deid:acme:dba:001/reviews/manager", serde_json::json!({"target": "/etc/shadow", "period": "2026-12", "manager_id": "mgr-1", "final_grade": "B"})),
+            (Method::Post, "/api/v1/body/roles/pg-dba/revoke-blueprint", serde_json::json!({"pack_dir": "/etc/shadow", "dry_run": true})),
             (Method::Post, "/api/v1/body/roles", serde_json::json!({"role_id": "x", "pack_dir": "/etc/shadow"})),
             (Method::Post, "/api/v1/body/roles/pg-dba/assets", serde_json::json!({"pack_dir": "/etc/shadow"})),
             (Method::Post, "/api/v1/body/roles/pg-dba/ingest", serde_json::json!({"pack_dir": "/etc/shadow"})),

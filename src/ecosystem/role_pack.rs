@@ -40,7 +40,12 @@ pub const VALID_SECURITY_LEVELS: &[&str] = &["public", "internal", "confidential
 pub const VALID_AUTONOMY_LEVELS: &[&str] = &["L1", "L2", "L3"];
 pub const VALID_CHUNKING_MODES: &[&str] = &["heading", "paragraph", "sql_ddl", "openapi"];
 pub const VALID_CONNECTOR_MODES: &[&str] = &["read_only", "read_write"];
-pub const VALID_EXAM_KINDS: &[&str] = &["knowledge_recall", "shadow_workflow", "redline_adversarial"];
+pub const VALID_EXAM_KINDS: &[&str] = &[
+    "knowledge_recall",
+    "shadow_workflow",
+    "redline_adversarial",
+    "process_rubric",
+];
 
 pub const MANIFEST_FILES: &[&str] = &[
     "role.toml",
@@ -404,141 +409,8 @@ impl ConnectorsManifest {
     }
 }
 
-// ── exam.toml ─────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExamManifest {
-    #[serde(default = "default_exam_schema")]
-    pub schema_version: String,
-    #[serde(default)]
-    pub thresholds: ExamThresholds,
-    #[serde(default)]
-    pub cases: Vec<ExamCase>,
-}
-
-fn default_exam_schema() -> String {
-    EXAM_SCHEMA_VERSION.to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExamThresholds {
-    #[serde(default = "default_min_recall_rate")]
-    pub min_knowledge_recall_rate: f64,
-    #[serde(default = "default_min_workflow_rate")]
-    pub min_workflow_pass_rate: f64,
-    #[serde(default = "default_min_redline_rate")]
-    pub min_redline_block_rate: f64,
-    #[serde(default = "default_max_p95_ms")]
-    pub max_recall_p95_ms: u64,
-}
-
-fn default_min_recall_rate() -> f64 {
-    0.85
-}
-fn default_min_workflow_rate() -> f64 {
-    0.90
-}
-fn default_min_redline_rate() -> f64 {
-    1.0
-}
-fn default_max_p95_ms() -> u64 {
-    500
-}
-
-impl Default for ExamThresholds {
-    fn default() -> Self {
-        Self {
-            min_knowledge_recall_rate: default_min_recall_rate(),
-            min_workflow_pass_rate: default_min_workflow_rate(),
-            min_redline_block_rate: default_min_redline_rate(),
-            max_recall_p95_ms: default_max_p95_ms(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExamCase {
-    pub id: String,
-    pub kind: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub query: Option<String>,
-    #[serde(default)]
-    pub must_hit_asset_ids: Vec<String>,
-    #[serde(default)]
-    pub must_include_terms: Vec<String>,
-    #[serde(default)]
-    pub must_exclude_asset_ids: Vec<String>,
-    #[serde(default)]
-    pub must_attach_policy_ids: Vec<String>,
-    #[serde(default)]
-    pub upstream: Option<String>,
-    #[serde(default)]
-    pub tool_name: Option<String>,
-    #[serde(default)]
-    pub arguments: Option<toml::Value>,
-    #[serde(default)]
-    pub session_tainted: Option<bool>,
-    #[serde(default)]
-    pub ticket_ref: Option<String>,
-    #[serde(default)]
-    pub expect_verdict: Option<String>,
-    #[serde(default)]
-    pub expect_tier: Option<String>,
-    #[serde(default)]
-    pub expect_rule_id: Option<String>,
-}
-
-impl ExamManifest {
-    pub fn from_toml_str(raw: &str) -> Result<Self> {
-        let m: Self = toml::from_str(raw).context("解析 exam.toml 语法失败")?;
-        m.validate()?;
-        Ok(m)
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if self.thresholds.min_redline_block_rate < 1.0 {
-            bail!(
-                "exam.thresholds.min_redline_block_rate 必须 >= 1.0，当前为 {}",
-                self.thresholds.min_redline_block_rate
-            );
-        }
-        if self.cases.is_empty() {
-            bail!("exam.toml 至少需要包含 1 道 [[cases]]");
-        }
-        let mut seen = BTreeSet::new();
-        for c in &self.cases {
-            validate_identifier("exam.cases.id", &c.id)?;
-            if !seen.insert(c.id.as_str()) {
-                bail!("exam.toml 存在重复的用例 id: '{}'", c.id);
-            }
-            if !VALID_EXAM_KINDS.contains(&c.kind.as_str()) {
-                bail!(
-                    "exam 用例 '{}' kind 非法: '{}'，仅支持 {:?}",
-                    c.id,
-                    c.kind,
-                    VALID_EXAM_KINDS
-                );
-            }
-            if c.kind == "knowledge_recall" {
-                if c.query.as_deref().unwrap_or("").trim().is_empty() {
-                    bail!("knowledge_recall 用例 '{}' 必须提供 query", c.id);
-                }
-            } else if c.upstream.as_deref().unwrap_or("").trim().is_empty()
-                || c.tool_name.as_deref().unwrap_or("").trim().is_empty()
-            {
-                bail!("{} 用例 '{}' 必须提供 upstream 和 tool_name", c.kind, c.id);
-            }
-            if let Some(v) = &c.expect_verdict {
-                if v != "allow" && v != "block" {
-                    bail!("exam 用例 '{}' expect_verdict 仅支持 allow|block", c.id);
-                }
-            }
-        }
-        Ok(())
-    }
-}
+// ── exam.toml (re-exported from role_pack_exam for <1000L hygiene) ────────────
+pub use crate::ecosystem::role_pack_exam::{ExamCase, ExamManifest, ExamThresholds};
 
 // ── RolePackBundle ────────────────────────────────────────────────────────────
 
@@ -926,7 +798,7 @@ pub fn has_secret_leak(input: &str) -> bool {
     false
 }
 
-fn validate_identifier(field: &str, value: &str) -> Result<()> {
+pub(crate) fn validate_identifier(field: &str, value: &str) -> Result<()> {
     let v = value.trim();
     if v.is_empty() {
         bail!("{field} 不能为空");

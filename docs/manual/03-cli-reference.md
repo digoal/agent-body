@@ -915,6 +915,7 @@ agent-body body emp risks <ID> [--since <RFC3339>] [--until <RFC3339>] [--json]
 agent-body body emp fleet [--tenant acme] [--role-family pg-dba] [--lifecycle ...] [--since <RFC3339>] [--until <RFC3339>] [--period 2026-Q4] [--include-retired] [--format json|markdown|html] [--out ./fleet.html]
 agent-body body emp hitl-propose <ID> [--period 2026-Q4] [--since <RFC3339>] [--until <RFC3339>] [--requested-by ops-lead] [--ttl-secs 86400] [--json]
 agent-body body emp sweep [--cadence daily|weekly] [--tenant acme] [--min-interval-hours 20] [--max-per-sweep 10] [--apply] [--json]
+agent-body body emp calibration [--period 2026-Q4] [--rubric alibaba_375|bytedance_8tier|huawei_ab_standard] [--rubric-file custom.toml] [--im-card feishu|dingtalk] [--json]
 ```
 
 
