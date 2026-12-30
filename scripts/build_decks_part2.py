@@ -1685,7 +1685,7 @@ def build_index_hub() -> None:
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 16 页", "trophy", C_GOLD,
-         ["长任务 -47.3% · 微基准 -99.2%", "22 特征记分卡 · RFC 27/28/30", f"{TEST_CNT} 测 · 微内核"]),
+         ["长任务 -47.3% · 微基准 -99.2%", "24 特征记分卡 · RFC 27/28/30", f"{TEST_CNT} 测 · 微内核"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:
@@ -1858,7 +1858,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
         <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">{ACTION_CNT} body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 18特征·回执·幂等</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 24特征·回执·幂等</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>

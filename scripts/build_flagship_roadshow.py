@@ -495,7 +495,7 @@ def build_roadshow_deck() -> None:
             "anim_caps": [
                 f"Step 1/3：左侧黑屏接口——{TOOL_CNT} MCP 工具、34 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
                 f"Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 {TOOL_CNT}/{TOOL_CNT} 1:1:1 零漂移同源",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 12 大顶层视图（16 工作台）与 7 幕剧场",
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
@@ -793,7 +793,7 @@ def build_roadshow_deck() -> None:
                 pillars=[
                     ("1. 一键安装 (1 分钟)", "bash scripts/install.sh && agent-body init --client claude --profile core", "默认 core/minimal 10 工具 (3,589 B)"),
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
-                    ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
+                    ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 12 视图/16 工作台"),
                 ],
                 open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (38 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",

@@ -336,7 +336,7 @@ def build_talk_01() -> None:
             "anim_caps": [
                 f"Step 1/3：左侧黑屏神经接口——{TOOL_CNT} MCP 工具、34 CLI 命令、7 大 Hook 与 3 套 SKILL",
                 f"Step 2/3：中央 {TOOL_CNT}/{TOOL_CNT} Parity 自动化校验锁死三端 100% 零漂移同步",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 12 大顶层视图（16 工作台）与 7 幕剧场",
             ],
             "next": f"光说架构好没用，我们拉出实机 Benchmark v{BENCH_VER} 账单，看「脑体分离」到底带来了什么量化收益。",
             "script": (

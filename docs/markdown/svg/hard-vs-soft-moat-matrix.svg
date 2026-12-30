@@ -39,7 +39,7 @@
 
   <!-- Hard 6 -->
   <rect x="52" y="419" width="468" height="48" rx="5" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1"/>
-  <text x="66" y="438" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">6. 双口径诚实实证与 1536 项工程回归</text>
+  <text x="66" y="438" fill="#1E4B5A" font-size="11" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">6. 双口径诚实实证与 1574 项工程回归</text>
   <text x="66" y="456" fill="#46585F" font-size="9.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Bench v4.1 (W1~W22) + 68 组配对真机 A/B · 0 unwrap/expect · 7 门禁</text>
 
   <!-- ==================== Center Connector ==================== -->

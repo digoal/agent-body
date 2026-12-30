@@ -92,12 +92,12 @@
 
 | 软优势维度 | 常见竞品现状 | **Agent Body 的结构性做法** | 长期复利效应 |
 |---|---|---|---|
-| **1. PG 级四层可扩展生态** | 多数为单仓 Python/Go 工具，扩展常需改主干源码或硬耦合外部服务 | **零编译包 → 轨 B 沙盒 → `12` 个 `contrib/` 插件 → `3` 款精简发行版**，微内核 `3 crates` 零业务词污染 | 社区开发者不改一行主干，就能按需接入任意数据库、图谱、安全链或行业岗位包 |
+| **1. PG 级四层可扩展生态** | 多数为单仓 Python/Go 工具，扩展常需改主干源码或硬耦合外部服务 | **零编译包 → 轨 B 沙盒 → `13` 个 `contrib/` 插件 → `3` 款精简发行版**，微内核 `3 crates` 零业务词污染 | 社区开发者不改一行主干，就能按需接入任意数据库、图谱、安全链或行业岗位包 |
 | **2. 商业中立与独立裁判位** | 卖 Token/席位的厂商倾向锁定自家生态；部分 SaaS 工具依赖云端绑定 | 不卖 Token、不绑单一模型/云厂商；内置 `SovereignLedger` 跨大脑对比效率与三档执行力诚实分级 | 越是多模型混用时代，独立中立的“第三方裁判”越不可替代 |
 | **3. 反虚胖 / 诚实度量文化** | 普遍只展示最佳跑分，很少公开“什么场景不该用我” | `FEATURE_CATALOG` 6 态裁决（敢标 `Vaporware` / `Harmful`）；公开披露 `Track 1 +1.11%` 与 `Track 3 uncached -19.29%` 差距 | 赢得架构师与一线工程师的最高稀缺品——**工程信任** |
 | **4. 递弱代偿与极简可组合性** | 动辄做“大一统平台”，试图重写编排、沙箱、密钥库、OLTP | 明确划出 5 条“不替代”边界，通过 `secret_ref` / `Gateway` / `FDW` 借势既有基础设施 | 嵌入企业存量 IT 栈的阻力最低，上线周期从月级降到天级 |
 | **5. FDE × HR 组织语言落地力** | 只说开发者黑话（Embedding / Chunker / Node），难与业务和老板对齐 | **RFC 31 岗位包**（一键入职 + `--alias-map` 去敏导出）× **RFC 32 数字员工 DEID / OKR / KPI / 周报** | 同时打动一线工程师、FDE 交付团队与企业管理层 |
-| **6. O(1) 一等公民纪律与自进化** | 功能膨胀后文档/CLI/MCP/测试快速漂移，`>1000L` 大泥球横行 | `16` 类一等公民交叉审计、`make quality-gate` 7/7 门禁、`0` 个 `>1000L` 文件、`0` `unwrap`/`expect`、`1536` 项测试 | 长期高速演进不烂尾，新贡献者与 AI Agent 协作接手成本极低 |
+| **6. O(1) 一等公民纪律与自进化** | 功能膨胀后文档/CLI/MCP/测试快速漂移，`>1000L` 大泥球横行 | `16` 类一等公民交叉审计、`make quality-gate` 7/7 门禁、`0` 个 `>1000L` 文件、`0` `unwrap`/`expect`、`1574` 项测试 | 长期高速演进不烂尾，新贡献者与 AI Agent 协作接手成本极低 |
 | **7. Apache-2.0 与渐进隐私主权** | 部分强竞品采用 AGPL-3.0 带来企业合规顾虑，或默认上传云端 | **Apache-2.0** 零传染；默认纯本地 SQLite 零上传，随需求渐进升级到 PG `FORCE RLS` / SIEM | 轻松过政企、金融、制造等高合规行业的法务与安全关 |
 
 其中有四条软优势，特别值得拿出来深挖一下：
@@ -110,7 +110,7 @@
 
 1. **第一层 · 零编译宣言包（最轻，业务团队与 FDE 就能写）**：不需要装 Rust 工具链、不用改一行代码，写一份 `gene_pack.toml`（[RFC 27 基因包](../design_doc/27-reality-action-algebra-and-gene-packs-spec.md)）或 `role_pack.toml`（[RFC 31 FDE 岗位包](../design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)），就能把数据库运维 SOP、业务手册、API 契约与 `R0~R3` 现实事务守卫一键装进底座，还能用 `--sanitize --alias-map` 去敏打包分享给同行（详见 [最佳实践 08](../best_practices/08-zero-compile-gene-and-role-packs-extension.md)）。
 2. **第二层 · 轨 B 进程外 FDW 沙盒（高隔离外部系统桥接）**：对接 CMDB、工单、内网 RPC 等不可信外部系统时，通过独立进程 + 超时强杀契约接入（`contrib/fdw_cmdb_ticket`），第三方插件挂了绝不拖垮微内核（详见 [最佳实践 04](../best_practices/04-out-of-process-fdw-sandbox-extension.md)）。
-3. **第三层 · 标准五件套 `contrib/` 插件生态（`12` 套独立扩展）**：遵循 `ext_<id>__*` 前缀隔离和单向依赖铁律（`arch_boundary_check.py` 强制守护微内核 `3 crates` 零业务词污染），仓库已经实证落地了 **OceanBase SeekDB 单引擎双时态混合检索**（`mem_seekdb`）、**PG 18 `FORCE RLS` 多租户事务海马体**（`mem_pg_tx`）、**openCypher 图谱引擎**（`graph_relate`）、**零信任 Hook 链**（mTLS/RBAC/合规脱敏/SIEM 外发）、**IndexAM 与 RRF 检索**（`idx_fts_fuzzy`）以及 **Linux/JVM/DB 探针与可观测套件**（详见 [docs/best_practices/ 全部 8 篇与 32 张 SVG](../best_practices/README.md)）。
+3. **第三层 · 标准五件套 `contrib/` 插件生态（`13` 套独立扩展）**：遵循 `ext_<id>__*` 前缀隔离和单向依赖铁律（`arch_boundary_check.py` 强制守护微内核 `3 crates` 零业务词污染），仓库已经实证落地了 **OceanBase SeekDB 单引擎双时态混合检索**（`mem_seekdb`）、**PG 18 `FORCE RLS` 多租户事务海马体**（`mem_pg_tx`）、**openCypher 图谱引擎**（`graph_relate`）、**零信任 Hook 链**（mTLS/RBAC/合规脱敏/SIEM 外发）、**IndexAM 与 RRF 检索**（`idx_fts_fuzzy`）以及 **Linux/JVM/DB 探针与可观测套件**（详见 [docs/best_practices/ 全部 8 篇与 32 张 SVG](../best_practices/README.md)）。
 4. **第四层 · 按需裁剪的自定义发行版（`3` 款精简参考构建）**：不需要 DuckDB 或 C++ 运行时？直接从微内核和选定插件拼出 **3.9 MB** 的 `agent-body-kernel-minimal`、**6.4 MB** 的 `agent-body-dba` 或 **6.7 MB** 的政务云只读探针 `agent-body-probe`（详见 [最佳实践 07](../best_practices/07-infra-probes-observability-and-custom-distro.md)）。
 
 这种**“零编译包拉新 → 沙盒集成破冰 → `contrib/` 生态繁荣 → 精简发行版通吃政企/边缘”**的扩展阶梯，让 `agent-body` 不只是一个工具，而是一个天然能长出开发者生态的开源平台底座。
@@ -127,7 +127,7 @@
 
 ### 软优势四：把“工程自律”做成自动化门禁
 
-很多项目写着写着就失控了。`agent-body` 把 16 类一等公民（源码、CLI、MCP、Web、测试、规格书、手册、Release、长文、SVG、演说等）纳入 `make evolution-check` 和 `make citizen-audit` 的机器校验，叠加 `0` 个 `>1000L` 生产文件、`0` 处 `unwrap`/`expect`、Playwright 真实 Chromium 视觉验真以及 **1536 项工作区自动化测试基线**。对开源贡献者和重度使用 AI 协作迭代的团队来说，这意味着**改得动、敢升级、不烂尾**。
+很多项目写着写着就失控了。`agent-body` 把 16 类一等公民（源码、CLI、MCP、Web、测试、规格书、手册、Release、长文、SVG、演说等）纳入 `make evolution-check` 和 `make citizen-audit` 的机器校验，叠加 `0` 个 `>1000L` 生产文件、`0` 处 `unwrap`/`expect`、Playwright 真实 Chromium 视觉验真以及 **1574 项工作区自动化测试基线**。对开源贡献者和重度使用 AI 协作迭代的团队来说，这意味着**改得动、敢升级、不烂尾**。
 
 ---
 

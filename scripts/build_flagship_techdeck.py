@@ -995,7 +995,7 @@ def build_tech_deck() -> None:
         {
             "eyebrow": f"25.10 · v{APP_VER} · BRAIN-BODY BUS × MCP GATEWAY × SHELL SHIM",
             "title": "RFC 24 脑体神经总线：四原语总线、L1 聚合网关与 L0 边界垫片",
-            "lead": "零新增外部依赖，维持 {1} MCP / 33 表，CLI 升至 34 组，36 套 / {0} 项全工作区测试全绿。".format(TEST_CNT, TOOL_CNT),
+            "lead": "零新增外部依赖，维持 {1} MCP / 33 表，CLI 升至 34 组，49 套 / {0} 项全工作区测试全绿。".format(TEST_CNT, TOOL_CNT),
             "svg": svg_columns(
                 [
                     {

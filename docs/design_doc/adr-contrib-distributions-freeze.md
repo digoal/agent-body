@@ -41,3 +41,14 @@
 
 - **解冻条件**：出现已登记的外部生产消费者且具备明确维护责任人（写入 `CONTRIBUTING.md` / 发行版清单），经评审后按 M3 生态契约独立维护或拆出独立仓库。
 - **二次减法退场条件**：若冻结范围内的扩展/发行版在 2 个发布周期内持续无外部采纳，且维护/CI 成本显著拖累主干交付，则触发二次归档或移除评审。
+
+---
+
+## 4. 后续演进注记（RFC 30 / RFC 35）
+
+在 R6-2 / T4 裁决之后，主干按明确生产消费者新增了 **2 个活跃工作区扩展**：
+
+- `contrib/mem_seekdb`（OceanBase SeekDB 双时态混合检索适配）
+- `contrib/workforce_hr_adapter`（RFC 35 企业 HR / OKR 只读适配器）
+
+截至当前 `main` 基线，`contrib/` 共计 **13 个扩展**（**4 个活跃工作区成员**：`mem_pg_tx`、`mem_seekdb`、`graph_relate`、`workforce_hr_adapter`；**9 个 Maintenance-Only 冻结扩展**），以及 **3 款冻结精简发行版**（`distributions/`）。

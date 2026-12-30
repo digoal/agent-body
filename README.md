@@ -5,7 +5,7 @@
 
 [![Version](https://img.shields.io/badge/Version-v1.5.1-245A6B.svg)](docs/releases/v1.5.1.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-1536_Total-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-1574_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-47%2F47-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
@@ -255,16 +255,16 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `89` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1536 项全工作区自动化测试基线**（`44` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `89` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/` | `make evolution-check` / `make arch-check` |
+| **测试与门禁** | **1574 项全工作区自动化测试基线**（`49` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
-| **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
+| **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **12 视图 / 16 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1536 项测试
-make verify-webui                 # Playwright WebUI 10 视图 / 14 工作台 + 7 幕剧场 + 老库迁移 E2E
+RUST_TEST_THREADS=1 make test     # 全工作区 1574 项测试
+make verify-webui                 # Playwright WebUI 12 视图 / 16 工作台 + 7 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
 
@@ -286,7 +286,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 ## 微内核扩展与冻结参考发行版（Maintenance-Only）
 
-主航道始终是面向 AI 研发宿主机的旗舰版 `agent-body` 及 2 套活跃扩展（`contrib/mem_pg_tx`、`contrib/graph_relate`）。同时，仓内保留了遵循 PostgreSQL `contrib/` 隔离哲学的纯微内核（`kernel/`）与其余 9 套行业扩展、以及 3 款 **架构减法冻结参考发行版（Maintenance-Only Reference）**（冻结边界见 [adr-contrib-distributions-freeze.md](docs/design_doc/adr-contrib-distributions-freeze.md) 与 [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md)）：
+主航道始终是面向 AI 研发宿主机的旗舰版 `agent-body` 及 4 套活跃扩展（`contrib/mem_pg_tx`、`contrib/mem_seekdb`、`contrib/graph_relate`、`contrib/workforce_hr_adapter`）。同时，仓内保留了遵循 PostgreSQL `contrib/` 隔离哲学的纯微内核（`kernel/`）与其余 9 套行业扩展、以及 3 款 **架构减法冻结参考发行版（Maintenance-Only Reference）**（冻结边界见 [adr-contrib-distributions-freeze.md](docs/design_doc/adr-contrib-distributions-freeze.md) 与 [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md)）：
 
 | 发行版 | 定位状态 | 运行依赖 / 体积参考 | 说明与构建方式 |
 |---|---|---|---|
@@ -356,7 +356,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1536 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1574 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）

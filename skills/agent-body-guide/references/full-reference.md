@@ -97,7 +97,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ## 三、47 个原生 MCP 工具全景矩阵
 
-默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，较 `full` `63,013 B` pure / `63,811 B` wire 立省 `94.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (21) / `ops` (23) / `full` (47)。`v1.5.0~v1.5.1` 新增 4 个高内聚领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，详见 `src/api/mcp_schemas_domains.rs`，纯 Schema `<= 4,014 B` / wire 含 `defer_loading:true` `<= 4,035 B <= 4,096 B`），在 `dev` / `ops` 中替代 `body_state` 暴露并保留 Thin Facade 兼容调用（`full` 档位中 `body_state` 亦标记 `defer_loading: true`）；支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
+默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，较 `full` `65,665 B` wire 立省 `94.5%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (21) / `ops` (23) / `full` (47)。`v1.5.0~v1.5.1` 新增 4 个高内聚领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，详见 `src/api/mcp_schemas_domains.rs`，纯 Schema `<= 4,014 B` / wire 含 `defer_loading:true` `<= 4,035 B <= 4,096 B`），在 `dev` / `ops` 中替代 `body_state` 暴露并保留 Thin Facade 兼容调用（`full` 档位中 `body_state` 亦标记 `defer_loading: true`）；支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|

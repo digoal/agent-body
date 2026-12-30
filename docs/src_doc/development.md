@@ -2,7 +2,7 @@
 
 > **版本**: v1.5.1 (Rust Edition)
 > **更新时间**: 2026-12-29
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **41 套集成测试套件**（MANIFEST `verified_tests=1516` 基线，含 Wave 4/5、RFC 27 与 RFC 31 M1/M2/M3 集成套件）
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 13 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **41 套集成测试套件**（MANIFEST `verified_tests=1516` 基线，含 Wave 4/5、RFC 27 与 RFC 31 M1/M2/M3 集成套件）
 
 ---
 
@@ -138,10 +138,10 @@ cargo test --locked --test canonical_projection_integration
 cargo test --locked --test pg_tx_memory_integration
 ```
 
-### 3. Playwright 双端无头验真（WebUI 14 工作台 + 17 份演说 HTML）
+### 3. Playwright 双端无头验真（WebUI 12 大顶层视图 / 16 大功能工作台 + 17 份演说 HTML）
 
 ```bash
-# 验证真实老库无损迁移 + WebUI 14 大工作台交互零报错（scripts/verify_webui_e2e.py）
+# 验证真实老库无损迁移 + WebUI 12 大顶层视图 / 16 大功能工作台交互零报错（scripts/verify_webui_e2e.py）
 make verify-webui
 
 # 验证全套 17 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）

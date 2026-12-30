@@ -107,7 +107,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/mesh/` | 轻量多机联邦 HTTP Peer Mesh & `MeshEnvelope v1.0` | 写接口鉴权、HMAC 签名防重放与沙盒收件箱 |
 | ├── `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | 严禁存明文密钥 |
 | ├── `src/tui/` | 终端单屏实时看板 | 轻量 ANSI 交互刷新 |
-| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 14 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`, `policy_guard.rs`) | 写端点与副作用查询强制鉴权/PDP 门禁，100% 黑白屏对齐 |
+| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 12 大顶层视图 / 16 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`, `policy_guard.rs`) | 写端点与副作用查询强制鉴权/PDP 门禁，100% 黑白屏对齐 |
 | `EVOLUTION_GUIDE.md` | 双引擎自进化手册、零重扫演进活地图与 10 大场景变更触点矩阵 | 新会话 `Tier-0` 必读入口 |
 | `INSTALL.md` | 生产安装、依赖矩阵、Docker 与 Systemd 部署指南 | 与 `preflight` 保持事实对齐 |
 | `ISSUE.md` | 未来演进与待探讨 ISSUE 总账 | 与 Roadmap 及反馈总账协同 |

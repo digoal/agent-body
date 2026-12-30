@@ -916,6 +916,24 @@ agent-body body emp fleet [--tenant acme] [--role-family pg-dba] [--lifecycle ..
 agent-body body emp hitl-propose <ID> [--period 2026-Q4] [--since <RFC3339>] [--until <RFC3339>] [--requested-by ops-lead] [--ttl-secs 86400] [--json]
 agent-body body emp sweep [--cadence daily|weekly] [--tenant acme] [--min-interval-hours 20] [--max-per-sweep 10] [--apply] [--json]
 agent-body body emp calibration [--period 2026-Q4] [--rubric alibaba_375|bytedance_8tier|huawei_ab_standard] [--rubric-file custom.toml] [--im-card feishu|dingtalk] [--json]
+
+# 15) RFC 33 影子实习、可撤销自治租约、蓝图熔断与递归委托上卷
+agent-body body role revoke-blueprint <ROLE_ID> [--pack-sha256 <SHA>] [--tenant <TENANT>] [--reason <REASON>] [--actor <ACTOR>] [--ticket <TICKET>] [--dry-run] [--demote-to-pip] [--json]
+agent-body body emp shadow-record <ID> --case-ref <CASE_REF> --proposed <PROPOSED> [--proposed-steps <STEPS>] [--human <HUMAN>] [--human-steps <STEPS>] [--policy-breach] [--reviewer <REVIEWER>] [--notes <NOTES>] [--json]
+agent-body body emp shadow-status <ID> [--min-samples <N>] [--min-agreement <RATE>] [--json]
+agent-body body emp shadow-graduate <ID> [--actor <ACTOR>] [--ticket <TICKET>] [--min-samples <N>] [--min-agreement <RATE>] [--json]
+agent-body body emp lease-grant <ID> --tier <L0_OBSERVE|L1_AUTONOMIC|L2_SUPERVISED> [--ttl-secs 86400] [--scope-note <NOTE>] [--granted-by <ACTOR>] [--ticket <TICKET>] [--json]
+agent-body body emp lease-revoke <ID> [--lease-id <LEASE_ID>] [--reason <REASON>] [--actor <ACTOR>] [--json]
+agent-body body emp lease-status <ID> [--json]
+agent-body body emp delegation-rollup <ID> [--since <RFC3339>] [--until <RFC3339>] [--max-depth 8] [--json]
+
+# 16) RFC 34 目标导向 OKR 360° 绩效考评与团队校准
+# 标准闭环顺序：review-start -> review-self -> review-peer -> review-manager --finalize -> calibration
+agent-body body emp review-start <ID> --period <PERIOD> [--cycle-kind monthly|quarterly|probation_end] [--peer <PEER>] [--opened-by <ACTOR>] [--json]
+agent-body body emp review-self <ID> --period <PERIOD> --grade <S|A|B|C|D> --claim <CLAIM> [--evidence <EVIDENCE>] [--rca <RCA>] [--json]
+agent-body body emp review-peer <ID> --period <PERIOD> --reviewer <REVIEWER> --case-ref <CASE_REF> [--accuracy 4] [--sla 4] [--handoff 4] [--safety 4] [--strengths <TEXT>] [--improvements <TEXT>] [--json]
+agent-body body emp review-manager <ID> --period <PERIOD> --manager <MANAGER> --grade <S|A|B|C|D> [--score <SCORE>] [--rationale <TEXT>] [--finalize] [--hitl] [--json]
+agent-body body emp review-list <ID> [--period <PERIOD>] [--viewer manager] [--json]
 ```
 
 
