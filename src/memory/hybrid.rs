@@ -475,18 +475,26 @@ impl HybridSearchEngine {
                     if !mem.is_recallable() || mem.is_demoted() {
                         continue;
                     }
+                    let stale_factor = if crate::memory::revision::find_stale_file_evidences(&mem.tags).is_empty() {
+                        1.0
+                    } else {
+                        0.4
+                    };
                     final_results.push(HybridSearchResult {
                         memory: mem.clone(),
-                        rrf_score,
+                        rrf_score: rrf_score * stale_factor,
                         fts_rank,
                         vec_rank,
                         cosine_similarity,
                     });
-                    if final_results.len() >= limit {
-                        break;
-                    }
                 }
             }
+            final_results.sort_by(|a, b| {
+                b.rrf_score
+                    .partial_cmp(&a.rrf_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            final_results.truncate(limit);
 
             Ok((
                 final_results,

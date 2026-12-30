@@ -30,7 +30,7 @@ pub(crate) struct ApprovalDecideArgs {
     pub request_id: String,
     #[arg(long, help = "裁决结果: approved | rejected | revoked")]
     pub decision: String,
-    #[arg(long, default_value = "human-operator", help = "裁决人标识")]
+    #[arg(long, help = "裁决人标识（必填，不可冒充 Agent 自签）")]
     pub decided_by: String,
     #[arg(long, help = "可选裁决备注")]
     pub note: Option<String>,

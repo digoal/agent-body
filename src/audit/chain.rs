@@ -222,17 +222,14 @@ pub struct VerifyOpts {
 
 // ───────── ed25519 签名（Phase 85 · identity.sign）─────────
 
-/// 签名密钥文件：`AGENT_BODY_AUDIT_KEY` > `~/.agent-body/audit_signing.key`（hex 种子，0600）
+/// 签名密钥文件：`AGENT_BODY_AUDIT_KEY` > `<default_data_dir>/audit_signing.key`（hex 种子，0600）
 pub fn key_path() -> PathBuf {
     if let Ok(p) = std::env::var("AGENT_BODY_AUDIT_KEY") {
         if !p.trim().is_empty() {
             return PathBuf::from(p.trim());
         }
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".agent-body").join("audit_signing.key")
+    crate::config::default_data_dir().join("audit_signing.key")
 }
 
 fn random_seed() -> [u8; 32] {
@@ -330,7 +327,7 @@ fn verify_sig(e: &ChainEntry) -> std::result::Result<bool, &'static str> {
     Ok(true)
 }
 
-/// 默认账本路径：`AGENT_BODY_AUDIT_CHAIN` > `~/.agent-body/audit_chain.jsonl`；
+/// 默认账本路径：`AGENT_BODY_AUDIT_CHAIN` > `<default_data_dir>/audit_chain.jsonl`；
 /// 单元测试（`cfg!(test)`）下未显式指定环境变量则禁用，避免污染宿主账本。
 pub fn default_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("AGENT_BODY_AUDIT_CHAIN") {
@@ -343,10 +340,7 @@ pub fn default_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    Some(PathBuf::from(home).join(".agent-body").join("audit_chain.jsonl"))
+    Some(crate::config::default_data_dir().join("audit_chain.jsonl"))
 }
 
 /// 审计链文件锁争用原子统计快照。

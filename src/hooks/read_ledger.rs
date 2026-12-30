@@ -8,7 +8,6 @@
 //!    防止 auto-compact 后上下文丢失却被误拦。
 
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -214,12 +213,8 @@ pub struct ReadLedgerStore {
 impl ReadLedgerStore {
     /// 构造宿主机默认目录 (`~/.agent-body/tmp/read_ledger`)
     pub fn default_host() -> Self {
-        let home = env::var("HOME")
-            .or_else(|_| env::var("USERPROFILE"))
-            .unwrap_or_else(|_| "/tmp".to_string());
         Self {
-            base_dir: PathBuf::from(home)
-                .join(".agent-body")
+            base_dir: crate::config::default_data_dir()
                 .join("tmp")
                 .join("read_ledger"),
         }

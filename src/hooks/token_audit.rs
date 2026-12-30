@@ -263,9 +263,10 @@ impl TokenAuditAnalyzer {
             .or_else(|_| env::var("USERPROFILE"))
             .unwrap_or_else(|_| "/tmp".to_string());
         let home_p = PathBuf::from(home);
+        let data_dir = crate::config::default_data_dir();
         Self {
-            cache_dir: home_p.join(".agent-body").join("tmp").join("token_audit"),
-            ledger_dir: home_p.join(".agent-body").join("tmp").join("read_ledger"),
+            cache_dir: data_dir.join("tmp").join("token_audit"),
+            ledger_dir: data_dir.join("tmp").join("read_ledger"),
             brain_dirs: vec![home_p.join(".gemini").join("antigravity-cli").join("brain")],
             claude_dirs: vec![home_p.join(".claude").join("projects")],
             codex_dirs: vec![home_p.join(".codex").join("sessions")],

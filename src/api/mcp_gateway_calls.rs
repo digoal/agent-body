@@ -199,6 +199,35 @@ impl McpGatewayServer {
                 ChangeWindowAction::Allow => {}
             }
         }
+        if is_mutating_tool(tool_name, &arguments) {
+            let qtool = format!("{}__{}", managed.cfg.name, tool_name);
+            let lease_gate = crate::body::employee_lease::check_bound_employee_lease_gate(
+                &self.storage,
+                Some(inv.identity.agent_id.as_str()),
+                &qtool,
+                true,
+            );
+            if let crate::body::employee_lease::EmployeeLeaseGateOutcome::Deny {
+                code,
+                reason,
+                ..
+            } = lease_gate
+            {
+                let verdict = BusVerdict::Deny {
+                    code: code.to_string(),
+                    reason,
+                    recovery_hint: "Grant or renew an active L1_AUTONOMIC/L2_SUPERVISED employee lease before invoking mutating tools.".to_string(),
+                };
+                return self.short_circuit_deny(
+                    &mut ctx,
+                    &inv,
+                    &connector,
+                    verdict,
+                    "employee_lease_gate",
+                    t0,
+                );
+            }
+        }
 
         // 2.25. RFC 27 现实与行动代数 Pre-Flight（R0 只读直通 / R1 预演证据 / R2 Saga 补偿计划 / R3 载荷绑定审批与污点熔断）
         let session_tainted =

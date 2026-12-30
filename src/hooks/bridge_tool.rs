@@ -265,6 +265,13 @@ pub(crate) fn try_pre_tool_fast_with_yield(
     };
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
 
+    // 若环境变量显式绑定了数字员工，则写/执行操作跳过 fast path，交由 slow path 做持久化租约校验
+    if matches!(lower.as_str(), "write_file" | "edit_file" | "run_command" | "bash" | "exec")
+        && crate::body::employee_lease::resolve_bound_employee_ref(None).is_some()
+    {
+        return None;
+    }
+
     match lower.as_str() {
         "write_file" | "edit_file" => {
             let path = extract_tool_file_path(args);
@@ -598,6 +605,19 @@ pub(super) fn handle_pre_tool_with_storage(
         .get("agentId")
         .or_else(|| payload.get("agent_id"))
         .and_then(|v| v.as_str());
+    if matches!(lower.as_str(), "write_file" | "edit_file" | "run_command" | "bash" | "exec") {
+        let lease_gate = crate::body::employee_lease::check_bound_employee_lease_gate(
+            storage,
+            caller_agent,
+            &lower,
+            true,
+        );
+        if let crate::body::employee_lease::EmployeeLeaseGateOutcome::Deny { reason, .. } =
+            lease_gate
+        {
+            return decision_deny(format!("[agent-body 阻断] {reason}"));
+        }
+    }
 
     let engine = AgentHookEngine::new(storage.clone());
     let res = engine.pre_tool_call_with_subagent(

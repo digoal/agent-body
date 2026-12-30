@@ -79,19 +79,7 @@ struct SubagentClaimFileLock {
 
 impl SubagentClaimFileLock {
     fn lock_dir() -> std::path::PathBuf {
-        if let Ok(home) = std::env::var("AGENT_BODY_HOME") {
-            let trimmed = home.trim();
-            if !trimmed.is_empty() {
-                return std::path::PathBuf::from(trimmed).join(".locks");
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            let trimmed = home.trim();
-            if !trimmed.is_empty() {
-                return std::path::PathBuf::from(trimmed).join(".agent-body").join(".locks");
-            }
-        }
-        std::env::temp_dir().join("agent-body-locks")
+        crate::config::default_data_dir().join(".locks")
     }
 
     fn acquire(lock_id: &str) -> Option<Self> {

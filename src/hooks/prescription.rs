@@ -60,11 +60,7 @@ pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
             .join("agent-body-test-rx")
             .join(format!("agy_rx_{}_{}.txt", std::process::id(), final_id));
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home)
-        .join(".agent-body")
+    crate::config::default_data_dir()
         .join("tmp")
         .join(format!("agy_rx_{}.txt", final_id))
 }
@@ -203,12 +199,7 @@ pub fn injections_path() -> PathBuf {
             return PathBuf::from(t);
         }
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home)
-        .join(".agent-body")
-        .join("prescription_injections.jsonl")
+    crate::config::default_data_dir().join("prescription_injections.jsonl")
 }
 
 /// 判定可执行文件路径是否属于 Cargo 测试二进制（兼容 `target/*/deps/` 与 `target/*/build/*/out/`）
@@ -503,11 +494,7 @@ fn aopcc_pending_path_for_conv(conv_id: &str) -> PathBuf {
             .join("agent-body-test-rx")
             .join(format!("aopcc_pending_{}_{}.json", std::process::id(), final_id));
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home)
-        .join(".agent-body")
+    crate::config::default_data_dir()
         .join("tmp")
         .join(format!("aopcc_pending_{}.json", final_id))
 }

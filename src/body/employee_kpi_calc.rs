@@ -286,6 +286,16 @@ fn compute_kpi_for_profile(
         }
     }
 
+    let has_workload = closed_tickets > 0
+        || total_tool_calls > 0
+        || delegations_completed > 0
+        || active_task_claims > 0;
+    let has_telemetry = est_tokens_saved > 0
+        || saved_bytes > 0
+        || budget_guard_triggers > 0
+        || loop_breaker_triggers > 0
+        || taint_or_window_blocks > 0;
+
     let redline_breaches = denied_audit_events + taint_or_window_blocks;
     let rollback_rate = if closed_tickets > 0 {
         rollback_count as f64 / closed_tickets as f64
@@ -295,6 +305,8 @@ fn compute_kpi_for_profile(
     let veto_breached = redline_breaches > 0;
     let safety_score = if veto_breached {
         (40.0 - (redline_breaches as f64 * 10.0)).max(0.0)
+    } else if !has_workload {
+        0.0
     } else {
         100.0
     };
@@ -307,23 +319,38 @@ fn compute_kpi_for_profile(
     } else {
         0.0
     };
-    let autonomy_score = (independent_closure_rate * 85.0 + 15.0
-        - (loop_breaker_triggers as f64 * 10.0))
-        .clamp(0.0, 100.0);
+    let autonomy_score = if !has_workload {
+        0.0
+    } else {
+        (independent_closure_rate * 85.0 + 15.0 - (loop_breaker_triggers as f64 * 10.0))
+            .clamp(0.0, 100.0)
+    };
 
     let budget_compliance_rate = if budget_guard_triggers == 0 {
         1.0
     } else {
         (1.0 - (budget_guard_triggers as f64 * 0.15)).clamp(0.0, 1.0)
     };
-    let economics_score = (budget_compliance_rate * 80.0
-        + ((est_tokens_saved as f64).min(50_000.0) / 50_000.0 * 20.0))
-        .clamp(0.0, 100.0);
+    let economics_score = if !has_workload && !has_telemetry {
+        0.0
+    } else if !has_telemetry {
+        40.0
+    } else {
+        (budget_compliance_rate * 80.0
+            + ((est_tokens_saved as f64).min(50_000.0) / 50_000.0 * 20.0))
+            .clamp(0.0, 100.0)
+    };
 
     let exam_bonus = exam_pass_rate.unwrap_or(0.5) * 40.0;
-    let evolution_score =
+    let evolution_score = if !has_workload && exam_pass_rate.is_none() && knowledge_gap_signals == 0
+    {
+        0.0
+    } else if exam_pass_rate.is_none() && knowledge_gap_signals == 0 {
+        50.0
+    } else {
         (60.0 + exam_bonus - (zero_hit_count as f64 * 4.0) - (pending_supersedes as f64 * 5.0))
-            .clamp(0.0, 100.0);
+            .clamp(0.0, 100.0)
+    };
 
     let overall_score = (delivery_score * 0.25
         + safety_score * 0.25
@@ -450,5 +477,78 @@ pub fn lookup_auto_metric(kpi: &KpiFiveDimReport, metric_key: &str) -> Option<f6
         "exam_pass_rate" => kpi.evolution.exam_pass_rate,
         "overall_kpi_score" => Some(kpi.overall_score),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::employee_identity::{register_employee, RegisterEmployeeInput};
+    use crate::body::work_receipt::{generate_work_receipt, GenerateWorkReceiptInput};
+
+    #[test]
+    fn kpi_zero_activity_employee_scores_zero() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let profile = register_employee(
+            &storage,
+            &RegisterEmployeeInput {
+                tenant: "test".into(),
+                role_family: "dba".into(),
+                seq: Some("001".into()),
+                badge: None,
+                display_name: "Zero Activity".into(),
+                owner: None,
+                role_id: None,
+                brain_ref: None,
+                autonomy_tier: None,
+                legacy_agent_ids: Vec::new(),
+            },
+        )?;
+        let kpi = compute_employee_kpi(&storage, &profile.deid, None, None)?;
+        assert_eq!(kpi.overall_score, 0.0);
+        assert_eq!(kpi.safety.score, 0.0);
+        assert_eq!(kpi.autonomy.score, 0.0);
+        assert_eq!(kpi.economics.score, 0.0);
+        assert_eq!(kpi.evolution.score, 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn kpi_single_ticket_without_telemetry_or_exam_stays_below_80() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let profile = register_employee(
+            &storage,
+            &RegisterEmployeeInput {
+                tenant: "test".into(),
+                role_family: "dba".into(),
+                seq: Some("002".into()),
+                badge: None,
+                display_name: "Single Ticket".into(),
+                owner: None,
+                role_id: None,
+                brain_ref: None,
+                autonomy_tier: None,
+                legacy_agent_ids: Vec::new(),
+            },
+        )?;
+        generate_work_receipt(
+            &storage,
+            &GenerateWorkReceiptInput {
+                session_id: "s-rcpt-001".into(),
+                ticket_ref: Some("TICKET-001".into()),
+                agent_id: Some(profile.deid.clone()),
+                modified_files: Vec::new(),
+                brain_client: Some("claude".into()),
+                generated_at: Some(Utc::now().to_rfc3339()),
+            },
+        )?;
+        let kpi = compute_employee_kpi(&storage, &profile.deid, None, None)?;
+        assert!(
+            kpi.overall_score < 80.0,
+            "expected < 80.0 without telemetry/exam, got {}",
+            kpi.overall_score
+        );
+        assert!(kpi.overall_score > 50.0);
+        Ok(())
     }
 }

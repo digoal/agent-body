@@ -702,9 +702,12 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
                 }
                 i += 1;
             }
-            if pos.len() >= 2 && pos[0] == "body" && pos[1] == "approve" {
+            if pos.len() >= 2
+                && pos[0] == "body"
+                && matches!(pos[1].as_str(), "approve" | "approval-decide")
+            {
                 out.destructive_reason =
-                    Some("禁止 Agent 通过 Shell 自签发带外审批令牌 (agent-body body approve)");
+                    Some("禁止 Agent 通过 Shell 自签发或裁决带外审批令牌 (agent-body body approve / approval-decide)");
             } else if pos.len() >= 2
                 && pos[0] == "body"
                 && pos[1] == "runtime-mode"

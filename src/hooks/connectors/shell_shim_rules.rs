@@ -197,6 +197,26 @@ fn mark_deny_metadata(ctx: &mut BusContext, verdict: &BusVerdict) {
     }
 }
 
+fn is_shim_mutating(cmd: &str, args: &[String], analysis: &crate::hooks::shell_guard::ShellAnalysis) -> bool {
+    if !analysis.write_targets.is_empty() || analysis.has_opaque_write {
+        return true;
+    }
+    let first = args.first().map(|s| s.as_str()).unwrap_or("");
+    match cmd {
+        "git" => !matches!(first, "status" | "log" | "diff" | "show" | "branch" | "rev-parse" | "ls-files"),
+        "docker" => !matches!(first, "ps" | "images" | "inspect" | "logs" | "version" | "info"),
+        "cargo" => !matches!(first, "check" | "metadata" | "tree" | "version" | "--version"),
+        "curl" => args.iter().any(|a| {
+            matches!(a.as_str(), "-d" | "-F" | "-T" | "-o" | "-O" | "-X")
+                || a.starts_with("--data")
+                || a.starts_with("--form")
+                || a.starts_with("--upload-file")
+                || matches!(a.as_str(), "POST" | "PUT" | "DELETE" | "PATCH")
+        }),
+        _ => true,
+    }
+}
+
 fn check_shim_policy(
     cmd: &str,
     args: &[String],
@@ -254,6 +274,23 @@ fn check_shim_policy(
 
     // 4. 可选端口与资源协作锁冲突检查（仅在已挂载本地存储时触发）
     if let Some(store) = storage {
+        if is_shim_mutating(cmd, args, &analysis) {
+            let lease_gate = crate::body::employee_lease::check_bound_employee_lease_gate(
+                store, None, cmd, true,
+            );
+            if let crate::body::employee_lease::EmployeeLeaseGateOutcome::Deny {
+                code,
+                reason,
+                ..
+            } = lease_gate
+            {
+                return Some(BusVerdict::Deny {
+                    code: code.to_string(),
+                    reason,
+                    recovery_hint: "Grant or renew an active L1_AUTONOMIC/L2_SUPERVISED employee lease before running mutating shell commands.".to_string(),
+                });
+            }
+        }
         let port_opt = analysis
             .listen_port
             .or_else(|| extract_docker_host_port(cmd, args));

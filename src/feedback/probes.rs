@@ -111,35 +111,9 @@ fn normalize_evidence_path(raw: &str) -> String {
     }
 }
 
-/// 从记忆标签中提取 `evidence:<path>` 指向的规范化本地路径；非路径锚点（URL / memory / service / change）返回 `None`。
+/// 复用 `memory::revision::extract_evidence_anchor_path` 提取证据锚点路径。
 fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
-    let rest = tag
-        .strip_prefix(crate::memory::revision::EVIDENCE_TAG_PREFIX)?
-        .trim();
-    if rest.is_empty() {
-        return None;
-    }
-    let lower = rest.to_ascii_lowercase();
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("mem-")
-    {
-        return None;
-    }
-    let path_part = if let Some((prefix, body)) = rest.split_once(':') {
-        match prefix.trim().to_ascii_lowercase().as_str() {
-            "file" | "path" | "asset" => body.trim(),
-            _ => return None,
-        }
-    } else {
-        rest
-    };
-    let norm = normalize_evidence_path(path_part);
-    if norm.is_empty() {
-        None
-    } else {
-        Some(norm)
-    }
+    crate::memory::revision::extract_evidence_anchor_path(tag)
 }
 
 /// 每轮对账惰性回填缺失 content_sha256 的未漂移文件上限（真实漂移文件不受此配额限制）

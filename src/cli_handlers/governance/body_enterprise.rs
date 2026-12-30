@@ -11,7 +11,7 @@ use agent_body::config::Config;
 use agent_body::coordination::delegation::{issue_delegation, DelegationIssueRequest};
 use agent_body::coordination::task_claim::AtomicTaskClaimRegistry;
 use agent_body::ecosystem::saga_lifecycle::{execute_saga_compensation, list_sagas};
-use agent_body::hooks::change_window::{evaluate_change_window_at, parse_freeze_windows};
+use agent_body::hooks::change_window::{evaluate_change_window_at, parse_freeze_windows_checked};
 use agent_body::storage::Storage;
 
 use crate::cli_args::BodyCommands;
@@ -45,11 +45,20 @@ pub(super) fn try_handle_body_enterprise(
         }
         BodyCommands::ApprovalDecide(args) => {
             let decision = parse_decision(&args.decision)?;
+            let actor = args.decided_by.trim();
+            if actor.is_empty() {
+                bail!("--decided-by 不能为空（需显式指定裁决人标识）");
+            }
+            if decision == ApprovalRequestStatus::Approved
+                && matches!(actor.to_ascii_lowercase().as_str(), "cli-agent" | "agent")
+            {
+                bail!("禁止以 Agent 身份 ({actor}) 自签发 Approved 审批裁决");
+            }
             let req = decide_approval(
                 storage.provider().as_ref(),
                 &args.request_id,
                 decision,
-                &args.decided_by,
+                actor,
                 args.note.as_deref(),
             )?;
             print_value(&serde_json::to_value(req)?, args.json, "approval decided")?;
@@ -100,14 +109,30 @@ pub(super) fn try_handle_body_enterprise(
             } else {
                 &args.windows
             };
-            let parsed = parse_freeze_windows(specs);
-            let decision = evaluate_change_window_at(&parsed, Utc::now());
+            let (parsed, invalid) = parse_freeze_windows_checked(specs);
+            let decision = if !invalid.is_empty() {
+                serde_json::json!({
+                    "action": "block",
+                    "frozen": true,
+                    "matched_window": invalid.first(),
+                    "reason": format!("blocked (fail-closed): invalid change freeze window spec(s): {}", invalid.join(", ")),
+                })
+            } else {
+                serde_json::to_value(evaluate_change_window_at(&parsed, Utc::now()))?
+            };
             let val = serde_json::json!({
                 "configured_windows": specs,
                 "parsed_count": parsed.len(),
+                "invalid_windows": invalid,
                 "decision": decision,
             });
             print_value(&val, args.json, "change window status")?;
+            if !invalid.is_empty() {
+                bail!(
+                    "检测到非法变更冻结窗口规则 (fail-closed): {}",
+                    invalid.join(", ")
+                );
+            }
             Ok(None)
         }
         other => Ok(Some(other)),

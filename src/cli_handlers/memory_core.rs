@@ -279,8 +279,14 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                     } else {
                         String::new()
                     };
-                    let line = format!("  - [{}] {} [RRF: {:.4}]{}{} (ID: {})\n",
-                        r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, conflict_badge, r.memory.id);
+                    let stale = agent_body::memory::revision::find_stale_file_evidences(&r.memory.tags);
+                    let stale_badge = if stale.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [STALE_EVIDENCE: {}]", stale.join(", "))
+                    };
+                    let line = format!("  - [{}] {} [RRF: {:.4}]{}{}{} (ID: {})\n",
+                        r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, conflict_badge, stale_badge, r.memory.id);
                     delivered.push(agent_body::memory::RecallDeliveredItem {
                         id: r.memory.id,
                         kind: r.memory.memory_type,
@@ -314,7 +320,13 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 out.push_str(&format!("记忆搜索结果 (FTS 纯文本, 共 {} 条):\n", hit_count));
                 let mut delivered = Vec::with_capacity(hit_count);
                 for m in results {
-                    let line = format!("  - [{}] {} (ID: {})\n", m.memory_type, m.content, m.id);
+                    let stale = agent_body::memory::revision::find_stale_file_evidences(&m.tags);
+                    let stale_badge = if stale.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [STALE_EVIDENCE: {}]", stale.join(", "))
+                    };
+                    let line = format!("  - [{}] {}{} (ID: {})\n", m.memory_type, m.content, stale_badge, m.id);
                     delivered.push(agent_body::memory::RecallDeliveredItem {
                         id: m.id,
                         kind: m.memory_type,

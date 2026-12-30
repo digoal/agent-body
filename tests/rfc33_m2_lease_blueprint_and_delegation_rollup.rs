@@ -287,13 +287,31 @@ fn blueprint_revoke_supports_dry_run_tenant_filter_retired_exclusion_and_pip_dem
     assert_eq!(real.demoted_count, 1);
     assert!(real.event_id.is_some());
 
-    // acme 员工已回落 L0_OBSERVE，beta 不受影响
-    assert_eq!(
-        evaluate_effective_autonomy(&storage, &e1.deid)
-            .expect("e1 after")
-            .effective_tier,
-        "L0_OBSERVE"
-    );
+    // acme 员工已回落 L0_OBSERVE，beta 不受影响；且 Revoked 租约 remaining_secs == 0
+    let e1_after = evaluate_effective_autonomy(&storage, &e1.deid).expect("e1 after");
+    assert_eq!(e1_after.effective_tier, "L0_OBSERVE");
+    assert_eq!(e1_after.latest_lease.as_ref().expect("latest").remaining_secs, 0);
+    assert!(matches!(
+        agent_body::body::employee_lease::check_bound_employee_lease_gate(
+            &storage,
+            Some(&e1.deid),
+            "write_file",
+            true,
+        ),
+        agent_body::body::employee_lease::EmployeeLeaseGateOutcome::Deny {
+            code: "EMPLOYEE_LEASE_DENY",
+            ..
+        }
+    ));
+    assert!(matches!(
+        agent_body::body::employee_lease::check_bound_employee_lease_gate(
+            &storage,
+            Some(&e2.deid),
+            "write_file",
+            true,
+        ),
+        agent_body::body::employee_lease::EmployeeLeaseGateOutcome::Allow { .. }
+    ));
     assert_eq!(
         evaluate_effective_autonomy(&storage, &e2.deid)
             .expect("e2 after")

@@ -861,11 +861,18 @@ impl BriefAssembler {
                 search_shown += 1;
                 let preview = format::truncate_clean(&clean, preview_chars);
                 let score_str = item.score.map(|s| format!(" ({:.2})", s)).unwrap_or_default();
+                let stale = crate::memory::revision::find_stale_file_evidences(&item.tags);
+                let stale_badge = if stale.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [STALE_EVIDENCE: {}]", stale.join(", "))
+                };
                 let line = format!(
-                    "{}. [{}]{} {}\n",
+                    "{}. [{}]{}{} {}\n",
                     shown_count,
                     item.memory_type,
                     score_str,
+                    stale_badge,
                     preview
                 );
                 let est = estimate_tokens(&line);

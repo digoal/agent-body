@@ -651,6 +651,10 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         std::fs::write(&config_path, &updated)?;
                         agent_body::config::restrict_private_permissions(&config_path, false);
                     }
+                    let active = gateway_enabled;
+                    let warning = (!active).then_some(
+                        "gateway.enabled=false：基因包仅已登记到配置，尚未生效；请添加 --enable-gateway 或在 config.toml 设置 gateway.enabled = true 后重启网关。",
+                    );
                     if json {
                         println!(
                             "{}",
@@ -662,6 +666,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                                 "added": added,
                                 "enabled_changed": enabled_changed,
                                 "gateway_enabled": gateway_enabled,
+                                "active": active,
+                                "warning": warning,
                                 "already_installed": !added
                             }))?
                         );
@@ -674,6 +680,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                             config_path.display(),
                             gateway_enabled
                         );
+                        if let Some(w) = warning {
+                            println!("⚠️ {w}");
+                        }
                     } else {
                         println!(
                             "ℹ️ 基因包 `{}` 已存在于 {} (gateway.enabled={})，无需重复修改",
@@ -681,6 +690,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                             config_path.display(),
                             gateway_enabled
                         );
+                        if let Some(w) = warning {
+                            println!("⚠️ {w}");
+                        }
                     }
                 }
             }

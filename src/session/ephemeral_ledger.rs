@@ -247,7 +247,7 @@ pub fn default_temp_allowlist_roots() -> Vec<PathBuf> {
     }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         raw.push(home.join("new").join("tmp"));
-        raw.push(home.join(".agent-body").join("tmp"));
+        raw.push(crate::config::default_data_dir().join("tmp"));
     }
     let mut dedup = HashSet::new();
     let mut out = Vec::new();

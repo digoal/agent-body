@@ -110,9 +110,7 @@ pub fn load_deck_html(filename: &str) -> Option<String> {
             }
         }
         candidates.push(Path::new("presentation").join(filename));
-        if let Some(home) = std::env::var_os("HOME") {
-            candidates.push(PathBuf::from(home).join(".agent-body").join("presentation").join(filename));
-        }
+        candidates.push(crate::config::default_data_dir().join("presentation").join(filename));
         for path in candidates {
             if path.is_file() {
                 if let Ok(content) = std::fs::read_to_string(&path) {

@@ -123,10 +123,17 @@ pub(crate) fn is_pure_data_file(path: &str) -> bool {
         || lower.ends_with(".log")
 }
 
-/// 判断是否为显式 Markdown 文件链接 (`[text](/abs/...)` 或 `[text](file:///abs/...)`)
+/// 判断是否为显式 Markdown 文件链接 (`[text](/abs/...)`, `[text](file:///abs/...)`, 或相对路径 `[text](./foo.md)` / `(../foo.md)` / `(docs/foo.md)`)
 pub(crate) fn is_explicit_markdown_link(snippet: Option<&str>) -> bool {
     match snippet {
-        Some(s) => s.contains("](/") || s.contains("](file:///"),
+        Some(s) => {
+            s.contains("](/")
+                || s.contains("](file:///")
+                || s.contains("](./")
+                || s.contains("](../")
+                || s.contains(".md)")
+                || s.contains(".md#")
+        }
         None => false,
     }
 }
@@ -528,15 +535,21 @@ impl LinksEngine {
             let pattern = format!(r#"((?:{})/[a-zA-Z0-9_\-\./]+)"#, escaped.join("|"));
             Some(Regex::new(&pattern).context("编译 path_re 失败")?)
         };
-        let py_import_re = Regex::new(r#"^(?:from\s+([a-zA-Z0-9_\.]+)\s+import|import\s+([a-zA-Z0-9_\.]+))"#).context("编译 py_import_re 失败")?;
+        let py_import_re = Regex::new(r#"^(?:from\s+(\.+[a-zA-Z0-9_\.]*|[a-zA-Z0-9_\.]+)\s+import(?:\s+([a-zA-Z0-9_,\s\*]+))?|import\s+([a-zA-Z0-9_\.]+))"#).context("编译 py_import_re 失败")?;
+        let md_link_re = Regex::new(r#"\[[^\]]*\]\(([^)\s]+)\)"#).context("编译 md_link_re 失败")?;
         let sh_source_re = Regex::new(r#"^(?:source|\.)\s+["']?([^"'\s]+)"#).context("编译 sh_source_re 失败")?;
         let sh_exec_re = Regex::new(r#"^(?:bash|sh|python3|python)\s+["']?([^"'\s]+)"#).context("编译 sh_exec_re 失败")?;
         let js_import_re = Regex::new(r#"(?:require\(|from\s+)["']([^"']+)["']"#).context("编译 js_import_re 失败")?;
+        let mut in_fenced_code = false;
 
         for (line_idx, line) in content.lines().enumerate() {
             let line_num = (line_idx + 1) as i32;
             let trimmed = line.trim();
-            if trimmed.is_empty() {
+            if is_md && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+                in_fenced_code = !in_fenced_code;
+                continue;
+            }
+            if trimmed.is_empty() || (is_md && in_fenced_code) {
                 continue;
             }
             // Rust 源码进入 #[cfg(test)] 单元测试块后立即停止抽取，防止测试字符串假路径污染生产拓扑
@@ -551,12 +564,14 @@ impl LinksEngine {
                 trimmed.to_string()
             };
 
-            // 1. 语法级 Python 模块导入 (from xxx import ... 或 import xxx)
+            // 1. 语法级 Python 模块导入 (from xxx import ... / from . import helper / import xxx)
             if is_python {
                 if let Some(cap) = py_import_re.captures(trimmed) {
-                    let mod_name = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
-                    let top_pkg = mod_name.split('.').next().unwrap_or("");
-                    let is_stdlib_or_3p = matches!(
+                    let raw_mod = cap.get(1).or_else(|| cap.get(3)).map(|m| m.as_str()).unwrap_or("");
+                    let imported_sym = cap.get(2).map(|m| m.as_str().trim()).unwrap_or("");
+                    let is_relative = raw_mod.starts_with('.');
+                    let top_pkg = raw_mod.split('.').next().unwrap_or("");
+                    let is_stdlib_or_3p = !is_relative && matches!(
                         top_pkg,
                         "os" | "sys" | "json" | "time" | "re" | "math" | "io" | "argparse"
                             | "hashlib" | "collections" | "urllib" | "pathlib" | "datetime"
@@ -576,8 +591,9 @@ impl LinksEngine {
                             | "playwright" | "selenium" | "psycopg2" | "psycopg" | "duckdb"
                             | "openai" | "anthropic" | "PIL" | "cv2" | "matplotlib" | "__future__"
                     );
-                    if !mod_name.is_empty() && !is_stdlib_or_3p {
-                        let target_candidate = resolve_python_import_target(asset_path, mod_name, &effective_bases);
+                    if !raw_mod.is_empty() && !is_stdlib_or_3p {
+                        let first_sym = imported_sym.split(',').next().map(str::trim).filter(|s| !s.is_empty() && *s != "*");
+                        let target_candidate = resolve_python_import_target_with_sym(asset_path, raw_mod, first_sym, &effective_bases);
                         if let Some(target_id) = target_candidate {
                             let link = LinkRecord {
                                 id: None,
@@ -710,6 +726,80 @@ impl LinksEngine {
                 }
             }
 
+            // 4b. Markdown 相对文件链接 ([text](./path.md) / [text](../path.md) / [text](docs/a.md#sec))
+            if is_md {
+                let mut stripped = String::with_capacity(line.len());
+                let mut in_inline_code = false;
+                for ch in line.chars() {
+                    if ch == '`' {
+                        in_inline_code = !in_inline_code;
+                    } else if !in_inline_code {
+                        stripped.push(ch);
+                    }
+                }
+                if let Some(parent) = std::path::Path::new(asset_path).parent() {
+                    for cap in md_link_re.captures_iter(&stripped) {
+                        let raw_target = cap[1].trim().trim_matches(['<', '>']);
+                        let low = raw_target.to_ascii_lowercase();
+                        if raw_target.is_empty()
+                            || raw_target.starts_with('/')
+                            || raw_target.starts_with('#')
+                            || raw_target.contains('{')
+                            || raw_target.contains('$')
+                            || raw_target.contains('<')
+                            || ["http://", "https://", "mailto:", "data:", "file://", "javascript:", "conversation://", "sidecar://"]
+                                .iter()
+                                .any(|p| low.starts_with(p))
+                        {
+                            continue;
+                        }
+                        let path_only = raw_target
+                            .split(['#', '?'])
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        if path_only.is_empty() || path_only.ends_with('/') {
+                            continue;
+                        }
+                        let joined = parent.join(path_only);
+                        let resolved = std::fs::canonicalize(&joined).unwrap_or_else(|_| {
+                            let mut norm = std::path::PathBuf::new();
+                            for c in joined.components() {
+                                match c {
+                                    std::path::Component::ParentDir => { norm.pop(); }
+                                    std::path::Component::CurDir => {}
+                                    other => norm.push(other),
+                                }
+                            }
+                            norm
+                        });
+                        let target_id = resolved.to_string_lossy().to_string();
+                        if target_id != asset_path
+                            && !is_test_or_example_link(asset_path, &target_id, Some(&snippet_str))
+                        {
+                            let link = LinkRecord {
+                                id: None,
+                                source_type: "asset".to_string(),
+                                source_id: asset_path.to_string(),
+                                target_type: "asset".to_string(),
+                                target_id,
+                                relation: "references".to_string(),
+                                confidence: 0.92,
+                                auto_discovered: true,
+                                line_number: Some(line_num),
+                                snippet: Some(snippet_str.clone()),
+                                provenance: Some("markdown_link".to_string()),
+                                created_at: None,
+                            };
+                            if let Err(e) = self.storage.add_link(&link) {
+                                eprintln!("[Links][WARN] 写入 Markdown 相对链接失败 ({} -> {}): {}", link.source_id, link.target_id, e);
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+            }
+
             // 5. 常见数据库与网络服务依赖（纯数据文件如 .json/.csv、.md 文档以及链接检测器自身源码跳过字面量误判）
             let skip_port_detect = is_data || is_md || asset_path.ends_with("/links/mod.rs") || trimmed.starts_with("target_id:");
             if !skip_port_detect && (line.contains("5432") || line.contains("postgresql://")) {
@@ -805,6 +895,44 @@ impl LinksEngine {
         lines.push("```".to_string());
         Ok(lines.join("\n"))
     }
+}
+
+fn resolve_python_import_target_with_sym(
+    asset_path: &str,
+    mod_name: &str,
+    imported_sym: Option<&str>,
+    bases: &[String],
+) -> Option<String> {
+    if mod_name.starts_with('.') {
+        let dot_count = mod_name.bytes().take_while(|b| *b == b'.').count();
+        let rest = mod_name[dot_count..].replace('.', "/");
+        let mut base = std::path::Path::new(asset_path).parent()?;
+        for _ in 1..dot_count {
+            base = base.parent()?;
+        }
+        let target_dir = if rest.is_empty() {
+            base.to_path_buf()
+        } else {
+            base.join(&rest)
+        };
+        let mut cands = Vec::new();
+        if !rest.is_empty() {
+            cands.push(base.join(format!("{rest}.py")));
+            cands.push(target_dir.join("__init__.py"));
+        }
+        if let Some(sym) = imported_sym {
+            cands.push(target_dir.join(format!("{sym}.py")));
+            cands.push(target_dir.join(sym).join("__init__.py"));
+        }
+        for c in &cands {
+            if c.exists() {
+                let resolved = std::fs::canonicalize(c).unwrap_or_else(|_| c.clone());
+                return Some(resolved.to_string_lossy().to_string());
+            }
+        }
+        return cands.first().map(|c| c.to_string_lossy().to_string());
+    }
+    resolve_python_import_target(asset_path, mod_name, bases)
 }
 
 fn resolve_python_import_target(asset_path: &str, mod_name: &str, bases: &[String]) -> Option<String> {
@@ -1101,6 +1229,61 @@ mod tests {
             inbound.iter().any(|l| l.source_id == run_sh.to_string_lossy() && l.target_id == app_str),
             "app.py 应能反查到 run.sh 的绝对路径依赖边，实际: {:?}",
             inbound
+        );
+    }
+
+    #[test]
+    fn test_markdown_relative_links_and_python_relative_imports() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let doc = dir.path().join("doc.md");
+        std::fs::write(
+            &doc,
+            "See [broken](./missing_doc.md) and [ext](https://example.com).\n```md\n[code](./ignored.md)\n```\n",
+        )
+        .expect("write doc.md");
+
+        let pkg = dir.path().join("pkg");
+        std::fs::create_dir_all(&pkg).expect("create pkg");
+        let helper = pkg.join("helper.py");
+        let app = pkg.join("a.py");
+        std::fs::write(&helper, "def run(): pass\n").expect("write helper.py");
+        std::fs::write(&app, "from . import helper\n").expect("write a.py");
+
+        let storage = std::sync::Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let engine = LinksEngine::new(storage);
+
+        let _ = engine.refresh_links_for_asset(&doc).expect("refresh doc.md");
+        let doc_links = engine
+            .query_links("asset", &doc.to_string_lossy())
+            .expect("query doc links");
+        assert!(
+            doc_links.iter().any(|l| {
+                l.target_id.ends_with("missing_doc.md")
+                    && l.provenance.as_deref() == Some("markdown_link")
+            }),
+            "relative markdown link should be recorded with markdown_link provenance: {:?}",
+            doc_links
+        );
+        assert!(
+            !doc_links.iter().any(|l| l.target_id.contains("example.com")),
+            "external links should be ignored: {:?}",
+            doc_links
+        );
+        assert!(
+            !doc_links.iter().any(|l| l.target_id.contains("ignored.md")),
+            "fenced code block links should be ignored: {:?}",
+            doc_links
+        );
+
+        let _ = engine.refresh_links_for_asset(&app).expect("refresh a.py");
+        let helper_canon = std::fs::canonicalize(&helper).unwrap_or_else(|_| helper.clone());
+        let py_links = engine
+            .query_links("asset", &helper_canon.to_string_lossy())
+            .expect("query py links");
+        assert!(
+            py_links.iter().any(|l| l.source_id == app.to_string_lossy()),
+            "relative python import pkg/a.py -> pkg/helper.py should be linked: {:?}",
+            py_links
         );
     }
 }

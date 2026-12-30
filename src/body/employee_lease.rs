@@ -304,7 +304,7 @@ fn evaluate_lease_view(
             status: LeaseStatus::Revoked,
             effective_tier: "L0_OBSERVE".to_string(),
             drift_reason: None,
-            remaining_secs: remaining_secs.max(0),
+            remaining_secs: 0,
         };
     }
 
@@ -806,4 +806,79 @@ pub fn append_lease_and_delegation_risks(
     }
 
     crate::body::employee_delegation_rollup::append_delegation_rollup_risks(storage, deid, risks);
+}
+
+/// 执行面（MCP Gateway / PreTool / Shell Shim）数字员工租约闸门结果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmployeeLeaseGateOutcome {
+    Unbound,
+    Allow {
+        deid: String,
+        effective_tier: String,
+    },
+    Deny {
+        code: &'static str,
+        deid: String,
+        effective_tier: String,
+        reason: String,
+    },
+}
+
+/// 解析当前调用绑定的数字员工标识及是否来自显式环境变量（环境变量绑定不存在时 Fail-Closed）
+pub fn resolve_bound_employee_ref(explicit: Option<&str>) -> Option<(String, bool)> {
+    for key in ["AGENT_BODY_EMPLOYEE_ID", "AGENT_BODY_DEID"] {
+        if let Ok(v) = std::env::var(key) {
+            let t = v.trim();
+            if !t.is_empty() {
+                return Some((t.to_string(), true));
+            }
+        }
+    }
+    explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| (s.to_string(), false))
+}
+
+/// 在执行面统一校验绑定数字员工的有效自治租约（L0_OBSERVE / revoked / expired / drift 拦截写操作）
+pub fn check_bound_employee_lease_gate(
+    storage: &Storage,
+    explicit: Option<&str>,
+    tool_name: &str,
+    is_mutating: bool,
+) -> EmployeeLeaseGateOutcome {
+    let Some((emp_ref, from_env)) = resolve_bound_employee_ref(explicit) else {
+        return EmployeeLeaseGateOutcome::Unbound;
+    };
+    let decision = match evaluate_effective_autonomy(storage, &emp_ref) {
+        Ok(d) => d,
+        Err(err) => {
+            if from_env {
+                return EmployeeLeaseGateOutcome::Deny {
+                    code: "EMPLOYEE_LEASE_DENY",
+                    deid: emp_ref.clone(),
+                    effective_tier: "L0_OBSERVE".to_string(),
+                    reason: format!(
+                        "EMPLOYEE_LEASE_DENY: bound employee `{emp_ref}` failed lease lookup ({err}); blocking mutating tool `{tool_name}`"
+                    ),
+                };
+            }
+            return EmployeeLeaseGateOutcome::Unbound;
+        }
+    };
+    if is_mutating && decision.effective_tier == "L0_OBSERVE" {
+        return EmployeeLeaseGateOutcome::Deny {
+            code: "EMPLOYEE_LEASE_DENY",
+            deid: decision.deid.clone(),
+            effective_tier: decision.effective_tier.clone(),
+            reason: format!(
+                "EMPLOYEE_LEASE_DENY: employee `{}` effective tier is L0_OBSERVE ({}); mutating tool `{tool_name}` denied",
+                decision.deid, decision.reason
+            ),
+        };
+    }
+    EmployeeLeaseGateOutcome::Allow {
+        deid: decision.deid,
+        effective_tier: decision.effective_tier,
+    }
 }

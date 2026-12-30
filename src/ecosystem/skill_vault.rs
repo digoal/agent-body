@@ -39,14 +39,14 @@ pub const MAX_CONSUME_TOTAL_CHARS: usize = 6500;
 pub const DEFAULT_STAGE_TTL_SECS: u64 = 3600;
 pub const HONEST_CONTEXT_LEAK_NOTICE: &str = "诚实提示：只要 SKILL.md 仍留在宿主原生自动扫描目录（如 ~/.agents/skills、~/.gemini/*/skills、~/.claude/skills），宿主构造 System Prompt 时仍会全量加载其 description；agent-body Hook 无法剥离宿主 System Prompt。请使用 `skill vault-park` 将低频 Skill 迁入冷库，并通过 `skill wake`（Inject 一次性注入 / Stage TTL 软链）按需唤醒。";
 
-/// 默认冷库根目录：`~/.agent-body/skill_vault`
+/// 默认冷库根目录：`<default_data_dir>/skill_vault`
 pub fn default_vault_root() -> PathBuf {
-    home_dir().join(".agent-body").join("skill_vault")
+    crate::config::default_data_dir().join("skill_vault")
 }
 
-/// 默认按需唤醒一次性队列目录：`~/.agent-body/skill_wake`
+/// 默认按需唤醒一次性队列目录：`<default_data_dir>/skill_wake`
 pub fn default_wake_dir() -> PathBuf {
-    home_dir().join(".agent-body").join("skill_wake")
+    crate::config::default_data_dir().join("skill_wake")
 }
 
 /// 默认宿主原生 SKILL 自动扫描目录集合（去重，合并配置中的 effective_skills_dirs）
@@ -60,7 +60,7 @@ pub fn default_native_skill_dirs() -> Vec<PathBuf> {
         home.join(".claude/skills"),
         home.join(".cursor/skills"),
         home.join(".hermes/skills"),
-        home.join(".agent-body/skills"),
+        crate::config::default_data_dir().join("skills"),
     ];
     let mut out = Vec::new();
     for dir in candidates {
@@ -1004,5 +1004,31 @@ mod tests {
         let err = park_skill("core-guide", &[builtin_root], &vault_root)
             .expect_err("must reject builtin skill park");
         assert!(err.to_string().contains("只读内置 Skill 目录"), "err={}", err);
+    }
+
+    #[test]
+    fn agent_body_home_redirects_vault_wake_and_audit_key_paths() {
+        struct EnvGuard {
+            key: &'static str,
+            prev: Option<String>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                if let Some(ref v) = self.prev {
+                    std::env::set_var(self.key, v);
+                } else {
+                    std::env::remove_var(self.key);
+                }
+            }
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let prev = std::env::var("AGENT_BODY_HOME").ok();
+        let _guard = EnvGuard { key: "AGENT_BODY_HOME", prev };
+        std::env::set_var("AGENT_BODY_HOME", tmp.path());
+
+        let expected = tmp.path();
+        assert!(default_vault_root().starts_with(expected));
+        assert!(default_wake_dir().starts_with(expected));
+        assert!(crate::audit::chain::key_path().starts_with(expected));
     }
 }

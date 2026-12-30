@@ -697,9 +697,12 @@ fn cap_bytes_tail_utf8(text: &str, max_bytes: usize) -> String {
     while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
-    if let Some(rel_nl) = text[start..].find('\n') {
-        if rel_nl < (text.len() - start) / 2 {
-            start += rel_nl + 1;
+    if start > 0 && text.as_bytes().get(start - 1) != Some(&b'\n') {
+        if let Some(rel_nl) = text[start..].find('\n') {
+            let candidate = start + rel_nl + 1;
+            if candidate < text.len() {
+                start = candidate;
+            }
         }
     }
     text[start..].to_string()
@@ -739,10 +742,12 @@ fn cap_bytes_head_tail_utf8(text: &str, max_bytes: usize) -> String {
     if tail_start <= head_end {
         return cap_bytes_utf8(text, max_bytes);
     }
-    if let Some(rel_nl) = text[tail_start..].find('\n') {
-        let candidate = tail_start + rel_nl + 1;
-        if candidate < text.len() && rel_nl < (text.len() - tail_start) / 2 {
-            tail_start = candidate;
+    if tail_start > 0 && text.as_bytes().get(tail_start - 1) != Some(&b'\n') {
+        if let Some(rel_nl) = text[tail_start..].find('\n') {
+            let candidate = tail_start + rel_nl + 1;
+            if candidate < text.len() {
+                tail_start = candidate;
+            }
         }
     }
 
@@ -770,10 +775,7 @@ fn distill_log_dir() -> PathBuf {
     {
         return cfg.effective_temp_dir().join("distill");
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".agent-body").join("tmp").join("distill")
+    crate::config::default_data_dir().join("tmp").join("distill")
 }
 
 fn persist_full_output(raw: &str, cmd_hint: &str) -> Option<PathBuf> {
@@ -1208,5 +1210,26 @@ mod tests {
             res.out_bytes
         );
         assert_eq!(res.text, raw);
+    }
+
+    #[test]
+    fn test_cap_bytes_tail_utf8_preserves_full_first_line() {
+        let prefix = "0123456789abcdef\n".repeat(4);
+        let target = "FATAL: database connection refused\n";
+        let raw = format!("{}{}", prefix, target);
+        // Pick a budget that lands strictly inside `prefix` before `target`.
+        let budget = target.len() + 10;
+        let sliced = cap_bytes_tail_utf8(&raw, budget);
+        assert!(
+            sliced.contains("FATAL: database connection refused"),
+            "target line must remain intact, got: {:?}",
+            sliced
+        );
+        let first_line = sliced.lines().next().unwrap_or("");
+        assert!(
+            first_line == "FATAL: database connection refused" || first_line.is_empty(),
+            "partial prefix line should be skipped on tail slice, got: {:?}",
+            first_line
+        );
     }
 }

@@ -477,9 +477,10 @@ fn eval_b4_local_privacy_firewall(inputs: &EvalInputs) -> ClaimVerdict {
     let total = mem_scanned + audit_scanned;
     let (st, score, gap) = if leaks > 0 { (ClaimStatus::Miss, 0.0, format!("检测到 {} 处疑似未脱敏高置信度密钥", leaks)) }
         else if total == 0 { (ClaimStatus::InsufficientData, 0.0, "无本地记忆或审计记录可供隐私扫描".to_string()) }
+        else if total < 5 { (ClaimStatus::InsufficientData, 0.0, format!("本地隐私扫描样本不足 ({}/5，mem={}, audit={})", total, mem_scanned, audit_scanned)) }
         else { (ClaimStatus::Pass, if secret_blocks > 0 { 92.0 } else { 86.0 }, "零高置信度密钥泄漏（Local-First 防火墙清洁）".to_string()) };
     mk_claim(PILLAR_QUADRANT_B, "B4_LOCAL_PRIVACY_FIREWALL", "本地隐私与密钥防火墙", "记忆与审计增量保持零未脱敏高置信密钥泄漏", "unredacted_secret_leaks == 0",
-        (total > 0).then_some(leaks as f64), format!("leaks={}, scanned(mem={}, audit={}), secret_blocks={}", leaks, mem_scanned, audit_scanned, secret_blocks),
+        (total >= 5 || leaks > 0).then_some(leaks as f64), format!("leaks={}, scanned(mem={}, audit={}), secret_blocks={}", leaks, mem_scanned, audit_scanned, secret_blocks),
         total, st, score, gap, "发现泄漏后立即轮换凭证并加固脱敏 redactor")
 }
 
@@ -517,6 +518,24 @@ fn eval_c2_physical_host_causality(inputs: &EvalInputs) -> ClaimVerdict {
     }
     let session_close = inputs.audit_events.iter().filter(|e| e.category == "session_close").count();
     let fs_watch = inputs.audit_events.iter().filter(|e| matches!(e.category.as_str(), "fs_watch_sync" | "fs_watch_delete")).count();
+    let causal_total = in_agent + out_of_agent + session_close + fs_watch;
+    if causal_total < 3 {
+        let ae_str = inputs.anti_entropy_score.map(|v| format!("{:.1}", v)).unwrap_or_else(|| "skip".into());
+        return mk_claim(
+            PILLAR_QUADRANT_C,
+            "C2_PHYSICAL_HOST_CAUSALITY",
+            "宿主机物理因果与稳态",
+            "统一追踪 IN_AGENT/OUT_OF_AGENT 因果并维持高稳态分",
+            "稳态 >= 85 且抗熵增 >= 85",
+            None,
+            format!("in_agent={}, out_of_agent={}, session_close={}, fs_watch={}, homeo={:.1}, ae={}", in_agent, out_of_agent, session_close, fs_watch, inputs.homeostasis_score, ae_str),
+            causal_total,
+            ClaimStatus::InsufficientData,
+            0.0,
+            format!("因果观测样本不足 ({}/3，in_agent={}, out_of_agent={}, session_close={}, fs_watch={})", causal_total, in_agent, out_of_agent, session_close, fs_watch),
+            "执行 anti_entropy repair 或检查 watcher/session_close 覆盖",
+        );
+    }
     let (h, combined) = (inputs.homeostasis_score, match inputs.anti_entropy_score { Some(ae) => (inputs.homeostasis_score + ae) / 2.0, None => inputs.homeostasis_score });
     let (st, score, gap) = if combined >= 85.0 && inputs.anti_entropy_score.is_none_or(|ae| ae >= 85.0) { (ClaimStatus::Pass, combined, "稳态与宿主因果账本健康".to_string()) }
         else if let Some(ae) = inputs.anti_entropy_score.filter(|&ae| combined >= 85.0 && ae < 85.0) { (ClaimStatus::Partial, combined, format!("抗熵增评分 {:.1} < 85（综合 {:.1}）", ae, combined)) }
@@ -525,7 +544,7 @@ fn eval_c2_physical_host_causality(inputs: &EvalInputs) -> ClaimVerdict {
     mk_claim(PILLAR_QUADRANT_C, "C2_PHYSICAL_HOST_CAUSALITY", "宿主机物理因果与稳态", "统一追踪 IN_AGENT/OUT_OF_AGENT 因果并维持高稳态分", "稳态 >= 85 且抗熵增 >= 85",
         Some(round2(combined)),
         format!("in_agent={}, out_of_agent={}, session_close={}, fs_watch={}, homeo={:.1}, ae={}", in_agent, out_of_agent, session_close, fs_watch, h, inputs.anti_entropy_score.map(|v| format!("{:.1}", v)).unwrap_or_else(|| "skip".into())),
-        (in_agent + out_of_agent + session_close + fs_watch).max(1), st, score, gap, "执行 anti_entropy repair 或检查 watcher/session_close 覆盖")
+        causal_total.max(1), st, score, gap, "执行 anti_entropy repair 或检查 watcher/session_close 覆盖")
 }
 
 fn eval_c3_multi_agent_coordination(inputs: &EvalInputs) -> ClaimVerdict {
@@ -749,11 +768,37 @@ mod tests {
     use crate::hooks::telemetry_sink::HookTelemetrySummary;
     use crate::storage::models::EffectivenessSummary;
 
+    fn mk_audit_event(id: &str) -> crate::storage::models::AuditEventRecord {
+        crate::storage::models::AuditEventRecord {
+            event_id: id.into(),
+            trace_id: format!("tr-{id}"),
+            session_id: "s-test".into(),
+            domain: "IN_AGENT".into(),
+            actor_kind: "cli_user".into(),
+            actor_id: "agent-body".into(),
+            source_channel: "cli".into(),
+            category: "system_init".into(),
+            action: "init".into(),
+            target_type: "system".into(),
+            target_id: "sandbox".into(),
+            concurrency_mode: None,
+            outcome: "success".into(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 100,
+            evidence_sha256: "0".repeat(64),
+            created_at: Utc::now().to_rfc3339(),
+        }
+    }
+
     #[test]
     fn eval_c2_gap_reports_anti_entropy_when_combined_above_85() {
         let inputs = EvalInputs {
             window: "7d".into(),
-            audit_events: Vec::new(),
+            audit_events: vec![
+                mk_audit_event("ev-c2-1"),
+                mk_audit_event("ev-c2-2"),
+                mk_audit_event("ev-c2-3"),
+            ],
             eff: EffectivenessSummary::default(),
             hook_telemetry: HookTelemetrySummary::default(),
             hook_telemetry_events: Vec::new(),
@@ -774,5 +819,35 @@ mod tests {
         assert!(v.gap_summary.contains("抗熵增评分 79.0 < 85"), "unexpected gap: {}", v.gap_summary);
         assert!(v.gap_summary.contains("86.9"), "unexpected gap: {}", v.gap_summary);
         assert!(!v.gap_summary.contains("86.9 < 85"), "contradictory gap: {}", v.gap_summary);
+    }
+
+    #[test]
+    fn eval_empty_sandbox_reports_insufficient_data_and_zero_score() {
+        let mut inputs = EvalInputs {
+            window: "7d".into(),
+            audit_events: Vec::new(),
+            eff: EffectivenessSummary::default(),
+            hook_telemetry: HookTelemetrySummary::default(),
+            hook_telemetry_events: Vec::new(),
+            task_claim_events: Vec::new(),
+            coordination_events: Vec::new(),
+            audit_kernel_events: Vec::new(),
+            coordination_locks: Vec::new(),
+            injections: Vec::new(),
+            checkpoints: Vec::new(),
+            memories: Vec::new(),
+            benchmark_runs: Vec::new(),
+            homeostasis_score: 91.25,
+            anti_entropy_score: Some(91.25),
+            ledger: None,
+        };
+        let empty = evaluate_endgame_v2(&inputs);
+        assert_eq!(empty.overall_readiness_score, 0.0);
+        assert_eq!(empty.overall_verdict, "insufficient_data");
+
+        inputs.audit_events.push(mk_audit_event("ev-init-1"));
+        let single_init = evaluate_endgame_v2(&inputs);
+        assert_eq!(single_init.overall_readiness_score, 0.0);
+        assert_eq!(single_init.overall_verdict, "insufficient_data");
     }
 }

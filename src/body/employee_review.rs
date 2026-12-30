@@ -771,6 +771,30 @@ pub fn submit_self_review(
         .ok_or_else(|| anyhow::anyhow!("未能读回自评结果"))
 }
 
+fn verify_peer_evidence_ref(storage: &Storage, case_ref: &str) -> bool {
+    let r = case_ref.trim();
+    if r.is_empty() {
+        return false;
+    }
+    if storage.get_memory_by_id(r).ok().flatten().is_some()
+        || storage.get_asset_by_path(r).ok().flatten().is_some()
+    {
+        return true;
+    }
+    if let Ok(events) = storage.provider().event_query(&EventQueryFilter {
+        limit: 200,
+        ..Default::default()
+    }) {
+        if events.iter().any(|e| e.event_id == r || e.entity_id.as_deref() == Some(r)) {
+            return true;
+        }
+    }
+    let af = crate::storage::AuditQueryFilter { limit: 200, ..Default::default() };
+    storage.query_audit_events(&af).ok().is_some_and(|rows| {
+        rows.iter().any(|a| a.event_id == r || a.trace_id == r || a.session_id == r)
+    })
+}
+
 pub fn submit_peer_review(
     storage: &Storage,
     input: &SubmitPeerReviewInput,
@@ -802,10 +826,11 @@ pub fn submit_peer_review(
     let zcd = validate_score_1_to_5(input.zero_collateral_damage, "zero_collateral_damage")?;
     let weighted_score_100 = round2(((acc + sla + ho + zcd) / 4.0) * 20.0);
 
-    let interaction_verified = rec
+    let peer_invited = rec
         .invited_peers
         .iter()
         .any(|p| p.eq_ignore_ascii_case(reviewer_id));
+    let interaction_verified = peer_invited && verify_peer_evidence_ref(storage, &case_ref);
 
     let now = Utc::now().to_rfc3339();
     let peer_review = PeerReviewRecord {

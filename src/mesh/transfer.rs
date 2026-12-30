@@ -33,8 +33,7 @@ pub fn resolve_inbox_dir(mesh_cfg: &MeshConfig) -> PathBuf {
             return PathBuf::from(custom);
         }
     }
-    let home_path = crate::config::home_dir();
-    home_path.join(".agent-body").join("mesh_inbox")
+    crate::config::default_data_dir().join("mesh_inbox")
 }
 
 /// 校验并净化投递文件名，阻断路径穿越与敏感文件类型

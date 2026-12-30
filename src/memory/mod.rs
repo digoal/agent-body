@@ -638,6 +638,8 @@ impl MemoryManager {
                 }
             }
         }
+        // 证据文件缺失降权：稳定分区将含 stale `evidence:file:<path>` 的记忆排到新鲜记忆之后
+        hits.sort_by_key(|m| !revision::find_stale_file_evidences(&m.tags).is_empty());
         let ids: Vec<&str> = hits.iter().map(|m| m.id.as_str()).collect();
         if !ids.is_empty() {
             if let Err(e) = self.storage.touch_memories_accessed(&ids) {

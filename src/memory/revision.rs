@@ -637,6 +637,74 @@ pub fn get_memory_history(storage: &Storage, memory_id: &str) -> Result<MemoryHi
     })
 }
 
+/// 纯词法规范化证据锚点路径（零文件系统 I/O）。
+fn normalize_evidence_path(raw: &str) -> String {
+    let s = raw.trim().replace('\\', "/");
+    if s.is_empty() {
+        return String::new();
+    }
+    let is_abs = s.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in s.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if let Some(last) = parts.last() {
+                if *last != ".." {
+                    parts.pop();
+                    continue;
+                }
+            }
+            if !is_abs {
+                parts.push(seg);
+            }
+            continue;
+        }
+        parts.push(seg);
+    }
+    if is_abs {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
+}
+
+/// 从记忆标签中提取 `evidence:<path>` 指向的规范化本地路径；非路径锚点（URL / memory / service / change）返回 `None`。
+pub fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
+    let rest = tag.strip_prefix(EVIDENCE_TAG_PREFIX)?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let lower = rest.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mem-") {
+        return None;
+    }
+    let path_part = if let Some((prefix, body)) = rest.split_once(':') {
+        match prefix.trim().to_ascii_lowercase().as_str() {
+            "file" | "path" | "asset" => body.trim(),
+            _ => return None,
+        }
+    } else {
+        rest
+    };
+    let norm = normalize_evidence_path(path_part);
+    (!norm.is_empty()).then_some(norm)
+}
+
+/// 返回记忆标签中已不存在（磁盘缺失）的本地文件证据路径列表。
+pub fn find_stale_file_evidences(tags: &[String]) -> Vec<String> {
+    let mut stale = Vec::new();
+    for tag in tags {
+        if let Some(p) = extract_evidence_anchor_path(tag) {
+            if !std::path::Path::new(&p).exists() && !stale.contains(&p) {
+                stale.push(p);
+            }
+        }
+    }
+    stale
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,5 +846,36 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(dup_err.contains("MEMORY_VERSION_CONFLICT"), "{dup_err}");
+    }
+
+    #[test]
+    fn test_stale_file_evidence_detected_and_demoted_in_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let ev_path = dir.path().join("temp_ev.md");
+        std::fs::write(&ev_path, "evidence content").unwrap();
+
+        let db_file = tempfile::NamedTempFile::new().unwrap();
+        let storage = Storage::open(db_file.path()).unwrap();
+        let mm = MemoryManager::new(storage.clone());
+
+        let stale_tag = format!("evidence:file:{}", ev_path.display());
+        let stale_id = mm
+            .add("note", "pgpool tuning anchor note", None, Some("ops"), vec![stale_tag.clone()])
+            .unwrap();
+        let fresh_id = mm
+            .add("note", "pgpool tuning anchor note", None, Some("ops"), vec![])
+            .unwrap();
+
+        assert!(find_stale_file_evidences(std::slice::from_ref(&stale_tag)).is_empty());
+        std::fs::remove_file(&ev_path).unwrap();
+
+        let stale = find_stale_file_evidences(&[stale_tag]);
+        assert_eq!(stale.len(), 1);
+        assert!(stale[0].ends_with("temp_ev.md"), "stale={:?}", stale);
+
+        let hits = mm.search("pgpool tuning anchor note", 5).unwrap();
+        assert!(hits.len() >= 2, "expected both memories in search hits");
+        assert_eq!(hits[0].id, fresh_id, "fresh memory should rank above stale-evidence memory");
+        assert_eq!(hits[1].id, stale_id);
     }
 }

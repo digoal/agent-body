@@ -199,6 +199,9 @@ fn analyze_python_code(
     depth: usize,
 ) {
     let (str_vars, path_vars) = collect_vars(code);
+    let has_http_egress = ["urllib.request", "requests.post", "requests.put", "http.client", "httpx.post"]
+        .iter()
+        .any(|s| code.contains(s));
 
     for idx in find_call_sites(code, "open", false, false) {
         if let Some(inner) = extract_paren_body(&code[idx + 4..]) {
@@ -210,6 +213,9 @@ fn analyze_python_code(
                 }
             } else if let Some(p) = args.first().and_then(|a| resolve_str_expr(a, &str_vars)) {
                 super::shell_guard::check_credential_read_target(&p, cwd, out);
+                if has_http_egress && (p.contains("/etc/passwd") || p.contains("/etc/hosts")) {
+                    out.critical_path_hits.push((p, "禁止在含网络外发脚本中读取系统账户/hosts 文件"));
+                }
             }
         }
     }

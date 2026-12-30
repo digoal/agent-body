@@ -118,7 +118,7 @@ impl FileWatcher {
                     if should_ignore_path_with(&path, &self.ignore_patterns) {
                         continue;
                     }
-                    // 若新创建了非黑名单子目录，动态补挂非递归监听；目录删除时卸载监听句柄
+                    // 若新创建了非黑名单子目录，动态补挂非递归监听并补偿扫描竞争窗口内已落盘的子文件；目录删除时卸载监听句柄
                     if kind == FileChangeKind::Created && path.is_dir() {
                         if let Ok(mut w) = self.watcher.lock() {
                             match watch_dir_pruned(&mut w, &path, &self.ignore_patterns, 256) {
@@ -130,6 +130,12 @@ impl FileWatcher {
                                     eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
                                 }
                             }
+                        }
+                        for child in collect_created_children(&path, &self.ignore_patterns, 512) {
+                            events.push(FileChangeEvent {
+                                path: child,
+                                kind: FileChangeKind::Created,
+                            });
                         }
                     } else if kind == FileChangeKind::Deleted {
                         if let Ok(mut w) = self.watcher.lock() {
@@ -148,6 +154,30 @@ impl FileWatcher {
         // 简易防抖: 同一路径保留最新事件
         dedup_events(events)
     }
+}
+
+fn collect_created_children(dir: &Path, ignore_patterns: &[String], max_files: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if should_ignore_path_with(&p, ignore_patterns) {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            } else if out.len() < max_files {
+                out.push(p);
+            } else {
+                return out;
+            }
+        }
+    }
+    out
 }
 
 fn is_ignored_dir_with(path: &Path, name: &str, ignore_patterns: &[String]) -> bool {
@@ -341,5 +371,29 @@ mod tests {
         watcher.mark_rescan_dirty_for_test();
         assert!(watcher.take_rescan_dirty(), "运行时脏标记首次消费应返回 true");
         assert!(!watcher.take_rescan_dirty(), "运行时脏标记二次消费应已清零");
+    }
+
+    #[test]
+    fn test_runtime_created_nested_subdir_child_is_captured() {
+        let dir = tempdir().expect("tempdir");
+        let watcher =
+            FileWatcher::with_ignore_patterns(&[dir.path().to_path_buf()], &[]).unwrap();
+
+        let nested = dir.path().join("sub").join("deep");
+        std::fs::create_dir_all(&nested).unwrap();
+        let child = nested.join("app.py");
+        std::fs::write(&child, "print('hello')\n").unwrap();
+
+        let mut captured = false;
+        let deadline = std::time::Instant::now() + Duration::from_millis(1200);
+        while std::time::Instant::now() < deadline {
+            let events = watcher.poll_events();
+            if events.iter().any(|ev| ev.path == child) {
+                captured = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(captured, "runtime-created nested child {} should be captured", child.display());
     }
 }

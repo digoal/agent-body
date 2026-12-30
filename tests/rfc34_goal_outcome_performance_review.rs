@@ -261,8 +261,8 @@ fn review_360_evidence_anchoring_blind_peer_and_drift_calibration() {
     );
     assert!(self_peer_err.is_err(), "self-review impersonation must fail");
 
-    // 正常同行盲评
-    submit_peer_review(
+    // 正常同行盲评（假 case_ref 不再被误标 interaction_verified=true）
+    let fake_peer = submit_peer_review(
         &storage,
         &SubmitPeerReviewInput {
             id_or_alias: emp.deid.clone(),
@@ -279,6 +279,30 @@ fn review_360_evidence_anchoring_blind_peer_and_drift_calibration() {
         },
     )
     .expect("submit peer");
+    assert!(!fake_peer.peer_reviews[0].interaction_verified, "unverified case_ref must stay false");
+
+    // 真实存储中的记忆 ID 应通过 interaction_verified 核验
+    let real_mem_id = agent_body::memory::MemoryManager::new(storage.clone())
+        .add("note", "INC-102 联调记录", None, Some("tech"), vec!["peer-check".to_string()])
+        .expect("seed mem");
+    let verified_peer = submit_peer_review(
+        &storage,
+        &SubmitPeerReviewInput {
+            id_or_alias: emp.deid.clone(),
+            period: "2026-12".into(),
+            reviewer_id: "peer-dba".into(),
+            reviewer_role: Some("peer".into()),
+            evidence_case_ref: real_mem_id,
+            outcome_accuracy: 4.5,
+            sla_reliability: 4.5,
+            handoff_clarity: 4.5,
+            zero_collateral_damage: 5.0,
+            strengths: "真实证据核验通过".into(),
+            improvements: "".into(),
+        },
+    )
+    .expect("submit verified peer");
+    assert!(verified_peer.peer_reviews.iter().any(|p| p.interaction_verified));
 
     // 盲评视角：定级前 employee 看不到同行身份
     let blind = list_performance_reviews(&storage, &emp.deid, Some("2026-12"), Some("employee"))

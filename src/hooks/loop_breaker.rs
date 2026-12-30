@@ -229,6 +229,25 @@ pub fn record_file_edit(
     cfg: &Config, lb_cfg: &LoopBreakerConfig, session_id: &str, file_path: &str,
 ) -> Option<LoopBreakerDecision> {
     if !lb_cfg.enabled || session_id.trim().is_empty() || file_path.trim().is_empty() { return None; }
+    let base = std::path::Path::new(file_path.trim())
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        base.as_str(),
+        "checkpoint.md"
+            | "progress.md"
+            | "status.md"
+            | "todo.md"
+            | "tasks.md"
+            | "task.md"
+            | "changelog.md"
+            | "scratchpad.md"
+            | "journal.md"
+    ) {
+        return None;
+    }
     let (now, window, threshold) = (Utc::now().timestamp(), lb_cfg.window_secs.max(1), lb_cfg.file_osc_threshold.max(1));
     let norm = normalize_file_path(file_path);
     let mut state = load_state(cfg, session_id, now).unwrap_or_else(|| SessionLoopState {
@@ -373,5 +392,25 @@ mod tests {
         for _ in 0..5 {
             assert!(record_command_outcome(&cfg, &off, "s5", "false", false, false).is_none());
         }
+    }
+
+    #[test]
+    fn checkpoint_markdown_is_exempt_from_edit_oscillation() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let lb = LoopBreakerConfig::default();
+        for _ in 0..6 {
+            assert!(
+                record_file_edit(&cfg, &lb, "s6", "docs/checkpoint.md").is_none(),
+                "checkpoint.md should be exempt from edit oscillation breaker"
+            );
+        }
+        for _ in 0..3 {
+            assert!(record_file_edit(&cfg, &lb, "s7", "src/lib.rs").is_none());
+        }
+        assert!(
+            record_file_edit(&cfg, &lb, "s7", "src/lib.rs").is_some(),
+            "4th edit to src/lib.rs must still trip loop breaker"
+        );
     }
 }

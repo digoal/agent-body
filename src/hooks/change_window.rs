@@ -190,16 +190,22 @@ pub fn parse_freeze_window(raw: &str) -> Option<ChangeFreezeWindow> {
         });
     }
 
-    // 周期规则: "<days> <HH:MM>-<HH:MM> [UTC]"
+    // 周期规则: "<days> <HH:MM>-<HH:MM> [UTC]" 或简写 "<HH:MM>-<HH:MM> [UTC]"（默认 daily）
     let parts: Vec<&str> = body.split_whitespace().collect();
-    if parts.len() < 2 {
+    if parts.is_empty() {
         return None;
     }
-    let weekdays_utc = parse_weekdays(parts[0]);
+    let (weekdays_utc, range_token) = if parts[0].contains('-') && parse_weekdays(parts[0]).is_empty() {
+        (parse_weekdays("daily"), parts[0])
+    } else if parts.len() >= 2 {
+        (parse_weekdays(parts[0]), parts[1])
+    } else {
+        return None;
+    };
     if weekdays_utc.is_empty() {
         return None;
     }
-    let (start_s, end_s) = parts[1].split_once('-')?;
+    let (start_s, end_s) = range_token.split_once('-')?;
     let start_minute = parse_hhmm(start_s)?;
     let end_minute = if end_s.trim() == "24:00" {
         1440
@@ -217,12 +223,26 @@ pub fn parse_freeze_window(raw: &str) -> Option<ChangeFreezeWindow> {
     })
 }
 
+/// 批量解析变更冻结窗口规则（返回合法窗口列表与非法规则列表）。
+pub fn parse_freeze_windows_checked(specs: &[String]) -> (Vec<ChangeFreezeWindow>, Vec<String>) {
+    let mut valid = Vec::new();
+    let mut invalid = Vec::new();
+    for s in specs {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match parse_freeze_window(trimmed) {
+            Some(w) => valid.push(w),
+            None => invalid.push(trimmed.to_string()),
+        }
+    }
+    (valid, invalid)
+}
+
 /// 批量解析变更冻结窗口规则（忽略空行和非法项）。
 pub fn parse_freeze_windows(specs: &[String]) -> Vec<ChangeFreezeWindow> {
-    specs
-        .iter()
-        .filter_map(|s| parse_freeze_window(s))
-        .collect()
+    parse_freeze_windows_checked(specs).0
 }
 
 impl ChangeFreezeWindow {
@@ -317,7 +337,27 @@ pub fn evaluate_change_window_and_record(
     brain_client: &str,
     now: DateTime<Utc>,
 ) -> ChangeWindowDecision {
-    let windows = parse_freeze_windows(specs);
+    let (windows, invalid) = parse_freeze_windows_checked(specs);
+    if !invalid.is_empty() {
+        let reason = format!(
+            "blocked (fail-closed): invalid change freeze window spec(s): {}",
+            invalid.join(", ")
+        );
+        emit_change_window_telemetry(
+            storage,
+            brain_client,
+            tool_name,
+            "freeze_check",
+            "blocked_invalid_spec",
+            &reason,
+        );
+        return ChangeWindowDecision {
+            action: ChangeWindowAction::Block,
+            frozen: true,
+            matched_window: invalid.into_iter().next(),
+            reason,
+        };
+    }
     let decision = evaluate_change_window_at(&windows, now);
     if !windows.is_empty() {
         let outcome = match decision.action {
@@ -384,5 +424,30 @@ mod tests {
         let specs = vec!["Mon-Fri 09:00-17:00 UTC:block".to_string()];
         let d = evaluate_change_window_and_record(&storage, &specs, "deploy", "test", dt(2026, 12, 29, 11, 0));
         assert_eq!(d.action, ChangeWindowAction::Block);
+    }
+
+    #[test]
+    fn parses_daily_shorthand_and_fails_closed_on_invalid_spec() {
+        let wins = parse_freeze_windows(&["00:00-23:59".to_string()]);
+        assert_eq!(wins.len(), 1);
+        let d = evaluate_change_window_at(&wins, dt(2026, 12, 29, 12, 0));
+        assert_eq!(d.action, ChangeWindowAction::Block);
+        assert!(d.frozen);
+
+        let (valid, invalid) = parse_freeze_windows_checked(&["not-a-window".to_string()]);
+        assert!(valid.is_empty());
+        assert_eq!(invalid, vec!["not-a-window".to_string()]);
+
+        let storage = Storage::open_in_memory().unwrap_or_else(|e| panic!("{e}"));
+        let fc = evaluate_change_window_and_record(
+            &storage,
+            &["not-a-window".to_string()],
+            "deploy",
+            "test",
+            dt(2026, 12, 29, 12, 0),
+        );
+        assert_eq!(fc.action, ChangeWindowAction::Block);
+        assert!(fc.frozen);
+        assert!(fc.reason.contains("fail-closed"));
     }
 }

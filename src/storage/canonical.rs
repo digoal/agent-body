@@ -31,9 +31,7 @@ pub fn default_audit_outbox_path() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    crate::config::home_dir()
-        .join(".agent-body")
-        .join("audit-outbox.jsonl")
+    crate::config::default_data_dir().join("audit-outbox.jsonl")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

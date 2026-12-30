@@ -92,12 +92,8 @@ pub struct WatermarkStore {
 impl WatermarkStore {
     /// 构造宿主机默认目录 (`~/.agent-body/tmp/token_audit`)
     pub fn default_host() -> Self {
-        let home = env::var("HOME")
-            .or_else(|_| env::var("USERPROFILE"))
-            .unwrap_or_else(|_| "/tmp".to_string());
         Self {
-            base_dir: PathBuf::from(home)
-                .join(".agent-body")
+            base_dir: crate::config::default_data_dir()
                 .join("tmp")
                 .join("token_audit"),
         }

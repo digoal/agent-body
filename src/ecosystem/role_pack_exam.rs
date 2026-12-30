@@ -772,7 +772,7 @@ pub fn promote_role_pack(
 
     let Some(exam_ev) = matching_exam else {
         bail!(
-            "晋升门禁阻断: 未找到角色 '{role_id}' 对应指纹 {} 的通过考卷记录（请先运行 `agent-body body role exam {}`）",
+            "晋升门禁阻断: 未找到角色 '{role_id}' 对应指纹 {} 的通过考卷记录（请先运行 `agent-body body role exam {} --record`）",
             &bundle.pack_sha256[..bundle.pack_sha256.len().min(12)],
             pack_dir.display()
         );

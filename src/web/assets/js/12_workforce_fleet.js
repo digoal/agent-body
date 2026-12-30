@@ -193,16 +193,24 @@ async function loadWorkforceLiveDriftAndHitl() {
   try {
     const [fleet, sessionsData, approvalsData] = await Promise.all([
       apiGet("/api/v1/body/employees/fleet").catch(() => ({ totals: {}, leaderboard: [] })),
-      apiGet("/api/v1/sessions/active?ttl_secs=300&limit=50").catch(() => ({ sessions: [] })),
-      apiGet("/api/v1/body/approvals/pending").catch(() => ({ approvals: [], pending: [] })),
+      apiGet("/api/v1/sessions/active?ttl_secs=300&limit=50").catch(() => ({ active_sessions: [] })),
+      apiGet("/api/v1/body/approvals/pending").catch(() => ({ requests: [] })),
     ]);
 
     const t = fleet.totals || {};
     const rows = Array.isArray(fleet.leaderboard) ? fleet.leaderboard : [];
-    const sessions = Array.isArray(sessionsData.sessions) ? sessionsData.sessions : [];
-    const pending = Array.isArray(approvalsData.pending)
-      ? approvalsData.pending
-      : (Array.isArray(approvalsData.approvals) ? approvalsData.approvals : (Array.isArray(approvalsData) ? approvalsData : []));
+    const sessions = Array.isArray(sessionsData.active_sessions)
+      ? sessionsData.active_sessions
+      : (Array.isArray(sessionsData.data?.active_sessions)
+        ? sessionsData.data.active_sessions
+        : (Array.isArray(sessionsData.sessions) ? sessionsData.sessions : []));
+    const pending = Array.isArray(approvalsData.requests)
+      ? approvalsData.requests
+      : (Array.isArray(approvalsData.pending)
+        ? approvalsData.pending
+        : (Array.isArray(approvalsData.approvals)
+          ? approvalsData.approvals
+          : (Array.isArray(approvalsData) ? approvalsData : [])));
 
     const driftRows = rows.filter((r) => r.veto_flagged || Number(r.redline_breaches || 0) > 0 || Number(r.overall_score || 0) < 55);
     const activeCount = t.active_count ?? 0;

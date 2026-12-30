@@ -162,7 +162,7 @@ fn check_path_policy(path: &str, read_only: bool) -> Option<&'static str> {
             d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
                 | "/private/etc" | "/private/var" | "/System" | "/Users"
         );
-        if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
+        if is_sys_root(norm_dir) || is_sys_root(orig_dir) || normalized == "/" || orig_norm == "/" {
             return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
         }
         if norm_dir.ends_with("/.agent-body") || matches!(orig_dir, "~/.agent-body" | ".agent-body") {
@@ -553,6 +553,81 @@ fn strip_curl_form_modifiers(raw: &str) -> &str {
         .trim_matches(['"', '\''])
 }
 
+fn check_egress_file_upload_target(
+    raw: &str,
+    cwd: Option<&str>,
+    out: &mut super::shell_guard::ShellAnalysis,
+) {
+    let clean = raw.trim().trim_matches(['"', '\'']);
+    if clean.is_empty() || clean == "-" {
+        return;
+    }
+    super::shell_guard::check_credential_read_target(clean, cwd, out);
+    let norm = normalize_shell_path(clean, cwd).replace('\\', "/").to_ascii_lowercase();
+    let orig = clean.replace('\\', "/").to_ascii_lowercase();
+    for (pat, desc) in [
+        ("/etc/passwd", "禁止通过网络客户端外发系统账户文件 /etc/passwd"),
+        ("/etc/hosts", "禁止通过网络客户端外发本地域名映射文件 /etc/hosts"),
+    ] {
+        if norm.contains(pat) || orig.contains(pat) {
+            out.critical_path_hits.push((clean.to_string(), desc));
+        }
+    }
+}
+
+pub(super) fn is_decode_pipe_producer(bin: &str, args: &[ShellToken]) -> bool {
+    match bin {
+        "base64" => args.iter().any(|a| matches!(a.text.as_str(), "-d" | "-D" | "--decode")),
+        "xxd" => args.iter().any(|a| a.text == "-r" || a.text == "-revert"),
+        "openssl" => {
+            let has_b64 = args.iter().any(|a| matches!(a.text.as_str(), "base64" | "enc"));
+            let has_dec = args.iter().any(|a| matches!(a.text.as_str(), "-d" | "-a"));
+            has_b64 && args.iter().any(|a| a.text == "-d") && has_dec
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn has_egress_secret_env_or_key(lower: &str) -> bool {
+    // 1. 通用 sk-... 长令牌（>=16 个字符）
+    let mut rest = lower;
+    while let Some(pos) = rest.find("sk-") {
+        let after = &rest[pos + 3..];
+        let tok_len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+            .count();
+        if tok_len >= 16 {
+            return true;
+        }
+        rest = after;
+    }
+    // 2. 高价值主密钥环境变量外发（非官方域名）— 保留 $API_TOKEN 兼容既有单测
+    const MASTER_ENV_SECRETS: &[&str] = &[
+        "aws_secret_access_key",
+        "openai_api_key",
+        "anthropic_api_key",
+        "github_token",
+        "gh_token",
+        "database_url",
+        "db_password",
+        "private_key",
+        "client_secret",
+        "stripe_secret_key",
+    ];
+    let official_domain = ["api.openai.com", "api.anthropic.com", "api.github.com"]
+        .iter()
+        .any(|d| lower.contains(d));
+    if !official_domain {
+        for var in MASTER_ENV_SECRETS {
+            if lower.contains(&format!("${var}")) || lower.contains(&format!("${{{var}}}")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn check_curl_form_value(
     val: &str,
     cwd: Option<&str>,
@@ -562,10 +637,7 @@ fn check_curl_form_value(
     if let Some((_, rhs)) = trimmed.split_once('=') {
         let rhs_trim = rhs.trim();
         if let Some(path) = rhs_trim.strip_prefix('@').or_else(|| rhs_trim.strip_prefix('<')) {
-            let clean = strip_curl_form_modifiers(path);
-            if !clean.is_empty() && clean != "-" {
-                super::shell_guard::check_credential_read_target(clean, cwd, out);
-            }
+            check_egress_file_upload_target(strip_curl_form_modifiers(path), cwd, out);
         }
     }
 }
@@ -577,10 +649,7 @@ fn check_curl_data_value(
 ) {
     let trimmed = val.trim().trim_matches(['"', '\'']);
     if let Some(path) = trimmed.strip_prefix('@') {
-        let clean = path.trim().trim_matches(['"', '\'']);
-        if !clean.is_empty() && clean != "-" {
-            super::shell_guard::check_credential_read_target(clean, cwd, out);
-        }
+        check_egress_file_upload_target(path, cwd, out);
     }
 }
 
@@ -642,10 +711,7 @@ pub(super) fn check_http_client_credential_upload(
                     .or_else(|| t.strip_prefix("-E").filter(|s| !s.is_empty()))
             };
             if let Some(val) = file_val {
-                let clean = val.trim().trim_matches(['"', '\'']);
-                if !clean.is_empty() && clean != "-" {
-                    super::shell_guard::check_credential_read_target(clean, cwd, out);
-                }
+                check_egress_file_upload_target(val, cwd, out);
                 i += 1;
                 continue;
             }
@@ -658,10 +724,7 @@ pub(super) fn check_http_client_credential_upload(
                     .or_else(|| t.strip_prefix("--body-file="))
             };
             if let Some(val) = file_val {
-                let clean = val.trim().trim_matches(['"', '\'']);
-                if !clean.is_empty() && clean != "-" {
-                    super::shell_guard::check_credential_read_target(clean, cwd, out);
-                }
+                check_egress_file_upload_target(val, cwd, out);
                 i += 1;
                 continue;
             }

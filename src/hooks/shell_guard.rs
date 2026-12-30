@@ -82,9 +82,11 @@ pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
     }
     const HIGH_CONF_PREFIXES: &[&str] = &[
         "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xoxa-",
-        "xoxr-", "sk-proj-", "sk-ant-", "aiza",
+        "xoxr-", "sk-proj-", "sk-ant-", "sk-live-", "sk-test-", "aiza",
     ];
-    if HIGH_CONF_PREFIXES.iter().any(|p| lower.contains(p)) {
+    if HIGH_CONF_PREFIXES.iter().any(|p| lower.contains(p))
+        || super::shell_guard_ports::has_egress_secret_env_or_key(&lower)
+    {
         return true;
     }
     for hdr in ["authorization: bearer ", "authorization: token "] {
@@ -260,7 +262,9 @@ fn check_remote_pipe_exec(tokens: &[ShellToken], saw_remote_fetch: &mut bool, ou
             out.destructive_reason = Some("远程下载脚本直接管道执行风险 (curl/wget | sh)，请先下载审查后再执行");
         }
     }
-    if matches!(bin.as_str(), "curl" | "wget" | "fetch") {
+    if matches!(bin.as_str(), "curl" | "wget" | "fetch")
+        || super::shell_guard_ports::is_decode_pipe_producer(&bin, &tokens[idx + 1..])
+    {
         *saw_remote_fetch = true;
     }
 }
