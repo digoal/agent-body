@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
@@ -229,9 +229,48 @@ fn sanitize_env_var_with_aliases(env: &str, aliases: &[(String, String)]) -> Str
 
 // ── Sanitization Helpers ──────────────────────────────────────────────────────
 
+fn normalize_path_for_overlap(path: &Path) -> PathBuf {
+    let anchored = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+
+    let mut collapsed = PathBuf::new();
+    for comp in anchored.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(collapsed.components().next_back(), Some(Component::Normal(_))) {
+                    collapsed.pop();
+                }
+            }
+            other => collapsed.push(other.as_os_str()),
+        }
+    }
+
+    let mut existing = collapsed;
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        if let Some(name) = existing.file_name() {
+            missing.push(name.to_os_string());
+        }
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut base = fs::canonicalize(&existing).unwrap_or(existing);
+    for seg in missing.into_iter().rev() {
+        base.push(seg);
+    }
+    base
+}
+
 fn is_overlapping_dir(a: &Path, b: &Path) -> bool {
-    let ca = fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    let cb = fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    let ca = normalize_path_for_overlap(a);
+    let cb = normalize_path_for_overlap(b);
     ca == cb || cb.starts_with(&ca) || ca.starts_with(&cb)
 }
 

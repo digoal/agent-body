@@ -153,7 +153,7 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
     );
     assert!(err_no_flag.is_err());
 
-    // 2. 重叠目录必须阻断
+    // 2. 重叠目录必须阻断（含尚不存在的嵌套子目录及 Unix 符号链接别名路径，复现 macOS /var -> /private/var）
     let err_overlap = export_sanitized_role_pack(
         &src_dir,
         &src_dir.join("nested"),
@@ -164,6 +164,33 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
         },
     );
     assert!(err_overlap.is_err());
+
+    #[cfg(unix)]
+    {
+        let symlink_root = tmp.join("symlink-alias");
+        std::os::unix::fs::symlink(&tmp, &symlink_root).expect("create symlink alias");
+        let symlink_src = symlink_root.join("customer-pack");
+        assert!(export_sanitized_role_pack(
+            &symlink_src,
+            &symlink_src.join("nested").join("deep"),
+            &RoleExportOptions {
+                sanitize: true,
+                force: true,
+                ..Default::default()
+            },
+        )
+        .is_err());
+        assert!(export_sanitized_role_pack(
+            &src_dir,
+            &symlink_src.join("a").join("..").join("nested"),
+            &RoleExportOptions {
+                sanitize: true,
+                force: true,
+                ..Default::default()
+            },
+        )
+        .is_err());
+    }
 
     // 3. 合法去敏导出
     let rep = export_sanitized_role_pack(
