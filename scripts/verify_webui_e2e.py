@@ -751,6 +751,24 @@ def run_browser_checks(
                     ttl_secs: 3600
                 });
                 const reqId = prop && prop.request_id;
+                await loadWorkforceLiveDriftAndHitl();
+                const queueBefore = document.getElementById('workforce-hitl-queue-list');
+                const sessBefore = document.getElementById('workforce-live-sessions');
+                const execBefore = document.getElementById('workforce-exec-cards');
+                const pendingRendered = Boolean(
+                    reqId
+                    && queueBefore
+                    && queueBefore.innerText.includes(reqId)
+                    && queueBefore.querySelectorAll('.wf-hitl-decide-btn').length >= 1
+                );
+                const sessionsRendered = Boolean(
+                    sessBefore
+                    && sessBefore.innerText.includes('e2e-sess-')
+                    && !sessBefore.innerText.includes('当前 300s 内无活跃会话')
+                );
+                const execQueueNotEmpty = Boolean(
+                    execBefore && !execBefore.innerText.includes('队列清空')
+                );
                 const decided = reqId ? await apiPost('/api/v1/body/approvals/decide', {
                     request_id: reqId,
                     decision: 'approve',
@@ -758,6 +776,10 @@ def run_browser_checks(
                     note: 'e2e approved'
                 }) : null;
                 await loadWorkforceLiveDriftAndHitl();
+                const queueAfter = document.getElementById('workforce-hitl-queue-list');
+                const pendingCleared = Boolean(
+                    reqId && queueAfter && !queueAfter.innerText.includes(reqId)
+                );
                 const shadowPost = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/shadow`, {
                     case_ref: 'E2E-SHD-1',
                     proposed_action: 'inspect_metrics',
@@ -821,6 +843,7 @@ def run_browser_checks(
                         kpi && kpi.kpi && typeof kpi.kpi.overall_score === 'number'
                         && risks && Array.isArray(risks.risks)
                         && ov && typeof ov.employees_count === 'number' && typeof ov.fde_roles_count === 'number'
+                        && pendingRendered && sessionsRendered && execQueueNotEmpty && pendingCleared
                         && decided && decided.status === 'approved'
                         && shadowPost && shadowPost.verdict === 'exact_match'
                         && shadowGet && shadowGet.reconciled_samples >= 1
@@ -836,6 +859,10 @@ def run_browser_checks(
                         && cal && cal.forced_ranking_disabled === true
                     ),
                     deid,
+                    pendingRendered,
+                    sessionsRendered,
+                    execQueueNotEmpty,
+                    pendingCleared,
                     decidedStatus: decided && decided.status
                 };
             }"""
@@ -878,7 +905,19 @@ def run_browser_checks(
         )
         if not wf_scroll_ok.get("ok"):
             errors.append(f"#view-workforce 滚动容器不可滚动或底部不可达: {wf_scroll_ok}")
-        print("  ✅ [15/16] 顶层 #view-workforce（在岗偏离雷达 / HITL SoD 审批队列 / 租约与委托上卷 / 纯 SVG 雷达趋势图 / 可滚动）正常")
+        wf_h_overflow = page.evaluate(
+            "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+        )
+        if wf_h_overflow["sw"] > wf_h_overflow["cw"] + 2:
+            errors.append(f"#view-workforce 存在水平溢出: {wf_h_overflow}")
+        for route in ("/deck", "/presentation"):
+            res = page.evaluate(
+                "async (route) => { const r = await fetch(route); const b = await r.arrayBuffer(); return { status: r.status, bytes: b.byteLength }; }",
+                route,
+            )
+            if res["status"] != 200 or res["bytes"] < 1024:
+                errors.append(f"演说路由 {route} 异常: status={res['status']}, bytes={res['bytes']}")
+        print("  ✅ [15/16] 顶层 #view-workforce（在岗偏离雷达 / HITL SoD 审批队列富数据渲染 / 活跃会话 / 零水平溢出 / /deck & /presentation 200 OK）正常")
 
         # [16/16] RFC 32 M3: Fleet rollup cockpit, safety-first SVG leaderboard & dry-run sweep
         page.wait_for_selector("#workforce-fleet-panel", state="visible", timeout=10000)

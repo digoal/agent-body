@@ -322,16 +322,20 @@ citizen-audit:
 verify-decks:
 	@if python3 -c "import playwright" >/dev/null 2>&1; then python3 scripts/verify_presentations.py; else uv run --with playwright python3 scripts/verify_presentations.py; fi
 
-# Playwright 无头 WebUI 14 大工作台 + 老库迁移 E2E 回归门禁
+# Playwright 无头 WebUI 12 大顶层视图 / 16 大功能工作台 + 老库迁移 E2E 回归门禁
 verify-webui:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && if [ ! -x target/debug/agent-body ] && [ ! -x target/release/agent-body ]; then cargo test --no-run --test cli_e2e; fi && if python3 -c "import playwright" >/dev/null 2>&1; then python3 scripts/verify_webui_e2e.py; else uv run --with playwright python3 scripts/verify_webui_e2e.py; fi
 
-# 按需验证已解耦的企业周边扩展与 3 套精简发行版（不纳入默认主仓 workspace 与主 CI）
+# 按需验证全部 13 个 contrib 周边扩展（4 个活跃 + 9 个冻结）与 3 套精简发行版
 check-extensions:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
 	cargo check --locked --manifest-path distributions/kernel-minimal/Cargo.toml && \
 	cargo check --locked --manifest-path distributions/aiops-probe/Cargo.toml && \
 	cargo check --locked --manifest-path distributions/dba-sentinel/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/workforce_hr_adapter/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/mem_pg_tx/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/mem_seekdb/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/graph_relate/Cargo.toml && \
 	cargo check --locked --manifest-path contrib/probe_linux_ops/Cargo.toml && \
 	cargo check --locked --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
 	cargo check --locked --manifest-path contrib/obs_telemetry/Cargo.toml && \
@@ -342,12 +346,16 @@ check-extensions:
 	cargo check --locked --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
 	cargo check --locked --manifest-path contrib/hook_gov_compliance/Cargo.toml
 
-# 按需运行已解耦的 9 个企业周边扩展与 3 套精简发行版测试套件（均支持 --locked 离线通过）
+# 按需运行全部 13 个 contrib 周边扩展（4 个活跃 + 9 个冻结）与 3 套精简发行版测试套件（均支持 --locked 离线通过）
 test-extensions:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/kernel-minimal/Cargo.toml && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/aiops-probe/Cargo.toml && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/dba-sentinel/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/workforce_hr_adapter/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/mem_pg_tx/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/mem_seekdb/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/graph_relate/Cargo.toml && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/probe_linux_ops/Cargo.toml && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
 	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/obs_telemetry/Cargo.toml && \

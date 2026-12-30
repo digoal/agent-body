@@ -699,6 +699,59 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                     f"[Check J] docs/manual/03-cli-reference.md memory 子命令漂移: missing={missing}, extra={extra}"
                 )
 
+    # Check K: WebUI top-level data-view count drift + stale contrib/suite phrases
+    if idx_html.exists():
+        view_ids = set(re.findall(r'data-view="([^"]+)"', idx_html.read_text(encoding="utf-8")))
+        view_cnt = len(view_ids)
+        for vdoc in (ROOT / "docs/manual/08-web-dashboard.md", ROOT / "docs/manual/README.md"):
+            if not vdoc.exists():
+                continue
+            vtxt = vdoc.read_text(encoding="utf-8")
+            rel_v = vdoc.relative_to(ROOT).as_posix()
+            for m in re.finditer(r"(\d+)\s*大顶层视图", vtxt):
+                if int(m.group(1)) != view_cnt:
+                    errors.append(
+                        f"[Check K] {rel_v} WebUI 顶层视图计数漂移: '{m.group(0)}' (index.html 实测 {view_cnt})"
+                    )
+            if "14 大功能工作台" in vtxt or "14 大工作台" in vtxt:
+                errors.append(f"[Check K] {rel_v} 残留过时 '14 大(功能)工作台' 描述")
+
+    stale_phrase_checks = (
+        ("README.md", ("2 套活跃扩展", "44 套集成套件")),
+        ("EVOLUTION_GUIDE.md", ("2 套活跃扩展", "44 套集成套件")),
+        ("docs/src_doc/development.md", ("12 contrib", "14 大工作台")),
+        ("docs/markdown/why-agent-needs-agent-body.md", ("44 套集成套件",)),
+    )
+    for rel_p, phrases in stale_phrase_checks:
+        p = ROOT / rel_p
+        if not p.exists():
+            continue
+        ptxt = p.read_text(encoding="utf-8")
+        for ph in phrases:
+            if ph in ptxt:
+                errors.append(f"[Check K] {rel_p} 残留过时统计文案: '{ph}'")
+
+    # Check L: 03-cli-reference.md covers all body emp / body role subcommands
+    if cli_ref.exists():
+        ctxt = cli_ref.read_text(encoding="utf-8")
+        for cmd_file, prefix in (
+            (ROOT / "src/cli/body_emp_cmd.rs", "body emp "),
+            (ROOT / "src/cli/body_role_cmd.rs", "body role "),
+        ):
+            if not cmd_file.exists():
+                continue
+            csrc = cmd_file.read_text(encoding="utf-8")
+            enum_m = re.search(r"pub enum\s+\w+\s*\{(.*?)\n\}", csrc, re.S)
+            if not enum_m:
+                continue
+            variants = re.findall(r"^\s+([A-Z][A-Za-z0-9]+)\s*(?:\{|\(|,)", enum_m.group(1), re.M)
+            for v in variants:
+                kebab = re.sub(r"(?<!^)(?=[A-Z])", "-", v).lower()
+                if f"{prefix}{kebab}" not in ctxt:
+                    errors.append(
+                        f"[Check L] docs/manual/03-cli-reference.md 缺少子命令 '{prefix}{kebab}'"
+                    )
+
     return errors
 
 
