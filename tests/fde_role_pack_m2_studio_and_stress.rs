@@ -423,27 +423,44 @@ fn web_api_auth_guard_and_xss_safe_acceptance_reports() {
 fn cli_role_list_switch_report_roundtrip() {
     let bin = env!("CARGO_BIN_EXE_agent-body");
     let home = tempfile::tempdir().expect("tempdir home");
+    let data_dir = home.path().join("data");
+    fs::create_dir_all(&data_dir).expect("mkdir data");
     let cfg_path = home.path().join("config.toml");
-    let db_path = home.path().join("cli_roles.db");
+    let db_path = data_dir.join("cli_roles.db");
     fs::write(
         &cfg_path,
         format!(
-            "[storage]\nbackend = \"sqlite\"\ndb_path = \"{}\"\n",
-            db_path.display()
+            "data_dir = \"{}\"\ndb_path = \"{}\"\n[storage]\nbackend = \"sqlite\"\n",
+            data_dir.to_string_lossy().replace('\\', "/"),
+            db_path.to_string_lossy().replace('\\', "/")
         ),
     )
     .expect("write config");
+    drop(SqliteStorageProvider::open(&db_path).expect("seed isolated cli_roles.db"));
 
     let run = |args: &[&str]| {
         let mut full = vec!["--config", cfg_path.to_str().expect("cfg")];
         full.extend_from_slice(args);
-        let out = Command::new(bin).args(&full).output().expect("exec cli");
+        let out = Command::new(bin)
+            .env("HOME", home.path())
+            .env_remove("AGENT_BODY_HOME")
+            .env_remove("AGENT_BODY_CONFIG")
+            .args(&full)
+            .output()
+            .expect("exec cli");
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success(),
             "CLI failed {:?}\nstdout: {}\nstderr: {}",
             args,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            stderr
+        );
+        assert!(
+            !stderr.contains("[config][WARN]"),
+            "unexpected config warning for {:?}: {}",
+            args,
+            stderr
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };

@@ -758,8 +758,7 @@ fn pg_tx_live_multi_tenant_adapter_cli_mcp_and_mirror_isolation() {
     let cfg_path = tmp.path().join("config.toml");
     let db_path = tmp.path().join("agent-body.db");
     let cfg_toml = format!(
-        "[storage]\n\
-         db_path = {db_path:?}\n\
+        "db_path = {db_path:?}\n\
          \n\
          [memory]\n\
          provider = \"pg_tx\"\n\
@@ -774,6 +773,8 @@ fn pg_tx_live_multi_tenant_adapter_cli_mcp_and_mirror_isolation() {
     let run_cli = |cfg: &std::path::Path, args: &[&str]| {
         Command::new(bin)
             .env_remove("AGENT_BODY_MEMORY_PG_URL")
+            .env_remove("AGENT_BODY_HOME")
+            .env_remove("AGENT_BODY_CONFIG")
             .env("HOME", tmp.path())
             .args(["--config", cfg.to_str().expect("utf8 cfg")])
             .args(args)
@@ -948,8 +949,7 @@ fn pg_tx_live_multi_tenant_adapter_cli_mcp_and_mirror_isolation() {
     let bad_cfg_path = tmp.path().join("bad_config.toml");
     let bad_db_path = tmp.path().join("bad.db");
     let bad_toml = format!(
-        "[storage]\n\
-         db_path = {db_path:?}\n\
+        "db_path = {db_path:?}\n\
          \n\
          [memory]\n\
          provider = \"pg_tx\"\n\
@@ -959,6 +959,7 @@ fn pg_tx_live_multi_tenant_adapter_cli_mcp_and_mirror_isolation() {
         db_path = bad_db_path.display().to_string(),
     );
     std::fs::write(&bad_cfg_path, bad_toml).expect("write bad_config.toml");
+    drop(Storage::open(&bad_db_path).expect("seed bad.db"));
     let fail_closed = run_cli(
         &bad_cfg_path,
         &[
