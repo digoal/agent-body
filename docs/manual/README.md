@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册 (User Manual)
 
-> **版本**: v1.5.1 (Rust Edition · Phase 64~100 + M0–M4 终局闭环 + RFC 24 脑体神经总线 / MCP Gateway / Opt-In Shell Shim + RFC 27/28/30 Wave 3~5 企业级数字员工治理)  
+> **版本**: v1.6.0 (Rust Edition · Phase 64~100 + M0–M4 终局闭环 + RFC 24 脑体神经总线 / MCP Gateway / Opt-In Shell Shim + RFC 27/28/30 Wave 3~5 企业级数字员工治理)  
 > **编写标准**: 遵循项目内置技能 [`skills/agent-body-doc-writer/SKILL.md`](../../skills/agent-body-doc-writer/SKILL.md)  
 > **更新时间**: 2026-12-29
 

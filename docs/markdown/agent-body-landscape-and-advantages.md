@@ -2,7 +2,7 @@
 
 > **作者**：digoal德哥  
 > **适用读者**：技术 VP / 首席架构师 / 开源贡献者 / 企业 AI 落地负责人（FDE）  
-> **项目地址**：[`https://github.com/digoal/agent-body`](https://github.com/digoal/agent-body) · **当前版本**：`v1.5.1`（`2026-12`）  
+> **项目地址**：[`https://github.com/digoal/agent-body`](https://github.com/digoal/agent-body) · **当前版本**：`v1.6.0`（`2026-12`）  
 > **前置阅读**：[为什么 AI Agent 需要「脑体分离」的本体底座](why-agent-needs-agent-body.md) · [三象限护城河与商业激励推演](../idea_doc/05-strategic-moat-and-vendor-incentives.md) · [竞品实跑基准规格书](../design_doc/12-competitor-benchmark-spec.md)
 
 ---
@@ -56,9 +56,9 @@
 
 ## 硬实力正面对决：12 维客观对比大表
 
-为了避免“王婆卖瓜”，以下对比严格守住两条红线：**① 竞品侧只写开源仓库可核验的架构事实、主语言与协议，不编造任何竞品跑分数字；② Agent Body 侧所有数字均来自 `v1.5.1` 仓内实测报告与自动化门禁。**
+为了避免“王婆卖瓜”，以下对比严格守住两条红线：**① 竞品侧只写开源仓库可核验的架构事实、主语言与协议，不编造任何竞品跑分数字；② Agent Body 侧所有数字均来自 `v1.6.0` 仓内实测报告与自动化门禁。**
 
-| 对比维度 | **Agent Body (`v1.5.1`)** | Mem0 / LangMem | Letta (MemGPT) | Zep / Graphiti | Cognee / OpenViking | ToolHive / Docker MCP | NeMo Guardrails / E2B |
+| 对比维度 | **Agent Body (`v1.6.0`)** | Mem0 / LangMem | Letta (MemGPT) | Zep / Graphiti | Cognee / OpenViking | ToolHive / Docker MCP | NeMo Guardrails / E2B |
 |---|---|---|---|---|---|---|---|
 | **主语言与交付形态** | **Rust 单二进制**（旗舰版内嵌 Web UI；精简发行版 3.9–6.7 MB） | Python / TS SDK & API 服务 | Python / TS 有状态守护运行时 | Go / Python / TS 服务 + 图库 | Cognee: Python；OpenViking: Python / Rust / C++ | Go（CLI / K8s Operator / 容器插件） | NeMo: Python SDK；E2B: TS/Python SDK + Go 底座 |
 | **外部基础设施依赖** | **0 外部依赖**（SQLite FTS5 内嵌；PG / DuckDB / SeekDB 可按需外挂） | 向量库 / Qdrant / PG (`pgvector`) 等 | PostgreSQL (`pgvector`) + 运行时 | 专用图库（Neo4j / FalkorDB） | 图库/向量库或导入 `viking://` 虚拟目录 | 容器运行时（Docker / K8s） | E2B 依赖云端/自建 MicroVM 集群 |

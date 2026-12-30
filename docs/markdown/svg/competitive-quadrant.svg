@@ -3,7 +3,7 @@
 
   <!-- Header -->
   <text x="36" y="36" fill="#1B2B33" font-size="18" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent 基础设施赛道定位与竞品四象限图（作用平面 × 工程确定性）</text>
-  <text x="36" y="57" fill="#46585F" font-size="11.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">视角：不拿「对话记忆库」当「宿主机物理身体」· 区分直接竞争、局部重叠与天然互补组合（v1.5.1 · 2026-12）</text>
+  <text x="36" y="57" fill="#46585F" font-size="11.5" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">视角：不拿「对话记忆库」当「宿主机物理身体」· 区分直接竞争、局部重叠与天然互补组合（v1.6.0 · 2026-12）</text>
   <line x1="36" y1="70" x2="1084" y2="70" stroke="#D9D5CB" stroke-width="1"/>
 
   <!-- Plot Quadrants (x: 110..1070, y: 96..536, center: 590, 316) -->

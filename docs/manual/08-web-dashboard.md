@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.5.1 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
+> 版本: v1.6.0 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 12 大顶层视图（16 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---

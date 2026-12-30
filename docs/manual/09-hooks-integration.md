@@ -1,6 +1,6 @@
 # docs/manual/09-hooks-integration.md — Agent Body HOOK 机制与自动化接入指南
 
-> **版本**: v1.5.1 (Phase 14 ~ 100 + M0–M4 + RFC 24/28/29 脑体神经总线 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge` + `mcp --gateway` + opt-in `shim`)  
+> **版本**: v1.6.0 (Phase 14 ~ 100 + M0–M4 + RFC 24/28/29 脑体神经总线 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge` + `mcp --gateway` + opt-in `shim`)  
 > **适用对象**: 所有接入 Agent Body 的智能体框架、定时脚本与宿主运维体系
 
 ---

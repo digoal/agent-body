@@ -1,6 +1,6 @@
 # Agent Body 演进进度总表 (Progress Tracker)
 
-> **当前版本**：`v1.5.1` | **演进策略**：Phase 1~51 历史规划与进度明细已归档至 [docs/src_doc/archive/](archive/)，本表聚焦主线里程碑、Phase 52~100、M0–M4 终局闭环、RFC 24 脑体神经总线及 Wave 3/4/5 数字员工治理交付台账与断点恢复入口。
+> **当前版本**：`v1.6.0` | **演进策略**：Phase 1~51 历史规划与进度明细已归档至 [docs/src_doc/archive/](archive/)，本表聚焦主线里程碑、Phase 52~100、M0–M4 终局闭环、RFC 24 脑体神经总线及 Wave 3/4/5 数字员工治理交付台账与断点恢复入口。
 
 ---
 

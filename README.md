@@ -3,7 +3,7 @@
 > **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计、可验收的物理身体。**  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh——让 AI 安全接入企业业务流程（工单 / CMDB / CI-CD / 数据库 / 研发运维），把对话模型变成**可上岗、可交接、可撤回、可追责、可验收**的 Agent 数字员工。
 
-[![Version](https://img.shields.io/badge/Version-v1.5.1-245A6B.svg)](docs/releases/v1.5.1.md)
+[![Version](https://img.shields.io/badge/Version-v1.6.0-245A6B.svg)](docs/releases/v1.6.0.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-1574_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-47%2F47-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
@@ -65,7 +65,7 @@
 | **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、并发锁/`task_claim` 续期与委派、幂等去重/载荷绑定审批与审批队列/Saga 补偿/时序与变更冻结窗口/工单回执/故障分类、双域审计与 22 特征 ROI 记分卡 |
 | **企业主数据与日志中心** | 企业既有 **OLTP 数据库 / SIEM** | `contrib/` 仅提供按需冻结参考桥接（如 `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket`），不取代企业 SIEM 或 OLTP |
 
-> 注：以上机制均已在 `v1.5.1` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
+> 注：以上机制均已在 `v1.6.0` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
 
 ---
 
@@ -76,12 +76,12 @@
 ### 第 1 步：一键安装
 
 ```bash
-# 方式 A：下载签名 Release（`v1.5.1` 预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+# 方式 A：下载签名 Release（`v1.6.0` 预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
 # 注：默认会隐式执行 `agent-body init --profile core` 并创建 `~/.agent-body/`（仅装二进制加 `-s -- --no-init`；国内加速可在 sh 前传 `AGENT_BODY_MIRROR=https://gh-proxy.com/`）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 方式 B：从源码编译安装旗舰版（`v1.5.1`，含 Batch 1~3 安全/检索/矛盾/契约加固、RFC 28 四领域 MCP 拆分、`mcp --gateway`、`[[gateway.secret_bindings]]`、`shim`、SQLite `fact_key` 写穿演进与语义蒸馏自适应 / 三客户端回放基准；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
+# 方式 B：从源码编译安装旗舰版（`v1.6.0`，含 Batch 1~3 安全/检索/矛盾/契约加固、RFC 28 四领域 MCP 拆分、`mcp --gateway`、`[[gateway.secret_bindings]]`、`shim`、SQLite `fact_key` 写穿演进与语义蒸馏自适应 / 三客户端回放基准；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
 make build && make install
 ```
 
@@ -198,7 +198,7 @@ flowchart LR
 
 ![Agent 基础设施赛道定位与竞品四象限图](docs/markdown/svg/competitive-quadrant.svg)
 
-| 对比维度 | **Agent Body (`v1.5.1`)** | 记忆/上下文引擎（Mem0 / Letta / Zep / Cognee / OpenViking） | MCP 网关平台（ToolHive / Docker MCP） | 语义护栏 / 云沙箱（NeMo Guardrails / E2B） | 原生助手记忆 / 本地 VFS（IDE 内置 / Beads / AgentFS） |
+| 对比维度 | **Agent Body (`v1.6.0`)** | 记忆/上下文引擎（Mem0 / Letta / Zep / Cognee / OpenViking） | MCP 网关平台（ToolHive / Docker MCP） | 语义护栏 / 云沙箱（NeMo Guardrails / E2B） | 原生助手记忆 / 本地 VFS（IDE 内置 / Beads / AgentFS） |
 |---|---|---|---|---|---|
 | **交付与依赖** | **Rust 单二进制 · 0 外部依赖**（SQLite FTS5 内嵌；可选 PG / DuckDB / SeekDB） | Python/TS/Go；通常需向量库、PG 或图库（Neo4j / FalkorDB） | Go；依赖容器运行时（Docker / K8s） | Python SDK 或云端 MicroVM 集群 | 贴身零配置或 SQLite VFS |
 | **物理感官与并发** | **原生 `/proc` · 端口防撞 · WFG 死锁 · 零 eBPF 写穿屏障 · CAS 零脑裂** | 无（面向对话与文档认知层） | 无 | 无 | 弱（AgentFS 侧重文件审计） |
@@ -251,12 +251,12 @@ flowchart LR
 
 ---
 
-## 实证指标与质量门禁（`v1.5.1` 基线）
+## 实证指标与质量门禁（`v1.6.0` 基线）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
 | **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `89` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1574 项全工作区自动化测试基线**（`49` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **测试与门禁** | **1574 项全工作区自动化测试基线**（`50` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **12 视图 / 16 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
@@ -270,8 +270,9 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 ---
 
-## 版本演进亮点（`v1.2 → v1.3 → v1.4 → v1.5`）
+## 版本演进亮点（`v1.2 → v1.3 → v1.4 → v1.5 → v1.6`）
 
+- **`v1.6.0`（RFC 30–36）— Wave 5、SeekDB/PG-TX 多租户加固、FDE 岗位包、数字员工运营与零 Token Issue 飞轮**：① 交付 **`contrib/mem_seekdb`**、PG-TX `FORCE RLS` 多租户加固与 **`docs/best_practices/` 01–09**；② 交付 **RFC 31 M1–M3 FDE 岗位包控制面**（`body role *`、WebUI Onboarding Studio / Gaps Flywheel、`--sanitize [--alias-map]` Fail-Closed 导出）与 **RFC 32–35 数字员工全栈**（DEID/OKR/KPI/360/影子实习租约及第 13 个周边扩展 **`contrib/workforce_hr_adapter`**）；③ 交付 **RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮**（`body issue-candidates` / `body issue-draft`、`ab-fp:<12hex>`、L0/L1/L2 Fail-Closed 隐私校验与 `skills/agent-body-issue-reporter/`，50 套集成套件）；④ 完成全栈审计 P0–P2 加固及 **macOS CI** FSEvents 规范化与导出目录符号链接祖先重叠校验修复。详见 [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)。
 - **`v1.5.1` Wave 5（RFC 30）— 企业级执行治理与反虚胖止血**：在 **0 新表（`33`）/ 0 新顶层模块（`27`）/ 0 新 SPI（`66+13`）/ 0 新顶层 MCP（`47`，`core=10` / `7` actions / `3,589 B < 4 KiB` 冻结）/ 0 新顶层 CLI（`34`）** 约束下，完成：① Layer 0 止血校准（`aopcc_recovery`、`budget_guard`、`failure_taxonomy` 与 `work_receipt` 会话作用域、RFC 2104 `hmac_sha256`、`work_receipt_auto_on_close`）；② 新增 4 项 `FEATURE_CATALOG` 特征（`18 → 22`：`#19 temporal_policy_guard`、`#20 change_window_guard`、`#21 saga_lifecycle`、`#22 delegation_contract`）；③ RFC 28 领域工具扩充且每项紧凑 JSON `<= 4,014 B`（`body_handoff` `11a` / `2,844 B`、`body_governance` `dev=24a / ops=28a` / `3,612 B · 3,950 B`、`body_fact_write` `11a` / `3,929 B · 4,014 B`、`body_ops_state` `dev=22a / ops=39a` / `2,682 B · 3,853 B`）；④ 新增 8 个 `BodyCommands`（`approval-request`、`approval-pending`、`approval-decide`、`saga-list`、`saga-compensate`、`task-renew`、`task-delegate`、`change-window-status`）与 Web API（`GET /api/v1/body/{approvals/pending,sagas,change-window,delegations}`、`POST /api/v1/body/approvals/{request,decide}`）。详见 [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)。
 - **`v1.5.1` 数字员工全栈审计加固补丁（Batch 1~3）**：① 安全与契约红线——`hooks bridge pre_tool` 对齐外发凭据拦截、`body_fact_write` 补齐 `label`/`name`/`description`/`fencing_token`（纯 Schema `<= 4,014 B` / wire `<= 4,035 B`）、`daemon` 全量 JSONL 日志、共享中文 Prompt Injection 规则、`body receipt --verify*` 篡改非零退出；② 检索/矛盾/污点/配置收敛——`fact` `"automation"` 路由收紧、CaMeL 持久化敏感路径覆盖 CI workflows / LaunchAgents / 客户端 hook 配置、`AGENT_BODY_HOME` 数据目录回退、`full` 档位 `body_state` 标记 `defer_loading: true`（`9 eager + 38 deferred`）、矛盾检测正向/复合禁止与反误报环境/主从角色护栏、离线 `--hybrid=false` Damerau 拼写容错、`pg_tx` SQLite 降级 `include_history`/`fact_key`/`L3_SQLITE_FALLBACK` 与 `links audit` 0 边诚实 `no_edges`；③ `evolution_manifest.py` 动态拦截过时工具数/Parity/档位计数并清零全仓文档漂移。详见 [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md)。
 - **`v1.5.0` RFC 28 Phase 2 — `body_state` 4 领域内聚拆分与兼容转发层**：将 `body_state` 的 81 个 action 按职责互斥拆分为 `body_handoff`（9a）、`body_governance`（22a）、`body_fact_write`（11a）与 `body_ops_state`（39a）4 个高内聚领域 MCP 工具（`dev=21` / `ops=23` / `full=47`，每领域紧凑 JSON 均 `<= 3,966 B`），冻结 `core` 档位（10 工具 / `3,589 B < 4 KiB`）；保留 `body_state` 非破坏 Thin Facade 并仅在标准 MCP `result._meta.deprecated` 注入迁移提示（不篡改 `content[0].text`），PDP 与 `parity_api` 47/47 完全对齐。详见 [docs/releases/v1.5.0.md](docs/releases/v1.5.0.md) 与 [28-body-state-schema-slimming-rfc.md](docs/design_doc/28-body-state-schema-slimming-rfc.md)。
@@ -343,7 +344,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（含 [赛道定位与竞品全景](docs/markdown/agent-body-landscape-and-advantages.md) · [脑体分离长文](docs/markdown/why-agent-needs-agent-body.md) · `docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.5.1`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.6.0`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
