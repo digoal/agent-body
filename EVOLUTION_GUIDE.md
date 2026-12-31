@@ -141,7 +141,7 @@ flowchart LR
 | `src/ecosystem/` | `McpConfigScanner`, `SkillCatalogScanner`, `ContextBudgetRouter` | MCP/SKILL 目录、外部服务通讯录与 Token 防爆路由 |
 | `src/env/` | `EnvCollector`, `PortChecker`, `HostGarbageCollector` | `/proc` 任务采集（脱敏+去噪）、端口防撞与白名单 `dry-run` GC |
 | `src/fact/` | `FactFacade`, `CapabilityEngine`, `ProcessNetTopology`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeGraphBuilder`, `KnowHowExtractor` | 宿主机客观事实图谱（工具/端口/Systemd/Cron/资料编目、`L1~L3` 属性图与 Know-How 知识网络） |
-| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine`, `FEATURE_CATALOG`, `FeatureScorecard`, `SlowDriftAlert` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针、`v2_endgame` 终局罗盘与 22 项反纸上谈兵特征记分卡（`feature_scorecard{,_rules,_wave4,_wave5}.rs`） |
+| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine`, `FEATURE_CATALOG`, `FeatureScorecard`, `SlowDriftAlert` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针、`v2_endgame` 终局罗盘与 24 项反纸上谈兵特征记分卡（`feature_scorecard{,_rules,_wave4,_wave5}.rs`） |
 | `src/hooks/` | `EventBus`, `HookDispatcher`, `ClientHookGenerator`, `HookPipelineEngine`, `OptimisticFailureDiagnoser`, `TokenGuardEngine`, `LoopBreaker`, `VerifyGate`, `BudgetGuard` | 事件总线、POSIX 转义防注入、客户端生成（含 `token_optimizer.py`+`.ripgreprc`）、PreToolUse Token 守卫、`<2ms` 碰壁处方自愈及 Wave 3 护栏（`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `undo_checkpoint` / `preflight_edit` / `session_taint`） |
 | `src/links/` | `LinksEngine`, `ImpactAnalyzer`, `LinkAuditor`, `LinkRepairer`, `CodeGraphBridge` | 宏观依赖拓扑、加权 3 跳爆炸半径、假阳性免疫与 CodeGraph 桥接 |
 | `src/memory/` | `MemoryManager`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `MemoryFactory`, `MemoryIntakeFilter` | FTS5+CJK+Ollama RRF 混合检索、PG 事务级海马体 (`pg_tx` 透明降级)、SPI 与 Mem0/Letta/PowerContext 适配 |
@@ -154,7 +154,7 @@ flowchart LR
 | `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `VitalsStatsStore`, `SessionChangesStore`, `AssetSegmentStore`, `ArtifactRegistryStore`, `FactEdgeLookupStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 66 方法核心 SPI + 13 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
 | `src/tui/` | `TuiDashboard` | 终端单屏实时看板 |
 | `src/watcher/` | `FileWatcher`, `ChangeHandler` | `inotify` 剪枝监听、300ms 防抖与 60s 审计防洪同步 |
-| `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 14 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |
+| `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 12 顶层视图 / 16 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |
 
 ### 4.2 微内核、周边插件与精简发行版坐标（`kernel/` · `contrib/` · `distributions/`）
 
@@ -291,7 +291,7 @@ make citizen-impact
 # 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1511 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
-# 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E
+# 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 12 顶层视图 / 16 大工作台 + 老库迁移 E2E
 make verify-webui
 
 # 3. 改动 presentation/ 或演说脚本时必跑：Playwright 17 份演说视觉与交互全检

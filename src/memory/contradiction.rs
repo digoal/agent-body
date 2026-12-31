@@ -261,7 +261,12 @@ fn detect_polarity_conflict(
         }
     };
     if pol_a.sign == pol_b.sign {
-        return None;
+        return super::contradiction_clause::detect_clause_pair_conflict(
+            a,
+            b,
+            shared_strong,
+            shared_bigrams,
+        );
     }
 
     // Clause-level grounding guard: when either statement spans multiple clauses,
@@ -327,8 +332,13 @@ pub(super) fn extract_polarity(text: &str) -> Option<PolarityHit> {
         ("严禁", PolaritySign::Negative),
         ("禁止", PolaritySign::Negative),
         ("禁用", PolaritySign::Negative),
+        ("绝不", PolaritySign::Negative),
+        ("决不", PolaritySign::Negative),
         ("不要使用", PolaritySign::Negative),
         ("必须使用", PolaritySign::Positive),
+        ("全面迁移到", PolaritySign::Positive),
+        ("仍为主库", PolaritySign::Positive),
+        ("继续使用", PolaritySign::Positive),
         ("不得", PolaritySign::Negative),
         ("不要", PolaritySign::Negative),
         ("不能", PolaritySign::Negative),
@@ -1169,5 +1179,15 @@ mod tests {
                 "false positive on pair: {a} <> {b}"
             );
         }
+    }
+
+    #[test]
+    fn detects_same_top_level_polarity_mixed_clause_migration_conflict() {
+        let a = "全面迁移到 MySQL 8.0，禁用 PostgreSQL";
+        let b = "PostgreSQL 仍为主库，绝不切换到 MySQL 8.0";
+        assert!(
+            detect_contradiction_match(a, b).is_some(),
+            "conflicting MySQL/PostgreSQL migration clauses must be detected"
+        );
     }
 }

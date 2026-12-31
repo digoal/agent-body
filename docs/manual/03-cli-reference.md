@@ -712,9 +712,9 @@ agent-body [OPTIONS] <COMMAND>
   - `perf-reports [--json]`: 列出已保存的历史性能体检差分报告清单。
   - `perf-tune [--json]`: 在 `L1_AUTONOMIC` 包络内执行一键性能与内存自优化（`PRAGMA optimize` + `wal_checkpoint` + `shrink_memory` + `malloc_trim(0)`）。
   - `metrics [--format prometheus|json] [--json]`: 导出与 Web `GET /metrics` 同源的 OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件、RSS/FD/WAL 与 24h 审计汇总）。
-  - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
+  - `perf-delete [--kind auto|snapshot|report] --id <ID> [--json]`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
   - `runtime-mode [--set <body_only|bypass|shadow_ab>] [--mcp-profile <core|dev|ops|full>] [--shadow-primary <live|body>] [--json]`: 查看或切换三态运行模式与 MCP 减税档位（不带 `--set` 时展示当前生效状态）。
-  - `ab-compare <QUERY> [--limit 10] [--window 7d]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
+  - `ab-compare <QUERY> [--limit 10] [--scope <DIR>] [--no-hybrid] [--no-fuzzy] [--no-fuzzy-index] [--graph-hops 1] [--auto-heal] [--json]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
   - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率、自愈统计，并按 `kind` / `query_shape` / `scope_scale` / `latency_regime` 分层执行 Simpson 混杂反转检测（阻断误判 `NET_POSITIVE`）。
   - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
   - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
@@ -736,13 +736,17 @@ agent-body [OPTIONS] <COMMAND>
   - `task-release <TASK_ID> --agent-id <ID> [--fencing-token 1] [--json]`: 释放指定任务的 Fencing Token 租约（校验 `agent-id` 与令牌匹配）。
   - `task-list [--json]`: 列出当前活跃的任务认领状态与 Fencing Token。
   - `task-renew <TASK_ID> --agent-id <ID> [--fencing-token 1] [--ttl-secs 300] [--json]`: **Wave 5 (RFC 30)** 续期活跃任务租约，避免长任务执行中被误抢占。
-  - `task-delegate <TASK_ID> --from-agent <ID> --to-agent <ID> [--scope <SCOPE>] [--ttl-secs 300] [--json]`: **Wave 5 (RFC 30)** 在授权范围内将任务委派给下游 Agent（写入 `delegation_contract` 审计）。
-  - `approval-request --action <ACTION> --target <TARGET> [--agent-id <ID>] [--ticket-ref <REF>] [--payload-sha256 <HASH>] [--risk-summary <TEXT>] [--json]`: **Wave 5 (RFC 30)** 向企业人机审批队列发起待审批请求。
-  - `approval-pending [--limit 20] [--json]`: **Wave 5 (RFC 30)** 列出当前待人工裁决的审批请求队列。
-  - `approval-decide <APPROVAL_ID> --decision approve|reject [--decided-by <USER>] [--note <TEXT>] [--json]`: **Wave 5 (RFC 30)** 对待审批请求执行同意或拒绝裁决。
-  - `saga-list [--session-id <ID>] [--limit 20] [--json]`: **Wave 5 (RFC 30)** 查看 R2/R3 Saga 补偿计划与执行状态台账。
-  - `saga-compensate <SAGA_ID> [--apply] [--json]`: **Wave 5 (RFC 30)** 预览或执行指定 Saga 的确定性补偿动作。
-  - `change-window-status [--json]`: **Wave 5 (RFC 30)** 查询当前是否命中 `runtime.change_freeze_windows` 变更冻结窗口及生效策略。
+  - `task-delegate --parent-agent <ID> --child-agent <ID> [--parent-contract-id <ID>] [--tool <TOOL>...] [--path <PATH>...] [--acceptance-criteria <TEXT>] [--ttl-secs 300] [--json]`: **Wave 5 (RFC 30)** 在授权范围内将任务委派给下游 Agent（写入 `delegation_contract` 审计）。
+  - `approval-request --action <ACTION> [--target <TARGET>] [--requested-by <ID>] [--reason <TEXT>] [--payload-sha256 <HASH>] [--ttl-secs 300] [--json]`: **Wave 5 (RFC 30)** 向企业人机审批队列发起待审批请求。
+  - `approval-pending [--json]`: **Wave 5 (RFC 30)** 列出当前待人工裁决的审批请求队列。
+  - `approval-decide --request-id <ID> --decision approved|rejected|revoked --decided-by <USER> [--note <TEXT>] [--json]`: **Wave 5 (RFC 30)** 对待审批请求执行同意、拒绝或撤回裁决。
+  - `saga-list [--session-id <ID>] [--json]`: **Wave 5 (RFC 30)** 查看 R2/R3 Saga 补偿计划与执行状态台账。
+  - `saga-compensate --saga-id <ID> [--client <CLIENT>] [--json]`: **Wave 5 (RFC 30)** 按 LIFO 逆序执行指定 Saga 的确定性补偿动作。
+  - `change-window-status [--window <RULE>...] [--json]`: **Wave 5 (RFC 30)** 查询当前是否命中 `runtime.change_freeze_windows` 变更冻结窗口及生效策略。
+  - `session <resources|register-resource|reclaim>`: 会话级临时资源账本查询、登记与分级回收（详见 §2.29）。
+  - `branches [--restore <BRANCH_ID> --confirm] [--gc] [--branch-dir <DIR>] [--json]`: 查看、预览/回滚或回收 CoW 本地状态分支快照。
+  - `role <init|ingest|exam|promote|recall|list|switch|report|gaps|export|revoke-blueprint>`: FDE 岗位包与数字员工上岗控制面（详见 §2.29）。
+  - `emp <init|list|show|bind-brain|switch-role|lifecycle|bind-alias|okr-set|okr-checkin|kpi|report|risks|fleet|hitl-propose|sweep|calibration|shadow-*|lease-*|delegation-rollup|review-*>`: 数字员工身份档案、OKR/KPI 考核与日报/周报控制面（详见 §2.29）。
 - **调用示例**:
   ```bash
   agent-body body manifest
@@ -750,17 +754,23 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body envelope --action write_file --target /etc/shadow
   agent-body body handoff --from-brain antigravity --goal "完成 PG WAL 调优验证" --next-step "跑 pgbench 对比"
   agent-body body resume --by-brain claude-code
+  agent-body body heal --json
+  agent-body body peers --json
   agent-body body runtime-mode
   agent-body body runtime-mode --set shadow_ab --mcp-profile dev
   agent-body body ab-compare "MultimodalExtractor" --limit 10
   agent-body body ab-report --window 7d
   agent-body body perf-snapshot --label golden-v1 --set-baseline
+  agent-body body perf-snapshots --json
+  agent-body body perf-reports --json
   agent-body body perf-report --vs-baseline true
+  agent-body body perf-delete --kind snapshot --id <SNAP_ID> --json
   agent-body body perf-tune
   agent-body body metrics --format prometheus
   agent-body body sessions --ttl-secs 60
   agent-body body tool-stats --window-secs 3600 --sort-by p95
   agent-body body dashboard --ttl-secs 60 --top-n 5
+  agent-body body branches [--restore <branch_id> --confirm]
   agent-body body evolution --window 7d --history 10
   agent-body body evolution --window 7d --snapshot --json
   agent-body body evolution --window 7d --features
@@ -775,8 +785,16 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body taint-status
   agent-body body taint-clear <SESSION_ID>
   agent-body body task-claim task-001 --agent-id agy-1 --fencing-token 1
+  agent-body body task-renew task-001 --agent-id agy-1 --fencing-token 1 --ttl-secs 300 --json
+  agent-body body task-delegate --parent-agent agy-1 --child-agent agy-2 --tool body_fact_query --ttl-secs 300 --json
   agent-body body task-list
   agent-body body task-release task-001 --agent-id agy-1 --fencing-token 1
+  agent-body body approval-request --action env_gc --target /tmp/demo --requested-by agy-1 --reason "清理过期目录" --json
+  agent-body body approval-pending --json
+  agent-body body approval-decide --request-id <APR_ID> --decision approved --decided-by ops-lead --json
+  agent-body body saga-list --json
+  agent-body body saga-compensate --saga-id <SAGA_ID> --client cli --json
+  agent-body body change-window-status --json
   agent-body body approve --action env_gc --target /tmp/demo --ticket-ref INC-42 --bound-agent agy-1 --payload-sha256 <sha256> --risk-summary "清理过期测试目录"
   agent-body body receipt --session-id s-100 --ticket-ref INC-42 --agent-id agy-1 --file README.md --json
   agent-body body receipt --verify <RECEIPT_ID> --json

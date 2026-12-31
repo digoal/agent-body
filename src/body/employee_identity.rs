@@ -535,7 +535,7 @@ pub fn register_employee(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_uppercase())
-        .unwrap_or_else(|| "L1_AUTONOMIC".to_string());
+        .unwrap_or_else(|| "L2_SUPERVISED".to_string());
 
     let now = Utc::now().to_rfc3339();
     let ed25519_pubkey_hex = derive_ephemeral_ed25519_pubkey_hex(&deid);

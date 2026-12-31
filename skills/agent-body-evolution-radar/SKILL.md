@@ -10,10 +10,10 @@ description: 基于 agent-body 仓库真实演化锚点（FEATURE_CATALOG、Prod
 
 | 锚点 | 路径 / 接口 | 用途 |
 |---|---|---|
-| **特性 KPI 合约目录** | `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`） | 登记 Wave 1~5 全部 **22 项**核心特性（含 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`、`temporal_policy_guard`、`change_window_guard`、`saga_lifecycle`、`delegation_contract`）及其 `primary_kpi`、`counter_metric`、基线与 `min_sample_size` |
+| **特性 KPI 合约目录** | `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`） | 登记 Wave 1~5 全部 **24 项**核心特性（含 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`、`temporal_policy_guard`、`change_window_guard`、`saga_lifecycle`、`delegation_contract`）及其 `primary_kpi`、`counter_metric`、基线与 `min_sample_size` |
 | **记分卡裁决规则** | `src/feedback/feature_scorecard_rules.rs` + `feature_scorecard_wave4.rs` | Rule #16 **6 态裁决枚举**（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）与慢漂移检测；RFC 27 `Proven -> gene-crystallize` 零编译基因结晶闭环 |
 | **产品演进引擎** | `ProductEvolutionEngine`（`src/feedback/`） | 聚合终局罗盘 v2（`B1~B4` / `C1~C4` / `A1` / `R1` + `G1~G3` 护栏）、Feature Scorecard 与 `failure_taxonomy_summary` |
-| **CLI 巡检入口** | `agent-body body evolution --window 7d --features [--json]` | 一键查看终局断言 + 22 项特性记分卡、失败分类汇总与慢漂移告警 |
+| **CLI 巡检入口** | `agent-body body evolution --window 7d --features [--json]` | 一键查看终局断言 + 24 项特性记分卡、失败分类汇总与慢漂移告警 |
 | **MCP / Web 同源入口** | `body_ops_state(action="feature_scorecard")`（RFC 28 领域拆分工具；兼容 `body_state`）、`GET /api/v1/body/feature-scorecard?window=7d&history=10` | 多端对等读取同一套裁决结果与 `failure_taxonomy_summary` |
 | **Prometheus 指标** | `agent_body_feature_verdict_count{verdict="<key>"}`、`agent_body_evolution_slow_drift_alerts` | 持续监控裁决分布与慢漂移告警计数（`src/body/perf/metrics_export.rs`） |
 | **自动化覆盖门禁** | `python3 scripts/citizen_sync.py --audit`（`CC-9_feature_scorecard_coverage`） | 校验 `FEATURE_CATALOG` 非空、无重复、覆盖全部 18 项核心 ID、指标齐全且非测试 `src/` 存在遥测发射点 |

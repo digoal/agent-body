@@ -255,7 +255,7 @@ impl McpServer {
                                     serde_json::json!({
                                         "deprecated": true,
                                         "replacement_tool": replacement,
-                                        "removal_target": "v1.6.0",
+                                        "removal_target": "v1.7.0",
                                         "message": format!(
                                             "Tool 'body_state' is deprecated in v1.5.0 for action '{}'; use '{}' instead.",
                                             action, replacement
@@ -2339,7 +2339,7 @@ mod tests {
             assert_eq!(dep_val["result"]["isError"], false);
             assert_eq!(dep_val["result"]["_meta"]["deprecated"], true);
             assert_eq!(dep_val["result"]["_meta"]["replacement_tool"], "body_ops_state");
-            assert_eq!(dep_val["result"]["_meta"]["removal_target"], "v1.6.0");
+            assert_eq!(dep_val["result"]["_meta"]["removal_target"], "v1.7.0");
         }
 
         // 4. Core body_state stays frozen with no deprecation _meta

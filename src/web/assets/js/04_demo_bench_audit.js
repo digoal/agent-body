@@ -247,6 +247,25 @@ function renderDemoSceneWidget(res) {
   `;
 }
 
+function renderOfflineDemoPreview(stage, scenarioId, reasonText) {
+  const sc = (demoScenariosCache || []).find((s) => s.id === scenarioId) || { id: scenarioId, title: scenarioId, tagline: "" };
+  stage.innerHTML = `
+    <div class="demo-header-banner">
+      <div>
+        <h3>🎬 ${esc(sc.title || scenarioId)}</h3>
+        <div class="muted-text" style="margin-top:3px;">${esc(sc.tagline || "离线剧本预览模式")}</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="badge">离线预览（需 Token 实跑）</span>
+        <span class="badge">${esc(scenarioId)}</span>
+      </div>
+    </div>
+    <div class="speaker-card">
+      <strong>🔒 Fail-Closed 保护提示：</strong>${esc(reasonText || "实时调用 POST /api/v1/demo/run 需要鉴权 Token。请在右上角「🔑 Token」填入 ~/.agent-body/config.toml 中的 [web].auth_token 后重跑，或使用 CLI：agent-body demo。")}
+    </div>
+  `;
+}
+
 window.runDemoScenario = async function (scenarioId, idx) {
   if (typeof idx === "number") demoCurrentIdx = idx;
   document.querySelectorAll("#demo-scene-buttons .scene-card-btn").forEach((b) =>
@@ -255,6 +274,10 @@ window.runDemoScenario = async function (scenarioId, idx) {
   const stage = document.getElementById("demo-stage");
   if (!stage) return;
   stage.dataset.loaded = "1";
+  if (typeof getStoredAuthToken === "function" && !getStoredAuthToken().trim()) {
+    renderOfflineDemoPreview(stage, scenarioId);
+    return;
+  }
   stage.innerHTML = `<div class="muted-text">⚡ 正在调用宿主机真实 Rust 引擎执行 ${esc(scenarioId)}...</div>`;
   try {
     const res = await apiPost("/api/v1/demo/run", { scenario_id: scenarioId });
@@ -336,6 +359,10 @@ window.runDemoScenario = async function (scenarioId, idx) {
       </details>
     `;
   } catch (e) {
+    if (e && (e.status === 401 || e.status === 403 || String(e.message || "").includes("Token"))) {
+      renderOfflineDemoPreview(stage, scenarioId, e.message);
+      return;
+    }
     stage.innerHTML = `<div class="empty">路演执行失败: ${esc(e.message)}</div>`;
   }
 };

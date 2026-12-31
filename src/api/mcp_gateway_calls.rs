@@ -597,7 +597,12 @@ impl McpGatewayServer {
         t0: Instant,
     ) {
         let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
-        self.trajectory.record_outcome_with_dry_run_support(inv, is_err, supports_dry_run);
+        let is_schema_or_param_error = matches!(
+            err_code.to_ascii_uppercase().as_str(),
+            "INVALID_PARAMS" | "SCHEMA_INVALID" | "MISSING_ARGS"
+        );
+        self.trajectory
+            .record_outcome_with_dry_run_support(inv, is_err && !is_schema_or_param_error, supports_dry_run);
         if is_err {
             crate::hooks::failure_taxonomy::record_classified_failure_with_storage(&self.storage, &inv.identity.client, &inv.target, Some(err_code), &err_reason);
         }

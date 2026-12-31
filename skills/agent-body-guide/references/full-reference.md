@@ -102,7 +102,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
 | **RFC 28 领域拆分** | `body_handoff` | 跨脑连续性交接、协作锁、任务认领/续租/委托与会话临时资源治理（11 actions） |
-| | `body_governance` | 记忆品质与冲突治理、撤销回滚、编辑预检、污点护栏、防篡改回执与幂等账本（22 actions，`dev` 18） |
+| | `body_governance` | 记忆品质与冲突治理、撤销回滚、编辑预检、污点护栏、防篡改回执与幂等账本（28 actions，`dev` 24） |
 | | `body_fact_write` | 宿主机事实图谱手工录入与维护（11 actions） |
 | | `body_ops_state` | 本体状态与运维中枢：`manifest`/`vitals`/`envelope`/`heal`/运行模式/A-B/性能体检/技能冷库/资产治理/进化观测（39 actions，`dev` 22） |
 | **开工与全景** | `body_brief` | 一键获取宿主机全局上下文、自适应融合简报与 AOPCC 乐观直通租约 (`<=120 tok`)；全档位（含 `core` 档）支持 `include_receipt` 输出脱敏 `RecallReceipt` |
@@ -164,7 +164,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 - **6D 反熵增 (2)**：`anti_entropy_report`、`anti_entropy_repair`
 - **事实手工录入与认识论反馈 (10)**：`fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`
 - **主权总账 (1)**：`sovereign_ledger`
-- **终局罗盘 v2 · 产品自进化可观测性与特性记分卡 (3)**：`evolution_obs`、`evolution_snapshot`、`feature_scorecard`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列 + `FEATURE_CATALOG` 22 项 6 态裁决 + `failure_taxonomy_summary`；仅 Dev/Ops/Full 档开放，不进 `core`）
+- **终局罗盘 v2 · 产品自进化可观测性与特性记分卡 (3)**：`evolution_obs`、`evolution_snapshot`、`feature_scorecard`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列 + `FEATURE_CATALOG` 24 项 6 态裁决 + `failure_taxonomy_summary`；仅 Dev/Ops/Full 档开放，不进 `core`）
 - **Wave 5 企业级执行内核 (RFC 27/29/30，8)**：`task_renew`、`task_delegate`（归属 `body_handoff`）；`approval_request`、`approval_pending`、`approval_decide`、`saga_list`、`saga_compensate`、`change_window_status`（归属 `body_governance`）。其中 `approval_decide` / `saga_compensate` / `task_delegate` 强制归类 `L2_SUPERVISED`。
 - **工作区微快照 / 编辑前哨 / CaMeL 污点观测 / 任务认领 / Wave 4 工单回执与幂等守卫 (12)**：`undo_list`、`undo_rollback`（`L2_SUPERVISED`，默认 `dry_run=true`）、`preflight_edit`、`taint_status`、`taint_clear`、`task_claim`、`task_release`、`task_list`、`work_receipt_generate`、`work_receipt_verify`、`work_receipt_list`、`idempotency_list`（仅 Dev/Ops/Full 档开放，不进 `core`）
 

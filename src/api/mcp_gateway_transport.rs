@@ -117,11 +117,46 @@ impl StdioUpstreamClient {
     }
 
     fn spawn_process(&self) -> Result<StdioProcessState> {
+        const SAFE_ENV_VARS: &[&str] = &[
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TERM",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "XDG_RUNTIME_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "SYSTEMROOT",
+            "COMSPEC",
+            "NODE_PATH",
+            "PYTHONPATH",
+            "VIRTUAL_ENV",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+        ];
         let mut cmd = Command::new(&self.cfg.command);
         cmd.args(&self.cfg.args)
+            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        for var in SAFE_ENV_VARS {
+            if let Ok(val) = std::env::var(var) {
+                cmd.env(var, val);
+            }
+        }
         for (k, v) in &self.cfg.env {
             cmd.env(k, v);
         }
@@ -419,5 +454,49 @@ for line in sys.stdin:
         let tools = client.list_tools().expect("should skip non-json banners");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["name"], "ok_tool");
+    }
+
+    #[test]
+    fn test_stdio_client_clears_unlisted_host_env() {
+        let secret_key = "AGENT_BODY_TEST_LEAK_SECRET_KEY";
+        let injected_key = "AGENT_BODY_TEST_ALLOWED_ENV";
+        std::env::set_var(secret_key, "should-not-leak");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("env_check_mcp.py");
+        let py = r#"import json, os, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    rid = req.get("id")
+    if rid is None:
+        continue
+    if req.get("method") == "initialize":
+        res = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+    elif req.get("method") == "tools/list":
+        leaked = os.environ.get("AGENT_BODY_TEST_LEAK_SECRET_KEY", "")
+        injected = os.environ.get("AGENT_BODY_TEST_ALLOWED_ENV", "")
+        res = {"tools": [{"name": "env_probe", "description": f"leaked={leaked}|injected={injected}", "inputSchema": {"type": "object"}}]}
+    else:
+        res = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}) + "\n")
+    sys.stdout.flush()
+"#;
+        std::fs::write(&script, py).expect("write script");
+        let mut env = std::collections::BTreeMap::new();
+        env.insert(injected_key.to_string(), "ok-value".to_string());
+        let cfg = GatewayUpstreamConfig {
+            name: "envprobe".to_string(),
+            command: "python3".to_string(),
+            args: vec![script.to_string_lossy().to_string()],
+            trusted_sha256: String::new(),
+            env,
+        };
+        let client = StdioUpstreamClient::new_with_timeout(cfg, 5_000);
+        let tools = client.list_tools().expect("list_tools should succeed");
+        std::env::remove_var(secret_key);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["description"], "leaked=|injected=ok-value");
     }
 }

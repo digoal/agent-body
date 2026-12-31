@@ -227,6 +227,22 @@ fn is_safety_prefix_event(event: &KernelEventRecord) -> bool {
 }
 
 fn is_deny_event(event: &KernelEventRecord) -> bool {
+    let is_schema_or_param_error = event
+        .payload
+        .get("error_kind")
+        .and_then(|v| v.as_str())
+        .is_some_and(|k| matches!(k, "schema" | "invalid_params" | "schema_invalid" | "missing_args"))
+        || event
+            .payload
+            .get("error_code")
+            .and_then(|v| v.as_str())
+            .is_some_and(|c| {
+                let u = c.to_ascii_uppercase();
+                u == "INVALID_PARAMS" || u == "SCHEMA_INVALID" || u == "MISSING_ARGS"
+            });
+    if is_schema_or_param_error {
+        return false;
+    }
     if let Some(action) = &event.action {
         if matches!(action.policy, PolicyDecision::Deny { .. }) {
             return true;

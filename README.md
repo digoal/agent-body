@@ -25,7 +25,7 @@
 | **2. 怕删库、泄密、乱改或被三方 MCP 注入** | 中央 PDP（`P99=28µs`）+ IFC 污点保险库（`secret_ref` 零明文）+ `TrajectoryGuard`（**`42/42` 对抗 0% ASR**）；三方 MCP 可经 **`mcp --gateway`** 统一钉扎与注入扫描；软规则客户端可选装 **`shim install`** | `agent-body mcp --gateway`（回环 **`P99 < 2ms`**）· `agent-body shim install`（快路径 **`p50=1µs / p99=21µs`**） |
 | **3. Token 被大仓库目录和几十个 SKILL 烧光** | 三层防爆护栏：Hook 噪音蒸馏 + MCP 按需档位（默认 `core` 仅 10 工具 / `3,589 B`）+ **SKILL 无损冷库**（量化常驻税 → 物理停泊 → 按需唤醒） | `agent-body skill audit` → `vault-park` → `wake`（随时 `vault-restore`） |
 | **4. 改一行代码怕牵连未知服务 / 端口撞车** | 物理感官（文件/进程/端口/多模态切片）+ `L1~L3` 依赖图谱与爆炸半径 + CodeGraph 函数级符号穿透 + **零 eBPF 用户态三道同步写穿屏障** | `agent-body env port 8080` · `agent-body links impact <path>` |
-| **5. 多 Agent 并行干活互相踩踏** | 目录/端口互斥租约 + WFG 死锁消解 + 联邦节点状态（默认运行时）；内核 SDK / 压测原语另含双轨 `VQueue`（抖动 `-8.87%`）、原子 CAS `task_claim`（12 Agent 零脑裂）与 TTL CoW 分支 | `agent-body web --port 8765`（**10 大顶层视图 / 14 大功能工作台** + 7 幕剧场） |
+| **5. 多 Agent 并行干活互相踩踏** | 目录/端口互斥租约 + WFG 死锁消解 + 联邦节点状态（默认运行时）；内核 SDK / 压测原语另含双轨 `VQueue`（抖动 `-8.87%`）、原子 CAS `task_claim`（12 Agent 零脑裂）与 TTL CoW 分支 | `agent-body web --port 8765`（**12 大顶层视图 / 16 大功能工作台** + 7 幕剧场） |
 
 ### 先说清边界：它适合谁，不适合谁？
 
@@ -54,7 +54,7 @@
 | **业务变更前盲操作、改坏难撤回** | `preflight-edit` 单次合成返回协作锁、影响面爆炸半径与历史踩坑记忆；`undo_checkpoint` v2 写前自动落盘 `<=2 MiB` 微快照（`0700/0600`），支持单文件与 `group_id` 多文件成组原子回滚（记录 `existed_before` 兼容删新建文件，默认 `dry_run=true`） | `agent-body body preflight-edit <path>` · `body undo-list` · `body undo-rollback --group-id <id> --apply` |
 | **无人值守跑飞（死循环 / 未验证提交 / 超预算）** | 三道运行期护栏独立于主模型：`loop_breaker` 阻断同失败命令（3 次）或编辑震荡（4 次）；`verify_gate` 在 `git commit`/`push` 或 Stop 时校验脏源码（默认 `warn`，文案 `[agent-body 验证门禁]`）；`budget_guard` 在 80% 预警、100% 请求人工确认（`[agent-body 预算护栏]`） | 自动随 Hook 生效 · `config.toml` 配置阈值与模式（`off\|warn\|strict`） |
 | **多数字员工并发撞车与责任无法追溯** | `task_claim` 原子任务认领（带单调 `fencing_token`，双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）+ 协作锁/WFG 死锁雷达 + 中央 PDP（`L0~L3`，`P99=28µs`）+ `L1/L2` 双域不可抵赖审计 + 可选 `shim` OS 命令快路径 | `agent-body body task-claim\|task-release\|task-list` · `agent-body shim install`（**`p50=1µs / p99=21µs`**） |
-| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 22 项特征记分卡（`FEATURE_CATALOG`）** + Wave 4/5 企业级工作流闭环（`idempotency_guard` 写操作幂等去重 → `approval_binding` 载荷绑定审批 / 人机审批队列 → `saga_lifecycle` 补偿编排 → `temporal_policy_guard` / `change_window_guard` 时序与变更冻结 → `delegation_contract` 委派与租约续期 → `work_receipt` RFC 2104 `hmac_sha256` 可验工单回执 → `failure_taxonomy` 零 Token 故障分类），**0 额外 LLM Token** 输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）与慢漂移告警 | `agent-body body evolution --features` · `body receipt` · `body approval-pending` · `body saga-list` · `body change-window-status` · `GET /api/v1/body/{feature-scorecard,receipts,idempotency,approvals/pending,sagas,change-window,delegations}` |
+| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 24 项特征记分卡（`FEATURE_CATALOG`）** + Wave 4/5 企业级工作流闭环（`idempotency_guard` 写操作幂等去重 → `approval_binding` 载荷绑定审批 / 人机审批队列 → `saga_lifecycle` 补偿编排 → `temporal_policy_guard` / `change_window_guard` 时序与变更冻结 → `delegation_contract` 委派与租约续期 → `work_receipt` RFC 2104 `hmac_sha256` 可验工单回执 → `failure_taxonomy` 零 Token 故障分类），**0 额外 LLM Token** 输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）与慢漂移告警 | `agent-body body evolution --features` · `body receipt` · `body approval-pending` · `body saga-list` · `body change-window-status` · `GET /api/v1/body/{feature-scorecard,receipts,idempotency,approvals/pending,sagas,change-window,delegations}` |
 
 ### 企业业务流程分层与边界声明（严守“递弱代偿”）
 
@@ -121,7 +121,7 @@ agent-body shim install --dry-run
 agent-body shim install
 export PATH="$HOME/.agent-body/shims:$PATH" && agent-body shim status   # 仅对当前会话或目标客户端启动环境生效
 
-# C. 启动单二进制 Web 2.0 指挥舱（10 大顶层视图 / 14 大功能工作台 + 7 幕离线剧场）
+# C. 启动单二进制 Web 2.0 指挥舱（12 大顶层视图 / 16 大功能工作台 + 7 幕离线剧场）
 agent-body web --port 8765
 ```
 
@@ -313,7 +313,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 ### 2. 官方使用手册（[`docs/manual/`](docs/manual/README.md) · 10 卷）
 
 - [01-getting-started.md](docs/manual/01-getting-started.md) 快速上手与部署 · [02-core-concepts.md](docs/manual/02-core-concepts.md) 核心理念与分级扫描 · [03-cli-reference.md](docs/manual/03-cli-reference.md) 全量 34 组 CLI 字典 · [04-mcp-integration.md](docs/manual/04-mcp-integration.md) 47 原生 MCP 与 Gateway · [05-daemon-and-watcher.md](docs/manual/05-daemon-and-watcher.md) 常驻守护与监听
-- [06-advanced-features.md](docs/manual/06-advanced-features.md) 进阶治理与防撞 · [07-troubleshooting.md](docs/manual/07-troubleshooting.md) 排障 FAQ · [08-web-dashboard.md](docs/manual/08-web-dashboard.md) Web UI 10 视图/14 工作台 · [09-hooks-integration.md](docs/manual/09-hooks-integration.md) Hook 驱动引擎 · [10-benchmark-and-roi.md](docs/manual/10-benchmark-and-roi.md) Bench v4.1 与效能账本
+- [06-advanced-features.md](docs/manual/06-advanced-features.md) 进阶治理与防撞 · [07-troubleshooting.md](docs/manual/07-troubleshooting.md) 排障 FAQ · [08-web-dashboard.md](docs/manual/08-web-dashboard.md) Web UI 12 视图/16 工作台 · [09-hooks-integration.md](docs/manual/09-hooks-integration.md) Hook 驱动引擎 · [10-benchmark-and-roi.md](docs/manual/10-benchmark-and-roi.md) Bench v4.1 与效能账本
 
 ### 3. 核心架构与技术规格说明书（[`docs/design_doc/`](docs/design_doc/)）
 

@@ -938,7 +938,7 @@ def build_tech_deck() -> None:
             "script": (
                 "把 M1–M3 映射回具体 Rust 模块：\n"
                 "M1 落在 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`，中央 PDP P50=7µs、P99=28µs、MAX=54µs，叠加总延迟 P99=59.83µs，42 项对抗用例 42/42 拦截；\n"
-                f"M2 落在 `src/memory/{{taxonomy,recompile,surprise,ppr}}.rs`，`body_state` 在 M2 期扩展至 66 个 action（叠加 `evolution_obs`/`evolution_snapshot` 与 Wave 2 `undo_list`/`undo_rollback`/`preflight_edit`/`taint_status` 后当前为 {ACTION_CNT} 个），存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
+                f"M2 落在 `src/memory/{{taxonomy,recompile,surprise,ppr}}.rs`，`body_state` 在 M2 期扩展至 66 个 action（叠加后续演进与 Wave 2 `undo_list`/`undo_rollback`/`preflight_edit`/`taint_status` 后当前为 {ACTION_CNT} 个），存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
                 "M3 落在 `kernel/body-protocol/src/supply_chain.rs` 与 `kernel/body-kernel/src/conformance.rs`，确保供应链钉扎与 MCP `input_examples` (≤5) 严格受检。"
             ),
         },

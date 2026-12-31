@@ -19,6 +19,9 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     backfill_limit,
                     keep_missing,
                 } => {
+                    if !path.exists() {
+                        anyhow::bail!("扫描路径不存在: {}", path.display());
+                    }
                     println!("正在执行分级颗粒度扫描: {:?}", path);
                     let scanner = Scanner::new(storage.clone())?;
                     let report = scanner.scan_path(&path)?;

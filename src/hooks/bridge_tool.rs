@@ -737,12 +737,13 @@ pub(super) fn handle_pre_tool_with_storage(
         if let Some(ask) = check_budget_guard(cfg, payload, eff_session) {
             return ask;
         }
-        let _snap = crate::hooks::undo_checkpoint::capture_pre_write_snapshot(
+        let _snap = crate::hooks::undo_checkpoint::capture_pre_write_snapshot_for_payload(
             cfg,
             eff_session,
             path,
             cwd,
             tname,
+            payload,
         );
         if let Some(hint) = crate::hooks::preflight_edit::lookup_pre_edit_reactive_hint(
             cfg,

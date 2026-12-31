@@ -307,7 +307,16 @@ fn capture_internal(
     let (existed_before, resolved_canon, bytes_opt) = match fs::symlink_metadata(lex_path) {
         Ok(meta) => {
             // 跳过符号链接、非常规文件与超大文件
-            if !meta.file_type().is_file() || meta.len() > MAX_SNAPSHOT_BYTES {
+            if !meta.file_type().is_file() {
+                return None;
+            }
+            if meta.len() > MAX_SNAPSHOT_BYTES {
+                eprintln!(
+                    "[agent-body][undo] 跳过超大文件快照 (>{}B): {} ({} bytes)",
+                    MAX_SNAPSHOT_BYTES,
+                    lex_path.display(),
+                    meta.len()
+                );
                 return None;
             }
             let canon = canonicalize_with_existing_ancestor(&resolved_lex);
@@ -453,6 +462,35 @@ pub fn capture_pre_write_snapshot_with_group(
     group_id: Option<&str>,
 ) -> Option<UndoSnapshotEntry> {
     capture_internal(cfg, session_id, path, cwd, tool_name, true, group_id)
+}
+
+/// 从 Hook payload 提取显式 `group_id`/`turn_id`/`batch_id`，或按 60s 时间桶派生会话级 `group_id` 后捕获微快照。
+pub fn capture_pre_write_snapshot_for_payload(
+    cfg: &Config,
+    session_id: &str,
+    path: &str,
+    cwd: Option<&str>,
+    tool_name: &str,
+    payload: &Value,
+) -> Option<UndoSnapshotEntry> {
+    let explicit_group = payload
+        .get("group_id")
+        .or_else(|| payload.get("turn_id"))
+        .or_else(|| payload.get("batch_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let derived_group = explicit_group.unwrap_or_else(|| {
+        let bucket = Utc::now().timestamp() / 60;
+        let sid_part = if session_id.trim().is_empty() {
+            "default"
+        } else {
+            session_id.trim()
+        };
+        format!("turn-{sid_part}-{bucket}")
+    });
+    capture_pre_write_snapshot_with_group(cfg, session_id, path, cwd, tool_name, Some(&derived_group))
 }
 
 /// 查询当前微快照清单（按时间倒序），并实时计算与当前磁盘文件的差异标记。
@@ -928,5 +966,45 @@ mod tests {
         let entries = load_index(&cfg);
         assert_eq!(entries.len(), MAX_ENTRIES);
         assert!(!blobs_dir(&cfg).join(format!("{first_sha}.blob")).exists());
+    }
+
+    #[test]
+    fn payload_helper_groups_sequential_writes_for_atomic_rollback() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let f1 = tmp.path().join("a.txt");
+        let f2 = tmp.path().join("b.txt");
+        fs::write(&f1, "a-v1\n").expect("write a");
+        fs::write(&f2, "b-v1\n").expect("write b");
+
+        let payload = serde_json::json!({});
+        let s1 = capture_pre_write_snapshot_for_payload(
+            &cfg,
+            "sess-grp",
+            &f1.to_string_lossy(),
+            None,
+            "edit_file",
+            &payload,
+        )
+        .expect("snap a");
+        let s2 = capture_pre_write_snapshot_for_payload(
+            &cfg,
+            "sess-grp",
+            &f2.to_string_lossy(),
+            None,
+            "edit_file",
+            &payload,
+        )
+        .expect("snap b");
+        let g1 = s1.group_id.expect("group id 1");
+        let g2 = s2.group_id.expect("group id 2");
+        assert_eq!(g1, g2, "sequential writes in same session bucket must share group_id");
+
+        fs::write(&f1, "a-v2\n").expect("overwrite a");
+        fs::write(&f2, "b-v2\n").expect("overwrite b");
+        let rb = rollback_group(&cfg, &g1, false).expect("rollback group");
+        assert_eq!(rb["snapshot_count"], 2);
+        assert_eq!(fs::read_to_string(&f1).expect("read a"), "a-v1\n");
+        assert_eq!(fs::read_to_string(&f2).expect("read b"), "b-v1\n");
     }
 }

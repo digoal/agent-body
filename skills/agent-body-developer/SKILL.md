@@ -62,7 +62,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 16. **可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware，对齐规约 #25 & #26）**:
     - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决枚举（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`，唯一真相源 `src/feedback/feature_scorecard.rs`），并登记进 `FEATURE_CATALOG`（当前 **18 项**：Wave 3 14 项 + Wave 4 `idempotency_guard` / `approval_binding` / `work_receipt` / `failure_taxonomy`）；
     - **Emitter-Evaluator Parity 红线**：发射端 `action_kind`/`outcome` 词表必须与评估端规则集合严格对齐（排除 `dry_run`/`preview`、拆分零节省提示 vs 真实省流截断、隔离 `mark`/`clear` 与拦截分母），杜绝静默 `Uninstrumented` 或假 `Harmful`；
-    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（22 项契约 + 非测试遥测发射点覆盖）强制守卫。
+    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（24 项契约 + 非测试遥测发射点覆盖）强制守卫。
 17. **企业级执行内核、RFC 28 4 KiB 预算与零膨胀红线（Wave 5，对齐 [30-digital-employee-wave5-enterprise-execution-spec.md](../../docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)）**:
     - 坚持 **47 个顶层 MCP 工具 (+0)**、**34 个顶层 CLI 组 (+0)** 与 **`core` 档位绝对冻结**（10 工具 / 7 `body_state` actions / `< 4096 B`）；
     - RFC 28 四个领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`）在 `dev` 与 `ops` 档位必须各自严守 **`<= 4075 B`**（预留 21 B 给 `defer_loading`）；

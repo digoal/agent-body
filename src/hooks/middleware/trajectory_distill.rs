@@ -81,6 +81,7 @@ impl TrajectoryGuardMiddleware {
         let payload = json!({
             "target": eff_target,
             "tool": inv.target,
+            "session_id": inv.identity.session_id,
             "dry_run": dry_run,
             "denied": denied,
             "is_error": denied,
@@ -173,11 +174,23 @@ impl ReflexMiddleware for TrajectoryGuardMiddleware {
             .and_then(|a| a.get("dry_run"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let events = self
+        let current_sid = inv.identity.session_id.trim();
+        let events: Vec<KernelEventRecord> = self
             .history
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone();
+            .iter()
+            .filter(|ev| {
+                if current_sid.is_empty() {
+                    return true;
+                }
+                match ev.payload.get("session_id").and_then(|v| v.as_str()).map(str::trim) {
+                    Some(sid) if !sid.is_empty() => sid == current_sid,
+                    _ => true,
+                }
+            })
+            .cloned()
+            .collect();
         let eval = if tool_supports_dry_run && caller_dry_run {
             self.guard
                 .evaluate(&format!("{tool_action}_dry_run"), &eff_target, &events)
@@ -404,5 +417,63 @@ impl ReflexMiddleware for DualAuditMiddleware {
         }
 
         MiddlewareOutcome::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::agent_identity::AgentIdentity;
+    use crate::hooks::bus::{BusPrimitive, ClientCapabilityProfile};
+
+    fn make_inv(session_id: &str, target: &str) -> BusInvocation {
+        let mut ident = AgentIdentity::anonymous();
+        ident.session_id = session_id.to_string();
+        BusInvocation::new(
+            "tr-test",
+            "bus.invoke",
+            ident,
+            ClientCapabilityProfile::default(),
+            BusPrimitive::Guard,
+            target,
+            json!({ "arguments": {} }),
+        )
+    }
+
+    #[test]
+    fn schema_errors_and_other_sessions_do_not_trigger_lockout() {
+        let mw = TrajectoryGuardMiddleware::new(TrajectoryGuard::new(10));
+
+        // 1. 3 次 schema/param 错误不得计入 DENY_BURST_LOCKOUT
+        for idx in 0..3 {
+            let payload = json!({
+                "session_id": "sess-a",
+                "error_code": "INVALID_PARAMS",
+                "error_kind": "schema",
+            });
+            mw.record_event(KernelEventRecord {
+                schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+                event_id: format!("schema-err-{idx}"),
+                stream: "gateway".to_string(),
+                event_type: "gateway.tool_denied".to_string(),
+                source_ext: "body.mcp_gateway".to_string(),
+                entity_id: Some("tool_x".to_string()),
+                occurred_at: chrono::Utc::now().to_rfc3339(),
+                evidence_sha256: sha256_hex(payload.to_string().as_bytes()),
+                payload,
+                action: None,
+            });
+        }
+        let mut ctx = BusContext::new("test");
+        let inv_a = make_inv("sess-a", "safe_read");
+        assert!(matches!(mw.handle(&mut ctx, &inv_a), MiddlewareOutcome::Continue));
+
+        // 2. sess-a 连续 3 次真实 deny 后锁定 sess-a，但不得影响 sess-b
+        for _ in 0..3 {
+            mw.record_outcome(&inv_a, true);
+        }
+        assert!(matches!(mw.handle(&mut ctx, &inv_a), MiddlewareOutcome::ShortCircuit(_)));
+        let inv_b = make_inv("sess-b", "safe_read");
+        assert!(matches!(mw.handle(&mut ctx, &inv_b), MiddlewareOutcome::Continue));
     }
 }

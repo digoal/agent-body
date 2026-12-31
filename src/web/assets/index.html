@@ -1058,6 +1058,43 @@
               <div id="body-branches-box" class="mt-8"><div class="empty">加载中...</div></div>
             </div>
 
+            <div class="card mt-12" id="body-gov-evidence-card">
+              <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                <strong>🧾 治理与证据面板 (Wave 3–5 · 只读)</strong>
+                <div class="toolbar-left" style="gap:6px;">
+                  <span id="body-gov-evidence-badge" class="badge">6 个面板</span>
+                  <button id="btn-body-gov-evidence-refresh" class="btn btn-ghost btn-xs">🔄 刷新证据</button>
+                </div>
+              </div>
+              <div id="body-gov-evidence-summary" class="muted-text" style="margin-top:4px;font-size:12px;">聚合展示功能记分卡、工作收据、幂等去重、Saga 事务、变更冻结窗口与跨 Agent 委托契约。</div>
+              <div class="two-col-grid mt-8" style="gap:10px;">
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>📊 功能记分卡</strong><span id="body-scorecard-badge" class="badge">0</span></div>
+                  <div id="body-scorecard-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>🧾 工作收据 (Receipts)</strong><span id="body-receipts-badge" class="badge">0</span></div>
+                  <div id="body-receipts-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>🔁 幂等去重 (Idempotency)</strong><span id="body-idempotency-badge" class="badge">0</span></div>
+                  <div id="body-idempotency-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>🧩 Saga 补偿事务</strong><span id="body-sagas-badge" class="badge">0</span></div>
+                  <div id="body-sagas-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>🕰️ 变更冻结窗口</strong><span id="body-change-window-badge" class="badge">-</span></div>
+                  <div id="body-change-window-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+                <div class="card" style="padding:10px;">
+                  <div class="item-top"><strong>🤝 跨 Agent 委托契约</strong><span id="body-delegations-badge" class="badge">0</span></div>
+                  <div id="body-delegations-box" class="mt-8"><div class="empty">加载中...</div></div>
+                </div>
+              </div>
+            </div>
+
             <div class="card mt-12" id="body-workforce-fde-links">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>🧭 数字员工与 FDE 一等公民工作台</strong>

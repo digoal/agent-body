@@ -703,7 +703,12 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     if idx_html.exists():
         view_ids = set(re.findall(r'data-view="([^"]+)"', idx_html.read_text(encoding="utf-8")))
         view_cnt = len(view_ids)
-        for vdoc in (ROOT / "docs/manual/08-web-dashboard.md", ROOT / "docs/manual/README.md"):
+        for vdoc in (
+            ROOT / "docs/manual/08-web-dashboard.md",
+            ROOT / "docs/manual/README.md",
+            ROOT / "README.md",
+            ROOT / "EVOLUTION_GUIDE.md",
+        ):
             if not vdoc.exists():
                 continue
             vtxt = vdoc.read_text(encoding="utf-8")
@@ -713,8 +718,31 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                     errors.append(
                         f"[Check K] {rel_v} WebUI 顶层视图计数漂移: '{m.group(0)}' (index.html 实测 {view_cnt})"
                     )
-            if "14 大功能工作台" in vtxt or "14 大工作台" in vtxt:
+            if "14 大功能工作台" in vtxt or "14 大工作台" in vtxt or "10 视图/14 工作台" in vtxt:
                 errors.append(f"[Check K] {rel_v} 残留过时 '14 大(功能)工作台' 描述")
+
+    # Dynamic FEATURE_CATALOG count check across README/EVOLUTION_GUIDE/skills
+    fc_count = 0
+    for fc_path in sorted((ROOT / "src/feedback").glob("feature_scorecard*.rs")):
+        fc_txt = fc_path.read_text(encoding="utf-8")
+        fc_count += len(re.findall(r"\bFeatureContract\s*\{", fc_txt))
+    if fc_count > 0:
+        for rel_f in (
+            "README.md",
+            "EVOLUTION_GUIDE.md",
+            "skills/agent-body-developer/SKILL.md",
+            "skills/agent-body-evolution-radar/SKILL.md",
+            "skills/agent-body-guide/references/full-reference.md",
+        ):
+            fp = ROOT / rel_f
+            if not fp.exists():
+                continue
+            ftxt = fp.read_text(encoding="utf-8")
+            for m in re.finditer(r"(?:FEATURE_CATALOG|特征记分卡|特性记分卡|核心特性|CC-9_feature_scorecard_coverage)[^\n。；]{0,40}?(\d+)\s*项", ftxt):
+                if int(m.group(1)) != fc_count:
+                    errors.append(
+                        f"[Check K] {rel_f} 特性记分卡数量漂移: '{m.group(0)}' (代码实测 {fc_count} 项)"
+                    )
 
     stale_phrase_checks = (
         ("README.md", ("2 套活跃扩展", "44 套集成套件")),
@@ -731,26 +759,40 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             if ph in ptxt:
                 errors.append(f"[Check K] {rel_p} 残留过时统计文案: '{ph}'")
 
-    # Check L: 03-cli-reference.md covers all body emp / body role subcommands
+    # Check L: 03-cli-reference.md covers all body / body emp / body role subcommands
     if cli_ref.exists():
         ctxt = cli_ref.read_text(encoding="utf-8")
-        for cmd_file, prefix in (
-            (ROOT / "src/cli/body_emp_cmd.rs", "body emp "),
-            (ROOT / "src/cli/body_role_cmd.rs", "body role "),
+        for cmd_file, enum_name, prefix in (
+            (ROOT / "src/cli_args.rs", "BodyCommands", "body "),
+            (ROOT / "src/cli_emp_args.rs", "EmpCommands", "body emp "),
+            (ROOT / "src/cli_role_args.rs", "RoleCommands", "body role "),
         ):
             if not cmd_file.exists():
+                errors.append(
+                    f"[Check L] 缺少 CLI 枚举源码文件: {cmd_file.relative_to(ROOT).as_posix()}"
+                )
                 continue
             csrc = cmd_file.read_text(encoding="utf-8")
-            enum_m = re.search(r"pub enum\s+\w+\s*\{(.*?)\n\}", csrc, re.S)
+            enum_m = re.search(rf"pub(?:\(crate\))?\s+enum\s+{enum_name}\s*\{{(.*?)\n\}}", csrc, re.S)
             if not enum_m:
+                errors.append(
+                    f"[Check L] 未在 {cmd_file.relative_to(ROOT).as_posix()} 中找到枚举 {enum_name}"
+                )
                 continue
-            variants = re.findall(r"^\s+([A-Z][A-Za-z0-9]+)\s*(?:\{|\(|,)", enum_m.group(1), re.M)
-            for v in variants:
-                kebab = re.sub(r"(?<!^)(?=[A-Z])", "-", v).lower()
-                if f"{prefix}{kebab}" not in ctxt:
-                    errors.append(
-                        f"[Check L] docs/manual/03-cli-reference.md 缺少子命令 '{prefix}{kebab}'"
-                    )
+            override = None
+            for ln in enum_m.group(1).splitlines():
+                nm = re.search(r'#\[command\([^)]*name\s*=\s*"([^"]+)"', ln)
+                if nm:
+                    override = nm.group(1)
+                vm = re.match(r"^\s{4}([A-Z][A-Za-z0-9]+)\s*(?:\{|\(|,)", ln)
+                if vm:
+                    v = vm.group(1)
+                    kebab = override or re.sub(r"(?<!^)(?=[A-Z])", "-", v).lower()
+                    override = None
+                    if f"{prefix}{kebab}" not in ctxt:
+                        errors.append(
+                            f"[Check L] docs/manual/03-cli-reference.md 缺少子命令 '{prefix}{kebab}'"
+                        )
 
     return errors
 

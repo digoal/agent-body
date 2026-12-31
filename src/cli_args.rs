@@ -105,7 +105,7 @@ pub(crate) enum Commands {
 
     #[command(about = "启动 MCP (Model Context Protocol) stdio 服务端供 Agent 接入")]
     Mcp {
-        #[arg(long, help = "MCP 工具暴露档位: core (10工具省~92% Schema Token) | dev | ops | full")]
+        #[arg(long, help = "MCP 工具暴露档位: core (别名 minimal, 10工具省~92% Schema Token) | dev | ops | full")]
         profile: Option<String>,
 
         #[arg(long, default_value_t = false, help = "启用 MCP Gateway 聚合代理模式（纳管 [gateway.upstreams] 第三方 MCP 并强制经由脑体总线裁决）")]

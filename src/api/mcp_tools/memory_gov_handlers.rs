@@ -142,7 +142,7 @@ fn finalize_packed_memory(packed: crate::memory::JitPackResult, meta: ReceiptMet
 impl McpToolRegistry {
     pub(super) fn handle_body_memory_add(&self, args: &Value) -> Result<String> {
         let mm = MemoryManager::new(self.storage.clone());
-        let mem_type = arg_str_any_trimmed(args, &["type", "memory_type"]).unwrap_or("decision");
+        let mem_type = arg_str_any_trimmed(args, &["type", "memory_type", "category"]).unwrap_or("decision");
         let Some(content) = arg_str_trimmed(args, "content") else {
             bail!("缺少必填参数 content（记忆正文不能为空）");
         };

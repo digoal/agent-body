@@ -443,6 +443,17 @@ impl HttpResponse {
             let safe_v: String = v.chars().filter(|&c| c != '\r' && c != '\n' && c != '\0').collect();
             resp.extend_from_slice(format!("{}: {}\r\n", safe_k, safe_v).as_bytes());
         }
+        let has_header = |name: &str| {
+            self.headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        };
+        if !has_header("X-Content-Type-Options") {
+            resp.extend_from_slice(b"X-Content-Type-Options: nosniff\r\n");
+        }
+        if !has_header("X-Frame-Options") {
+            resp.extend_from_slice(b"X-Frame-Options: SAMEORIGIN\r\n");
+        }
         resp.extend_from_slice(b"\r\n");
         resp.extend_from_slice(&self.body);
         resp

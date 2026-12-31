@@ -572,7 +572,7 @@ def build_talk_04() -> None:
             "next": "收束第 4 讲，进入下一讲关于安全、双域审计与探针自进化的硬核拆解。",
             "script": (
                 f"在 v{APP_VER} 中，海马体不只是存和搜，而是长出了显式品质治理与 `MemoryRecord v2`。\n"
-                "第一，CLI、MCP `body_state`（扩展至 66 个 action）和 WebUI `09_memory_governance.js` 同步开放 `detail / quality / boost / downweight / govern`；\n"
+                "第一，CLI、MCP `body_state`（扩展至 89 个 action）和 WebUI `09_memory_governance.js` 同步开放 `detail / quality / boost / downweight / govern`；\n"
                 "第二，`taxonomy` 语义分类、`Surprise Gate` 新奇度门控与显式 `agent-body memory recompile` 屏障防止重复低质记忆污染上下文；\n"
                 "第三，本地稀疏图 PPR 多跳重排完全离线运行，实测 P95 仅 2.408ms（远低于 15ms SLA），由 `m2_memory_v2_eval` 持续守卫。"
             ),
@@ -1410,7 +1410,7 @@ def build_talk_06() -> None:
                         "lines": [
                             "FIX_DEBT / ACTIVATE / INVEST / SUNSET",
                             "CLI: body evolution --snapshot",
-                            "MCP: evolution_obs (Dev/Full)",
+                            "MCP: evolution_obs (Dev/Ops/Full)",
                             ("Prometheus 6 项实时 Gauge", True),
                         ],
                         "foot_lbl": "反膨胀红线",

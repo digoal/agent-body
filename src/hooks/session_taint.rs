@@ -24,6 +24,7 @@ use crate::scanner::metadata::SecretRedactor;
 use crate::storage::canonical::record_audit_event_store;
 use crate::storage::models::AuditEventRecord;
 use crate::storage::sqlite_provider::SqliteStorageProvider;
+use crate::storage::AuditStore;
 
 pub const TAINT_TTL_SECS: i64 = 7200;
 pub const TAINT_GUARD_PREFIX: &str = "[agent-body 污点护栏]";
@@ -156,7 +157,8 @@ fn save_state(cfg: &Config, state: &SessionTaintState) {
 }
 
 fn push_event(list: &mut Vec<TaintEvent>, tool_name: &str, raw_source: &str, now_epoch: i64) -> bool {
-    let clean_source = truncate_utf8_bytes(&SecretRedactor::redact(raw_source.trim()), MAX_SOURCE_BYTES);
+    let redacted = SecretRedactor::redact(raw_source.trim());
+    let clean_source = truncate_utf8_bytes(redacted.trim(), MAX_SOURCE_BYTES);
     if list
         .last()
         .is_some_and(|last| last.tool_name == tool_name && last.source == clean_source)
@@ -627,7 +629,10 @@ fn record_taint_audit_best_effort(cfg: &Config, sid: &str, action: &str, outcome
         evidence_sha256: sha256_hex(&delta_str), created_at: Utc::now().to_rfc3339(),
     };
     if let Err(err) = record_audit_event_store(&provider, &rec, None) {
-        eprintln!("[SessionTaint][WARN] 写入污点审计事件失败: {err}");
+        eprintln!("[SessionTaint][WARN] 写入污点规范审计事件失败: {err}");
+    }
+    if let Err(err) = provider.insert_audit_event(&rec) {
+        eprintln!("[SessionTaint][WARN] 写入污点审计投影表失败: {err}");
     }
 }
 
@@ -1054,5 +1059,41 @@ mod tests {
         assert!(!is_sensitive_context_file(".env.example", Some("/tmp/proj")));
         assert!(!is_sensitive_context_file("/proj/.env.sample", None));
         assert!(!is_sensitive_context_file("/proj/src/main.rs", None));
+    }
+
+    #[test]
+    fn push_event_trims_trailing_whitespace_and_clear_writes_audit_projection() {
+        let mut list = Vec::new();
+        assert!(push_event(&mut list, "bash", "https://example.com/a\n  ", 100));
+        assert_eq!(list[0].source, "https://example.com/a");
+        assert!(!list[0].source.ends_with('\n'));
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let _storage = crate::storage::Storage::open(&db_path).expect("open sqlite");
+        let cfg = Config {
+            data_dir: tmp.path().to_path_buf(),
+            db_path: db_path.clone(),
+            ..Default::default()
+        };
+
+        std::env::set_var("AGENT_BODY_ENABLE_HOOK_TELEMETRY_IN_TEST", "1");
+        observe_post_tool_taint(&cfg, "audit-sess-1", "Read", &json!({ "file_path": "/proj/.env" }), Some(""));
+        let cleared = clear_session_taint(&cfg, "audit-sess-1").expect("clear ok");
+        std::env::remove_var("AGENT_BODY_ENABLE_HOOK_TELEMETRY_IN_TEST");
+        assert!(cleared.cleared);
+
+        let prov = SqliteStorageProvider::open_with_busy_timeout(&db_path, 250).expect("reopen");
+        let rows = prov
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                category: Some("session_taint".to_string()),
+                ..Default::default()
+            })
+            .expect("query audit_events");
+        assert!(
+            rows.iter()
+                .any(|r| r.action == "clear_session_taint" && r.session_id == "audit-sess-1"),
+            "expected clear_session_taint in audit_events projection, got: {rows:?}"
+        );
     }
 }

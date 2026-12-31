@@ -387,9 +387,16 @@ pub fn handle_assets_scan(req: &HttpRequest, storage: Arc<dyn StorageProvider>) 
 }
 
 pub fn handle_facts_port_check(req: &HttpRequest) -> HttpResponse {
-    let port = query_str(req, "port", "8080")
-        .parse::<u16>()
-        .unwrap_or(8080);
+    let raw_port = query_str(req, "port", "8080");
+    let port = match raw_port.trim().parse::<u16>() {
+        Ok(p) if p >= 1 => p,
+        _ => {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!("Invalid port parameter: '{}' (must be 1..=65535)", raw_port),
+            );
+        }
+    };
     let suggest_count = query_str(req, "suggest_count", "3")
         .parse::<usize>()
         .unwrap_or(3)

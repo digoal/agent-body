@@ -24,6 +24,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-evo-export")?.addEventListener("click", triggerBodyEvolutionExport);
   document.getElementById("body-evo-window")?.addEventListener("change", loadBodyEvolution);
   document.getElementById("btn-body-branches-refresh")?.addEventListener("click", loadBodyBranches);
+  document.getElementById("btn-body-gov-evidence-refresh")?.addEventListener("click", loadBodyGovernanceEvidence);
   document.getElementById("btn-jump-workforce")?.addEventListener("click", () => {
     if (typeof switchView === "function") switchView("workforce");
   });
@@ -110,6 +111,7 @@ async function loadBodyWorkbench() {
     loadBodyRuntimeAndAb();
     loadBodyEvolution();
     loadBodyBranches();
+    loadBodyGovernanceEvidence();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
     if (orgBox) orgBox.innerHTML = `<div class="empty">加载本体中枢失败: ${esc(e.message)}</div>`;
@@ -1156,5 +1158,74 @@ async function loadBodyBranches() {
     if (badge) badge.textContent = "不可用";
     box.innerHTML = `<div class="empty">加载状态分支失败: ${esc(e?.message || String(e))}</div>`;
   }
+}
+
+/* ─── Wave 3–5 治理与证据面板 (只读聚合) ──────────────────────────── */
+async function loadBodyGovernanceEvidence() {
+  const safeGet = async (url) => {
+    try { return await apiGet(url); } catch (_) { return null; }
+  };
+  const [scorecard, receipts, idem, sagas, cw, deleg] = await Promise.all([
+    safeGet("/api/v1/body/feature-scorecard?window=7d"),
+    safeGet("/api/v1/body/receipts?limit=10"),
+    safeGet("/api/v1/body/idempotency?limit=10"),
+    safeGet("/api/v1/body/sagas"),
+    safeGet("/api/v1/body/change-window"),
+    safeGet("/api/v1/body/delegations"),
+  ]);
+
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+
+  const cards = Array.isArray(scorecard?.feature_scorecards) ? scorecard.feature_scorecards : [];
+  setText("body-scorecard-badge", `${cards.length} 项`);
+  setHtml("body-scorecard-box", cards.length
+    ? cards.slice(0, 6).map((c) => `
+      <div class="list-item"><div class="item-top"><strong class="mono">${esc(c.feature_id || c.id || "")}</strong><span class="badge">${esc(c.verdict || c.status || "ok")}</span></div></div>
+    `).join("")
+    : '<div class="empty">暂无记分卡数据</div>');
+
+  const rcList = Array.isArray(receipts?.receipts) ? receipts.receipts : [];
+  setText("body-receipts-badge", `${receipts?.count ?? rcList.length}`);
+  setHtml("body-receipts-box", rcList.length
+    ? rcList.slice(0, 5).map((r) => `
+      <div class="list-item"><div class="item-top"><strong class="mono">${esc(r.receipt_id || r.id || "")}</strong><span class="badge">${esc(r.status || r.outcome || "ok")}</span></div></div>
+    `).join("")
+    : '<div class="empty">暂无工作收据</div>');
+
+  const idList = Array.isArray(idem?.records) ? idem.records : [];
+  setText("body-idempotency-badge", `${idem?.count ?? idList.length}`);
+  setHtml("body-idempotency-box", idList.length
+    ? idList.slice(0, 5).map((r) => `
+      <div class="list-item"><div class="item-top"><strong class="mono">${esc(r.idempotency_key || r.key || r.tool || "")}</strong><span class="badge">${esc(r.status || "recorded")}</span></div></div>
+    `).join("")
+    : '<div class="empty">暂无幂等去重记录</div>');
+
+  const sgList = Array.isArray(sagas?.sagas) ? sagas.sagas : [];
+  setText("body-sagas-badge", `${sagas?.count ?? sgList.length}`);
+  setHtml("body-sagas-box", sgList.length
+    ? sgList.slice(0, 5).map((s) => `
+      <div class="list-item"><div class="item-top"><strong class="mono">${esc(s.saga_id || s.id || "")}</strong><span class="badge">${esc(s.state || s.status || "active")}</span></div></div>
+    `).join("")
+    : '<div class="empty">暂无 Saga 事务</div>');
+
+  const frozen = Boolean(cw?.decision?.frozen || cw?.decision?.is_frozen);
+  const cwWins = Array.isArray(cw?.configured_windows) ? cw.configured_windows : [];
+  setText("body-change-window-badge", frozen ? "冻结中" : "可变更");
+  setHtml("body-change-window-box", `
+    <div class="list-item">
+      <div class="item-top"><strong>${frozen ? "当前处于变更冻结窗口" : "当前允许变更"}</strong><span class="badge ${frozen ? "badge-warn" : "badge-ok"}">${cwWins.length} 条规则</span></div>
+      <div class="muted-text" style="font-size:12px;">${cwWins.length ? esc(cwWins.join(", ")) : "未配置 [runtime].change_freeze_windows"}</div>
+    </div>
+  `);
+
+  const dgList = Array.isArray(deleg?.delegations) ? deleg.delegations : [];
+  setText("body-delegations-badge", `${deleg?.count ?? dgList.length}`);
+  setHtml("body-delegations-box", dgList.length
+    ? dgList.slice(0, 5).map((d) => `
+      <div class="list-item"><div class="item-top"><strong class="mono">${esc(d.delegation_id || d.id || "")}</strong><span class="badge">${esc(d.status || "active")}</span></div></div>
+    `).join("")
+    : '<div class="empty">暂无委托契约</div>');
+  setText("body-gov-evidence-badge", `记分卡 ${cards.length} · 收据 ${rcList.length} · 幂等 ${idList.length}`);
 }
 

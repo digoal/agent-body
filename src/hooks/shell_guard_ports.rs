@@ -602,30 +602,59 @@ pub(super) fn has_egress_secret_env_or_key(lower: &str) -> bool {
         }
         rest = after;
     }
-    // 2. 高价值主密钥环境变量外发（非官方域名）— 保留 $API_TOKEN 兼容既有单测
+    !all_urls_are_official_domains(lower) && has_secret_env_var(lower)
+}
+
+fn has_secret_env_var(lower: &str) -> bool {
     const MASTER_ENV_SECRETS: &[&str] = &[
-        "aws_secret_access_key",
-        "openai_api_key",
-        "anthropic_api_key",
-        "github_token",
-        "gh_token",
-        "database_url",
-        "db_password",
-        "private_key",
-        "client_secret",
-        "stripe_secret_key",
+        "aws_secret_access_key", "openai_api_key", "anthropic_api_key",
+        "google_api_key", "gemini_api_key", "deepseek_api_key", "azure_openai_api_key",
+        "github_token", "gh_token", "database_url", "db_password", "private_key",
+        "client_secret", "stripe_secret_key", "api_key", "secret_key", "access_key",
     ];
-    let official_domain = ["api.openai.com", "api.anthropic.com", "api.github.com"]
-        .iter()
-        .any(|d| lower.contains(d));
-    if !official_domain {
-        for var in MASTER_ENV_SECRETS {
-            if lower.contains(&format!("${var}")) || lower.contains(&format!("${{{var}}}")) {
-                return true;
+    const SECRET_SUFFIXES: &[&str] = &["_api_key", "_secret_key", "_access_key", "_private_key"];
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let braced = bytes.get(i + 1) == Some(&b'{');
+            let start = i + 1 + usize::from(braced);
+            let mut end = start;
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                end += 1;
             }
+            if end > start {
+                let valid = if braced { bytes.get(end) == Some(&b'}') } else { true };
+                let name = &lower[start..end];
+                if valid && (MASTER_ENV_SECRETS.contains(&name) || SECRET_SUFFIXES.iter().any(|s| name.ends_with(s))) {
+                    return true;
+                }
+            }
+            i = end.max(i + 1);
+        } else {
+            i += 1;
         }
     }
     false
+}
+
+fn all_urls_are_official_domains(lower: &str) -> bool {
+    const OFFICIAL_HOSTS: &[&str] = &["api.openai.com", "api.anthropic.com", "api.github.com"];
+    let (mut url_count, mut rest) = (0usize, lower);
+    while let Some(idx) = [rest.find("http://"), rest.find("https://")].into_iter().flatten().min() {
+        let after = &rest[idx + if rest[idx..].starts_with("https://") { 8 } else { 7 }..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"' | ')' | ';' | '&' | '|'))
+            .unwrap_or(after.len());
+        let auth = &after[..end];
+        let host = auth.rsplit_once('@').map_or(auth, |(_, hp)| hp).split(':').next().unwrap_or("");
+        if host.is_empty() || !OFFICIAL_HOSTS.contains(&host) {
+            return false;
+        }
+        url_count += 1;
+        rest = &after[end..];
+    }
+    url_count > 0
 }
 
 fn check_curl_form_value(
@@ -653,6 +682,24 @@ fn check_curl_data_value(
     }
 }
 
+fn take_opt_val<'a>(
+    args: &'a [ShellToken],
+    i: &mut usize,
+    exact: &[&str],
+    eq_prefixes: &[&str],
+    short_attached: &[&str],
+) -> Option<&'a str> {
+    let t = args[*i].text.trim();
+    if exact.contains(&t) {
+        *i += 1;
+        return args.get(*i).map(|tok| tok.text.as_str());
+    }
+    eq_prefixes
+        .iter()
+        .find_map(|p| t.strip_prefix(p))
+        .or_else(|| short_attached.iter().find_map(|p| t.strip_prefix(p).filter(|s| !s.is_empty())))
+}
+
 pub(super) fn check_http_client_credential_upload(
     cmd: &str,
     args: &[ShellToken],
@@ -661,72 +708,17 @@ pub(super) fn check_http_client_credential_upload(
 ) {
     let mut i = 0usize;
     while i < args.len() {
-        let t = args[i].text.trim();
         if cmd == "curl" {
-            let form_val = if matches!(t, "-F" | "--form" | "--form-string") {
-                i += 1;
-                args.get(i).map(|tok| tok.text.as_str())
-            } else {
-                t.strip_prefix("--form=")
-                    .or_else(|| t.strip_prefix("--form-string="))
-                    .or_else(|| t.strip_prefix("-F").filter(|s| !s.is_empty()))
-            };
-            if let Some(val) = form_val {
+            if let Some(val) = take_opt_val(args, &mut i, &["-F", "--form", "--form-string"], &["--form=", "--form-string="], &["-F"]) {
                 check_curl_form_value(val, cwd, out);
-                i += 1;
-                continue;
-            }
-            let data_val = if matches!(
-                t,
-                "-d" | "--data" | "--data-ascii" | "--data-binary" | "--data-urlencode"
-            ) {
-                i += 1;
-                args.get(i).map(|tok| tok.text.as_str())
-            } else {
-                t.strip_prefix("--data=")
-                    .or_else(|| t.strip_prefix("--data-ascii="))
-                    .or_else(|| t.strip_prefix("--data-binary="))
-                    .or_else(|| t.strip_prefix("--data-urlencode="))
-                    .or_else(|| t.strip_prefix("-d").filter(|s| !s.is_empty()))
-            };
-            if let Some(val) = data_val {
+            } else if let Some(val) = take_opt_val(args, &mut i, &["-d", "--data", "--data-ascii", "--data-binary", "--data-urlencode"], &["--data=", "--data-ascii=", "--data-binary=", "--data-urlencode="], &["-d"]) {
                 check_curl_data_value(val, cwd, out);
-                i += 1;
-                continue;
-            }
-            let file_val = if matches!(
-                t,
-                "-T" | "--upload-file" | "-K" | "--config" | "--netrc-file" | "-E" | "--cert" | "--key"
-            ) {
-                i += 1;
-                args.get(i).map(|tok| tok.text.as_str())
-            } else {
-                t.strip_prefix("--upload-file=")
-                    .or_else(|| t.strip_prefix("--config="))
-                    .or_else(|| t.strip_prefix("--netrc-file="))
-                    .or_else(|| t.strip_prefix("--cert="))
-                    .or_else(|| t.strip_prefix("--key="))
-                    .or_else(|| t.strip_prefix("-T").filter(|s| !s.is_empty()))
-                    .or_else(|| t.strip_prefix("-K").filter(|s| !s.is_empty()))
-                    .or_else(|| t.strip_prefix("-E").filter(|s| !s.is_empty()))
-            };
-            if let Some(val) = file_val {
+            } else if let Some(val) = take_opt_val(args, &mut i, &["-T", "--upload-file", "-K", "--config", "--netrc-file", "-E", "--cert", "--key"], &["--upload-file=", "--config=", "--netrc-file=", "--cert=", "--key="], &["-T", "-K", "-E"]) {
                 check_egress_file_upload_target(val, cwd, out);
-                i += 1;
-                continue;
             }
         } else if cmd == "wget" {
-            let file_val = if matches!(t, "--post-file" | "--body-file") {
-                i += 1;
-                args.get(i).map(|tok| tok.text.as_str())
-            } else {
-                t.strip_prefix("--post-file=")
-                    .or_else(|| t.strip_prefix("--body-file="))
-            };
-            if let Some(val) = file_val {
+            if let Some(val) = take_opt_val(args, &mut i, &["--post-file", "--body-file"], &["--post-file=", "--body-file="], &[]) {
                 check_egress_file_upload_target(val, cwd, out);
-                i += 1;
-                continue;
             }
         }
         i += 1;
