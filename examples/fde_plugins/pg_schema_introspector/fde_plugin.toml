@@ -1,0 +1,7 @@
+schema_version = "agent-body.fde-plugin.v1"
+id = "pg_schema_introspector"
+kind = "introspector"
+entrypoint = "plugin.py"
+sha256 = "4b7f337a9a1225201129e0906d6fb85d6eeb4e0cdb5bc36beca5542b57f3cd97"
+description = "Parses SQL DDL (CREATE TABLE / REFERENCES) into corpus_items, fact_nodes, and fact_edges"
+timeout_ms = 10000

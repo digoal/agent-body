@@ -666,6 +666,19 @@ gene_pack_paths = []
 # allowed_domains = ["api.github.com"]
 # allowed_headers = ["Authorization"]
 
+# ==============================================================================
+# 16. FDE 边界拓展插件控制面配置 (RFC 39 · fde_plugin.v1 JSON-over-stdio)
+# ==============================================================================
+[fde_plugins]
+# 是否启用外置 FDE 插件发现与执行（默认 true）
+enabled = true
+# 插件根目录（留空时自动探测 ./examples/fde_plugins 或 $AGENT_BODY_HOME/fde_plugins）
+plugins_dir = ""
+# 单次插件执行超时毫秒数（上限钳制，超时强杀）
+timeout_ms = 15000
+# 是否强制要求 fde_plugin.toml 中的 SHA-256 入口钉扎恒定时间校验通过（Fail-Closed）
+require_sha256_pin = true
+
 
 
 

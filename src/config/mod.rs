@@ -56,6 +56,9 @@ pub struct Config {
     pub gateway: GatewayConfig,
 
     #[serde(default)]
+    pub fde_plugins: FdePluginConfig,
+
+    #[serde(default)]
     pub hooks: Vec<crate::hooks::HookRule>,
 
     #[serde(default)]
@@ -105,6 +108,29 @@ pub(super) fn default_security_level() -> String {
     "internal".to_string()
 }
 
+pub(super) fn default_fde_plugins_enabled() -> bool {
+    true
+}
+
+pub(super) fn default_fde_plugins_timeout_ms() -> u64 {
+    15_000
+}
+
+pub(super) fn default_fde_plugins_require_sha256_pin() -> bool {
+    true
+}
+
+impl Default for FdePluginConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_fde_plugins_enabled(),
+            plugins_dir: String::new(),
+            timeout_ms: default_fde_plugins_timeout_ms(),
+            require_sha256_pin: default_fde_plugins_require_sha256_pin(),
+        }
+    }
+}
+
 pub(super) fn default_ignore_patterns() -> Vec<String> {
     vec![
         ".git".to_string(),
@@ -147,6 +173,7 @@ impl Default for Config {
             identity: crate::body::IdentityConfig::default(),
             policy: crate::body::PolicyConfig::default(),
             gateway: GatewayConfig::default(),
+            fde_plugins: FdePluginConfig::default(),
             hooks: vec![],
             pipelines: vec![],
         }

@@ -234,6 +234,28 @@ pub fn try_route_body_roles(
                 req, storage, auth_token, &role_id,
             ),
         ),
+        (Method::Get, "doctor") => Some(super::role_workbench_endpoints::handle_role_doctor(
+            req, storage, &role_id,
+        )),
+        (Method::Post, "diff") => Some(super::role_workbench_endpoints::handle_role_diff(
+            req, storage, auth_token, &role_id,
+        )),
+        (Method::Post, "gap-promote") => Some(
+            super::role_workbench_endpoints::handle_role_gap_promote(
+                req, storage, auth_token, &role_id,
+            ),
+        ),
+        (Method::Post, "export") => Some(super::role_workbench_endpoints::handle_role_export(
+            req, storage, auth_token, &role_id,
+        )),
+        (Method::Post, "clone") => Some(super::role_workbench_endpoints::handle_role_clone(
+            req, storage, auth_token, &role_id,
+        )),
+        (Method::Post, "exam-cases") => Some(
+            super::role_workbench_endpoints::handle_role_exam_case_upsert(
+                req, storage, auth_token, &role_id,
+            ),
+        ),
         _ => None,
     }
 }

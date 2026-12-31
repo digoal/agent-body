@@ -52,6 +52,7 @@ pub mod memory_override_endpoints;
 pub mod ops_endpoints;
 pub mod role_authoring_endpoints;
 pub mod role_endpoints;
+pub mod role_workbench_endpoints;
 pub mod scan_policy_endpoints;
 pub mod session_resource_endpoints;
 pub mod skill_vault_endpoints;
@@ -72,6 +73,7 @@ pub use memory_override_endpoints::*;
 pub use ops_endpoints::*;
 pub use role_authoring_endpoints::*;
 pub use role_endpoints::*;
+pub use role_workbench_endpoints::*;
 pub use scan_policy_endpoints::*;
 pub use session_resource_endpoints::*;
 pub use skill_vault_endpoints::*;
@@ -109,6 +111,9 @@ pub fn try_route_prefixed(
     }
     if path == "/api/v1/body/roles" || path.starts_with("/api/v1/body/roles/") {
         return try_route_body_roles(req, storage, auth_token);
+    }
+    if path == "/api/v1/body/fde-plugins" || path.starts_with("/api/v1/body/fde-plugins/") {
+        return try_route_fde_plugins(req, storage, auth_token);
     }
     if path == "/api/v1/body/employees" || path.starts_with("/api/v1/body/employees/") {
         return try_route_body_employees(req, storage, auth_token);

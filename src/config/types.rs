@@ -969,3 +969,18 @@ pub struct PlacementConfig {
     #[serde(default = "default_security_level")]
     pub default_security_level: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FdePluginConfig {
+    #[serde(default = "default_fde_plugins_enabled")]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub plugins_dir: String,
+
+    #[serde(default = "default_fde_plugins_timeout_ms")]
+    pub timeout_ms: u64,
+
+    #[serde(default = "default_fde_plugins_require_sha256_pin")]
+    pub require_sha256_pin: bool,
+}

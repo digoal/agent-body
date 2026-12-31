@@ -478,6 +478,210 @@ pub(super) fn handle_body_role(
                 );
             }
         }
+        RoleCommands::Doctor { target, live, json } => {
+            let report =
+                agent_body::ecosystem::role_pack_doctor::run_role_doctor(storage, &target, live)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                let badge = if report.overall_ok { "PASS" } else { "BLOCKED" };
+                println!(
+                    "[{badge}] 岗位体检 {} (dir={}, connectors={}, blockers={}, warnings={}, placeholders={})",
+                    report.role_id,
+                    report.pack_dir,
+                    report.connector_checks.len(),
+                    report.blockers.len(),
+                    report.warnings.len(),
+                    report.unresolved_placeholders.len()
+                );
+                for b in &report.blockers {
+                    println!("  [BLOCKER] {b}");
+                }
+                for w in &report.warnings {
+                    println!("  [WARN] {w}");
+                }
+            }
+        }
+        RoleCommands::Diff {
+            base_dir,
+            target_dir,
+            json,
+        } => {
+            let report = agent_body::ecosystem::role_pack_workbench::diff_role_packs(
+                Path::new(&base_dir),
+                Path::new(&target_dir),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "🔍 岗位包差异 (changed={}): corpus(+{}/-{}/~{}) conn(+{}/-{}/~{}) guards(+{}/-{}/~{}) exam(+{}/-{}/~{}) breaking={}",
+                    report.changed,
+                    report.corpus_added.len(),
+                    report.corpus_removed.len(),
+                    report.corpus_modified.len(),
+                    report.connectors_added.len(),
+                    report.connectors_removed.len(),
+                    report.connectors_modified.len(),
+                    report.guards_added.len(),
+                    report.guards_removed.len(),
+                    report.guards_modified.len(),
+                    report.exam_cases_added.len(),
+                    report.exam_cases_removed.len(),
+                    report.exam_cases_modified.len(),
+                    report.breaking_risks.len()
+                );
+                for risk in &report.breaking_risks {
+                    println!("  [BREAKING] {risk}");
+                }
+            }
+        }
+        RoleCommands::GapPromote {
+            role_id,
+            pack_dir,
+            gap_kind,
+            target,
+            patch_kind,
+            note,
+            json,
+        } => {
+            let report = agent_body::ecosystem::role_pack_workbench::promote_gap_to_patch(
+                storage,
+                &agent_body::ecosystem::role_pack_workbench::GapPromoteRequest {
+                    role_id,
+                    pack_dir,
+                    gap_kind,
+                    target,
+                    patch_kind,
+                    note,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "✅ 盲区回流完成: {} ({}) -> {}",
+                    report.artifact_id, report.patch_kind, report.written_path
+                );
+                println!("   {}", report.summary);
+            }
+        }
+        RoleCommands::Clone {
+            template_dir,
+            out,
+            bindings,
+            new_role_id,
+            allow_unresolved,
+            json,
+        } => {
+            let loaded_bindings = match bindings {
+                Some(ref p) => load_alias_map_file(Path::new(p))?,
+                None => std::collections::BTreeMap::new(),
+            };
+            let report = agent_body::ecosystem::role_pack_workbench::clone_role_pack_with_bindings(
+                storage,
+                &agent_body::ecosystem::role_pack_workbench::RoleCloneOptions {
+                    template_dir: Path::new(&template_dir).to_path_buf(),
+                    out_dir: Path::new(&out).to_path_buf(),
+                    bindings: loaded_bindings,
+                    new_role_id,
+                    allow_unresolved,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "🧬 跨客户参数化克隆完成: {} -> {} (files={}, replaced={}, unresolved={}, ok={})",
+                    report.template_dir,
+                    report.out_dir,
+                    report.files_written,
+                    report.placeholders_replaced,
+                    report.unresolved_placeholders.len(),
+                    report.ok
+                );
+            }
+        }
+        RoleCommands::PluginList { plugins_dir, json } => {
+            let cfg = agent_body::config::Config::load_effective_or_default().fde_plugins;
+            let resolved_dir = agent_body::ecosystem::role_pack_plugin::resolve_plugins_dir(
+                plugins_dir.as_deref(),
+                &cfg.plugins_dir,
+            );
+            let plugins =
+                agent_body::ecosystem::role_pack_plugin::list_fde_plugins(&resolved_dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&plugins)?);
+            } else {
+                println!(
+                    "🔌 fde_plugin.v1 插件清单 (dir={}, count={}):",
+                    resolved_dir.display(),
+                    plugins.len()
+                );
+                for p in &plugins {
+                    let pin_badge = if p.pin_valid { "PIN_OK" } else { "PIN_INVALID" };
+                    println!(
+                        "  - {} [{}] ({pin_badge}) — {}",
+                        p.id, p.kind, p.description
+                    );
+                }
+            }
+        }
+        RoleCommands::PluginRun {
+            plugin_id,
+            role,
+            plugins_dir,
+            params_json,
+            apply_pack_dir,
+            no_pin,
+            json,
+        } => {
+            let cfg = agent_body::config::Config::load_effective_or_default().fde_plugins;
+            if !cfg.enabled {
+                anyhow::bail!("config [fde_plugins].enabled = false，已禁用外置插件执行");
+            }
+            let resolved_dir = agent_body::ecosystem::role_pack_plugin::resolve_plugins_dir(
+                plugins_dir.as_deref(),
+                &cfg.plugins_dir,
+            );
+            let params: serde_json::Value = match params_json {
+                Some(ref raw) => serde_json::from_str(raw)
+                    .map_err(|e| anyhow::anyhow!("解析 --params-json 失败: {e}"))?,
+                None => serde_json::json!({}),
+            };
+            let require_pin = if no_pin {
+                false
+            } else {
+                cfg.require_sha256_pin
+            };
+            let report = agent_body::ecosystem::role_pack_plugin::run_fde_plugin(
+                storage,
+                &resolved_dir,
+                &plugin_id,
+                &role,
+                params,
+                cfg.timeout_ms,
+                require_pin,
+                apply_pack_dir.as_deref().map(Path::new),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "✅ 插件执行完成: {} [{}] ({} ms) — {}",
+                    report.plugin_id, report.kind, report.duration_ms, report.summary
+                );
+                println!(
+                    "   corpus={} nodes={} edges={} exams={} applied_corpus={} applied_exams={}",
+                    report.corpus_items.len(),
+                    report.fact_nodes.len(),
+                    report.fact_edges.len(),
+                    report.exam_cases.len(),
+                    report.applied_corpus_files.len(),
+                    report.applied_exam_case_ids.len()
+                );
+            }
+        }
     }
     Ok(())
 }

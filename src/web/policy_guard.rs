@@ -533,6 +533,11 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ("/exam", "role_exam"),
                 ("/promote", "role_promote"),
                 ("/revoke-blueprint", "role_blueprint_revoke"),
+                ("/diff", "role_diff"),
+                ("/gap-promote", "role_gap_promote"),
+                ("/export", "role_export"),
+                ("/clone", "role_clone"),
+                ("/exam-cases", "role_exam_case_upsert"),
             ]
             .into_iter()
             .find_map(|(suffix, act)| {
@@ -542,10 +547,20 @@ pub(crate) fn enforce_http_policy_with_policy(
                 let decoded = urlencoding::decode(role_id)
                     .map(|s| s.into_owned())
                     .unwrap_or_else(|_| role_id.to_string());
-                let tgt = pick_str(&["pack_dir", "target", "path"])
+                let tgt = pick_str(&["pack_dir", "target_dir", "template_dir", "out_dir", "target", "path"])
                     .filter(|v| crate::body::AutonomyEnvelope::is_forbidden_target(v).is_some())
                     .or(Some(decoded));
                 actions.push((action, tgt));
+            } else if let Some(plugin_id) =
+                extract_single_segment(path, "/api/v1/body/fde-plugins/", "/run")
+            {
+                let decoded = urlencoding::decode(plugin_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| plugin_id.to_string());
+                let tgt = pick_str(&["plugins_dir", "apply_pack_dir", "target", "path"])
+                    .filter(|v| crate::body::AutonomyEnvelope::is_forbidden_target(v).is_some())
+                    .or(Some(decoded));
+                actions.push(("role_plugin_run", tgt));
             } else if let Some((action, emp_id)) = [
                 ("/bind-brain", "emp_bind_brain"),
                 ("/switch-role", "emp_switch_role"),

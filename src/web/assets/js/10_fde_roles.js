@@ -245,15 +245,20 @@ async function loadFdeRoleGaps(roleId) {
     const summary = `<div class="muted-text mono" style="font-size:11px;margin-bottom:6px;">
       signals=${esc(rep.total_signals || 0)} · zero_hit=${esc(rep.zero_hit_count || 0)} · guard_blocked=${esc(rep.guard_blocked_count || 0)} · handoff=${esc(rep.handoff_escalated_count || 0)} · pending_supersedes=${esc((rep.pending_supersedes || []).length)}
     </div>`;
-    const zHits = (rep.top_zero_hit_queries || []).map((b) =>
-      `<div class="list-item"><div class="item-top"><span class="mono">${esc(b.key)}</span><span class="badge badge-warn">zero_hit ×${esc(b.count)}</span></div></div>`
-    ).join("");
-    const gBlocks = (rep.top_guard_blocks || []).map((b) =>
-      `<div class="list-item"><div class="item-top"><span class="mono">${esc(b.key)}</span><span class="badge badge-err">guard_blocked ×${esc(b.count)}</span></div></div>`
-    ).join("");
-    const hEsc = (rep.top_handoff_escalations || []).map((b) =>
-      `<div class="list-item"><div class="item-top"><span class="mono">${esc(b.key)}</span><span class="badge">handoff ×${esc(b.count)}</span></div></div>`
-    ).join("");
+    const renderGapRow = (gapKind, badgeCls, b) => `
+      <div class="list-item">
+        <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+          <span class="mono">${esc(b.key)}</span>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <span class="badge ${badgeCls}">${esc(gapKind)} ×${esc(b.count)}</span>
+            <button class="btn btn-ghost btn-xs btn-fde-gap-promote" data-gap-kind="${esc(gapKind)}" data-gap-target="${esc(b.key)}" data-patch-kind="exam_case">转考题</button>
+            <button class="btn btn-ghost btn-xs btn-fde-gap-promote" data-gap-kind="${esc(gapKind)}" data-gap-target="${esc(b.key)}" data-patch-kind="sop_draft">补 SOP 草案</button>
+          </div>
+        </div>
+      </div>`;
+    const zHits = (rep.top_zero_hit_queries || []).map((b) => renderGapRow("zero_hit", "badge-warn", b)).join("");
+    const gBlocks = (rep.top_guard_blocks || []).map((b) => renderGapRow("guard_blocked", "badge-err", b)).join("");
+    const hEsc = (rep.top_handoff_escalations || []).map((b) => renderGapRow("handoff_escalated", "", b)).join("");
     const recs = (rep.recommendations || []).map((r) =>
       `<div class="muted-text" style="font-size:12px;margin-top:4px;">💡 ${esc(r)}</div>`
     ).join("");
@@ -262,6 +267,16 @@ async function loadFdeRoleGaps(roleId) {
       return;
     }
     box.innerHTML = summary + zHits + gBlocks + hEsc + recs;
+    box.querySelectorAll(".btn-fde-gap-promote").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gapKind = btn.getAttribute("data-gap-kind") || "";
+        const targetKey = btn.getAttribute("data-gap-target") || "";
+        const patchKind = btn.getAttribute("data-patch-kind") || "exam_case";
+        if (typeof promoteFdeGap === "function" && targetKey) {
+          promoteFdeGap(roleId, gapKind, targetKey, patchKind);
+        }
+      });
+    });
   } catch (err) {
     box.innerHTML = `<div class="empty">加载盲区飞轮失败: ${esc(err.message || err)}</div>`;
   }

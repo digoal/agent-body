@@ -19,6 +19,7 @@ pub static JS_WORKFORCE: &str = include_str!("js/11_workforce.js");
 pub static JS_WORKFORCE_FLEET: &str = include_str!("js/12_workforce_fleet.js");
 pub static JS_FDE_ONBOARDING: &str = include_str!("js/13_fde_onboarding.js");
 pub static JS_WORKFORCE_REVIEWS: &str = include_str!("js/14_workforce_reviews.js");
+pub static JS_FDE_WORKBENCH: &str = include_str!("js/15_fde_workbench.js");
 
 pub fn app_js() -> &'static str {
     static JS_BUNDLE: OnceLock<String> = OnceLock::new();
@@ -38,6 +39,7 @@ pub fn app_js() -> &'static str {
             JS_WORKFORCE_FLEET,
             JS_FDE_ONBOARDING,
             JS_WORKFORCE_REVIEWS,
+            JS_FDE_WORKBENCH,
         ]
         .join("\n")
     })

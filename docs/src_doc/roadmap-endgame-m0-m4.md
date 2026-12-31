@@ -292,6 +292,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - **R11 复盘实证与快照 v7 核验回执（`2026-12-12 CST` · `main@7f34b01`）**：① [`retro_snapshot.py`](../../skills/agent-body-retrospective/scripts/retro_snapshot.py) v7 实测 `hypergraph = 0L`、四棵 Rust 树 `157,955L`（`src 130,969` / `kernel 11,207` / `contrib 13,393` / `distributions 2,386`）、`effective_spi_methods_total = 118`、`shell_guard = 3,329L`、`stop_loss_breaches = []`；文档 CLI 用法扫描 `223` 条，检出工作区幽灵子命令 `2` / 幽灵参数 `5`、Release 幽灵命令 `2`（`memory digest`）、不可构建的被排除 crate `9` 个、`config.example.toml` 未知键 `1` 个；② 远端 [`CI Run 48826094884`](https://github.com/digoal/agent-body/actions/runs/48826094884)（`7f34b01`）10 个必过 Job 全绿、`Relate` 按预期 `skipped`；GitHub `25 stars / 5 forks / 0 issue / 0 外部 Canary`；③ 活体库只读核验 `260.17 MiB`、`audit_events == kernel_event_log(stream='audit')` 为 `23,150 == 23,150`；④ 本地 `make evolution-check`（`0 drift`）、`make citizen-audit`（`CC-1..CC-8 PASS`）、`make verify-tooling`（`29/29 OK`）与 `make quality-gate` 全绿；⑤ 第 7 轮资深用户找茬 5 条（40–44）草稿在 `~/new/work/agent-body-issues-20261212/`，未提交 GitHub。
 
+- **RFC 39 FDE 5 阶段交付工作台与 `fde_plugin.v1` 外置插件收口（`2026-12-31 CST`）**：在 **0 新表（`33`）/ 0 新顶层模块（`27`）/ 0 新核心 SPI（`66+13`）/ 0 新顶层 MCP 工具（`47`）/ 0 新顶层 CLI 组（`34`）** 红线下完成 Wave 1–4 闭环：① 新增 `body role {doctor,diff,gap-promote,clone,plugin-list,plugin-run}` 6 个子命令与 `examples/fde_plugins/{doc_parser,pg_schema_introspector,ticket_to_exam_importer}` 3 套参考插件（SHA-256 钉扎、超时封顶与 Fail-Closed 双重消毒）；② 上线 WebUI 第 15 个 JS 模块 `15_fde_workbench.js`（5 阶段交付工作台）；③ 修复 `role_pack_plugin.rs` `apply_outputs_to_pack_dir` 对 `redline_adversarial` 缺失 `upstream`/`tool_name` 的安全默认填充；④ 新增集成套件 `tests/fde_delivery_workbench_e2e.rs`（全仓 **`60`** 套 Rust 集成测试）并完成 C01–C16 文档/Skill/演说对齐与门禁验收。
+
 现有门禁：
 
 ```bash

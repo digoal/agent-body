@@ -37,7 +37,7 @@ function switchFdeAssetTab(tab) {
     b.classList.toggle("btn-primary", active);
     b.classList.toggle("btn-ghost", !active);
   });
-  ["corpus", "connector", "guard", "assets"].forEach((name) => {
+  ["corpus", "connector", "guard", "exam", "assets"].forEach((name) => {
     const pane = document.getElementById(`fde-pane-${name}`);
     if (pane) pane.style.display = name === tab ? "block" : "none";
   });

@@ -649,6 +649,11 @@ def run_browser_checks(
         page.wait_for_selector("#fde-exam-trials", state="visible", timeout=10000)
         page.wait_for_selector("#btn-fde-xray-run", state="visible", timeout=10000)
         page.wait_for_selector("#fde-gaps-box", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-readiness-bar", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-stage-stepper", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-doctor-plugin-card", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-diff-card", state="visible", timeout=10000)
+        page.wait_for_selector("#fde-clone-export-card", state="visible", timeout=10000)
         roles_api_ok = page.evaluate(
             """async () => {
                 const d = await apiGet('/api/v1/body/roles');
@@ -690,6 +695,20 @@ def run_browser_checks(
         )
         if not bp_dry_ok:
             errors.append("FDE 蓝图批量熔断 dry-run REST 契约异常")
+        wb_api_ok = page.evaluate(
+            """async () => {
+                const plugins = await apiGet('/api/v1/body/fde-plugins');
+                const doc = await apiGet('/api/v1/body/roles/e2e-web-role/doctor');
+                return Boolean(
+                    plugins && Array.isArray(plugins.plugins)
+                    && doc && doc.role_id === 'e2e-web-role' && typeof doc.overall_ok === 'boolean'
+                );
+            }"""
+        )
+        if not wb_api_ok:
+            errors.append("FDE Workbench doctor/fde-plugins REST 契约异常")
+        page.click('button.fde-asset-tab-btn[data-fde-tab="exam"]')
+        page.wait_for_selector("#fde-pane-exam", state="visible", timeout=10000)
         page.click('button.fde-asset-tab-btn[data-fde-tab="assets"]')
         page.wait_for_selector("#fde-role-assets-list", state="visible", timeout=10000)
         fde_scroll_ok = page.evaluate(

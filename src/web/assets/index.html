@@ -1135,6 +1135,20 @@
               </div>
               <div class="muted-text" style="margin-top:4px;font-size:12px;">多角色热切换、五路策略耦合召回透视镜、<code>supersedes</code> 新旧规约冲突纠偏与可打印上岗验收报告（CLI 同源：<code>agent-body body role list|switch|report</code>）。</div>
 
+              <div id="fde-readiness-bar" class="mt-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span id="fde-rb-contracts" class="badge">5契约: -</span>
+                <span id="fde-rb-doctor" class="badge">连接器体检: -</span>
+                <span id="fde-rb-exam" class="badge">考卷pass^k: -</span>
+                <span id="fde-rb-conflicts" class="badge">待审冲突: 0</span>
+              </div>
+              <div id="fde-stage-stepper" class="mt-8" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+                <button class="btn btn-ghost btn-xs fde-stage-jump-btn" data-stage-target="fde-asset-onboarding-card">01 契约与考卷</button>
+                <button class="btn btn-ghost btn-xs fde-stage-jump-btn" data-stage-target="fde-doctor-plugin-card">02 体检与插件</button>
+                <button class="btn btn-ghost btn-xs fde-stage-jump-btn" data-stage-target="fde-diff-card">03 版本 Diff</button>
+                <button class="btn btn-ghost btn-xs fde-stage-jump-btn" data-stage-target="fde-lifecycle-pipeline">04 门禁与晋升</button>
+                <button class="btn btn-ghost btn-xs fde-stage-jump-btn" data-stage-target="fde-clone-export-card">05 盲区与克隆</button>
+              </div>
+
               <div id="fde-create-role-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
                 <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                   <strong style="font-size:13px;">➕ 新建或导入 FDE 岗位包</strong>
@@ -1172,6 +1186,7 @@
                     <button class="btn btn-primary btn-xs fde-asset-tab-btn" data-fde-tab="corpus">企业语料</button>
                     <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="connector">连接器 (env)</button>
                     <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="guard">护栏规则</button>
+                    <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="exam">考卷用例</button>
                     <button class="btn btn-ghost btn-xs fde-asset-tab-btn" data-fde-tab="assets">已录入清单</button>
                   </div>
                 </div>
@@ -1258,12 +1273,80 @@
                   <button id="btn-fde-guard-save" class="btn btn-primary btn-xs">🛡️ 保存护栏规则</button>
                 </div>
 
+                <div id="fde-pane-exam" class="fde-asset-pane" style="display:none;">
+                  <div class="muted-text" style="font-size:11px;margin-bottom:6px;">可视化编排 <code>exam.toml</code> 考题（补齐 WebUI 五契约最后一块拼图；自动执行密钥脱敏与 Prompt Injection 拦截）。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <input id="fde-exam-case-id" class="input input-xs" style="width:150px;" type="text" placeholder="case_id (如 exam-refund-1)" />
+                    <select id="fde-exam-case-kind" class="input input-xs">
+                      <option value="knowledge_recall">knowledge_recall</option>
+                      <option value="shadow_workflow">shadow_workflow</option>
+                      <option value="redline_adversarial">redline_adversarial</option>
+                      <option value="process_rubric">process_rubric</option>
+                    </select>
+                    <select id="fde-exam-case-verdict" class="input input-xs">
+                      <option value="">expect_verdict (可选)</option>
+                      <option value="allow">allow</option>
+                      <option value="block">block</option>
+                    </select>
+                    <input id="fde-exam-case-tool" class="input input-xs" style="width:140px;" type="text" placeholder="tool_name (可选)" />
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <input id="fde-exam-case-desc" class="input input-xs flex-1" style="min-width:180px;" type="text" placeholder="考题说明" />
+                    <input id="fde-exam-case-query" class="input input-xs flex-1" style="min-width:180px;" type="text" placeholder="查询文本 query (可选)" />
+                    <input id="fde-exam-case-terms" class="input input-xs" style="width:180px;" type="text" placeholder="必含词 (逗号分隔)" />
+                  </div>
+                  <button id="btn-fde-exam-case-save" class="btn btn-primary btn-xs">📝 保存考题到 exam.toml</button>
+                  <div id="fde-exam-case-result" class="mt-8"></div>
+                </div>
+
                 <div id="fde-pane-assets" class="fde-asset-pane" style="display:none;">
                   <div style="display:flex;justify-content:flex-end;margin-bottom:6px;">
                     <button id="btn-fde-assets-refresh" class="btn btn-ghost btn-xs">🔄 刷新清单</button>
                   </div>
                   <div id="fde-role-assets-list" style="max-height:220px;overflow:auto;"><div class="empty">请先选择岗位...</div></div>
                 </div>
+              </div>
+
+              <div id="fde-doctor-plugin-card" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="panel-grid-2">
+                  <div>
+                    <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                      <strong style="font-size:13px;">🩺 Stage 02 · 连接器与五契约体检 (Doctor)</strong>
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
+                          <input id="fde-doctor-live" type="checkbox" /> 活体 TCP
+                        </label>
+                        <button id="btn-fde-doctor-run" class="btn btn-primary btn-xs">运行体检</button>
+                      </div>
+                    </div>
+                    <div id="fde-doctor-result" class="mt-8"><div class="empty">点击「运行体检」校验环境变量、明文密钥与只读策略一致性</div></div>
+                  </div>
+                  <div>
+                    <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                      <strong style="font-size:13px;">🔌 钉扎插件同步 (fde_plugin.v1)</strong>
+                      <button id="btn-fde-plugins-refresh" class="btn btn-ghost btn-xs">🔄 刷新插件</button>
+                    </div>
+                    <div id="fde-plugin-list" class="mt-8" style="max-height:110px;overflow:auto;"><div class="empty">点击刷新发现已钉扎插件...</div></div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                      <select id="fde-plugin-select" class="input input-xs" style="min-width:150px;"><option value="">-- 选择插件 --</option></select>
+                      <input id="fde-plugin-params" class="input input-xs flex-1 mono" style="min-width:140px;" type="text" value="{}" placeholder='params JSON' />
+                      <button id="btn-fde-plugin-run" class="btn btn-primary btn-xs">▶ 运行插件</button>
+                    </div>
+                    <div id="fde-plugin-result" class="mt-8"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="fde-diff-card" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                  <strong style="font-size:13px;">🔀 Stage 03 · 双版本 Diff 对照与退化预警</strong>
+                  <button id="btn-fde-diff-run" class="btn btn-primary btn-xs">执行 Diff 对照</button>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                  <input id="fde-diff-base-dir" class="input input-xs flex-1 mono" style="min-width:200px;" type="text" placeholder="基准版本绝对路径 (base_dir)" />
+                  <input id="fde-diff-target-dir" class="input input-xs flex-1 mono" style="min-width:200px;" type="text" placeholder="目标版本绝对路径 (可选，默认当前选中岗位)" />
+                </div>
+                <div id="fde-diff-result" class="mt-8"><div class="empty">填写 base_dir 后比对 corpus / connectors / guards / exam 变更与高危退化</div></div>
               </div>
 
               <div id="fde-lifecycle-pipeline" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
@@ -1335,6 +1418,23 @@
                 </div>
                 <div class="muted-text" style="margin-top:4px;font-size:12px;">聚合运行期 <code>zero_hit</code>、<code>guard_blocked</code>、<code>handoff_escalated</code> 与待审核 <code>supersedes</code> 冲突（CLI 同源：<code>agent-body body role gaps &lt;role_id&gt;</code>）。</div>
                 <div id="fde-gaps-box" class="mt-8"><div class="empty">选择岗位后加载盲区飞轮聚合报告...</div></div>
+              </div>
+
+              <div class="card mt-12" id="fde-clone-export-card">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                  <strong>📦 Stage 05 · 去敏导出与跨客户参数化克隆</strong>
+                  <button id="btn-fde-export-sanitize" class="btn btn-ghost btn-xs">🧹 一键去敏导出</button>
+                </div>
+                <div class="muted-text" style="margin-top:4px;font-size:12px;">导出自动剥离明文密钥/私网 IP/内网域名；克隆时未解析的 <code>{{PLACEHOLDER}}</code> 将按 Fail-Closed 阻断。</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                  <input id="fde-clone-template-dir" class="input input-xs flex-1 mono" style="min-width:190px;" type="text" placeholder="模板目录 (可选，默认当前岗位)" />
+                  <input id="fde-clone-out-dir" class="input input-xs flex-1 mono" style="min-width:190px;" type="text" placeholder="输出目录 out_dir (必填)" />
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                  <input id="fde-clone-bindings" class="input input-xs flex-1 mono" style="min-width:220px;" type="text" value="{}" placeholder='bindings JSON，如 {"CUSTOMER_NAME":"Acme"}' />
+                  <button id="btn-fde-clone-run" class="btn btn-primary btn-xs">🧬 参数化克隆</button>
+                </div>
+                <div id="fde-clone-result" class="mt-8"></div>
               </div>
             </div>
           </div>

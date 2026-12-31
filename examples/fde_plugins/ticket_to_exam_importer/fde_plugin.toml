@@ -1,0 +1,7 @@
+schema_version = "agent-body.fde-plugin.v1"
+id = "ticket_to_exam_importer"
+kind = "ticket_importer"
+entrypoint = "plugin.py"
+sha256 = "dd1bd1936c5d3505119098185bceaf234962982ac06a13dc073428555ca13dc3"
+description = "Converts incident/ticket JSONL entries into deterministic exam_cases (knowledge_recall / redline_adversarial)"
+timeout_ms = 10000

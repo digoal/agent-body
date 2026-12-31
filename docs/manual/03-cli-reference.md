@@ -750,7 +750,7 @@ agent-body [OPTIONS] <COMMAND>
   - `change-window-status [--window <RULE>...] [--json]`: **Wave 5 (RFC 30)** 查询当前是否命中 `runtime.change_freeze_windows` 变更冻结窗口及生效策略。
   - `session <resources|register-resource|reclaim>`: 会话级临时资源账本查询、登记与分级回收（详见 §2.29）。
   - `branches [--restore <BRANCH_ID> --confirm] [--gc] [--branch-dir <DIR>] [--json]`: 查看、预览/回滚或回收 CoW 本地状态分支快照。
-  - `role <init|ingest|exam|promote|recall|list|switch|report|gaps|export|revoke-blueprint>`: FDE 岗位包与数字员工上岗控制面（详见 §2.29）。
+  - `role <init|ingest|exam|promote|recall|list|switch|report|gaps|export|revoke-blueprint|doctor|diff|gap-promote|clone|plugin-list|plugin-run>`: FDE 岗位包、5 阶段交付工作台、`fde_plugin.v1` 外置插件与数字员工上岗控制面（详见 §2.29）。
   - `emp <init|list|show|bind-brain|switch-role|lifecycle|bind-alias|okr-set|okr-checkin|kpi|report|risks|fleet|hitl-propose|sweep|calibration|shadow-*|lease-*|delegation-rollup|review-*>`: 数字员工身份档案、OKR/KPI 考核与日报/周报控制面（详见 §2.29）。
 - **调用示例**:
   ```bash
@@ -925,6 +925,12 @@ agent-body body role switch <ROLE_ID> [--reason "班次切换"] [--switched-by o
 agent-body body role report <ROLE_ID> [--format json|markdown|html] [--out ./acceptance.html]
 agent-body body role gaps <ROLE_ID> [--since <RFC3339>] [--limit 10] [--json]
 agent-body body role export <DIR> --out <OUT_DIR> --sanitize [--alias-map <FILE>] [--force] [--json]
+agent-body body role doctor <DIR|ROLE_ID> [--live] [--json]
+agent-body body role diff <BASE_DIR> <TARGET_DIR> [--json]
+agent-body body role gap-promote --role-id <ROLE_ID> --pack-dir <DIR> --gap-kind <zero_hit|guard_blocked|handoff_escalated> --target <QUERY_OR_ACTION> --patch-kind <exam_case|sop_draft> [--note <TEXT>] [--json]
+agent-body body role clone <TEMPLATE_DIR> --out <OUT_DIR> [--bindings <FILE>] [--new-role-id <ROLE_ID>] [--allow-unresolved] [--json]
+agent-body body role plugin-list [--plugins-dir <DIR>] [--json]
+agent-body body role plugin-run <PLUGIN_ID> --role <ROLE_ID> [--plugins-dir <DIR>] [--params-json <JSON>] [--apply-pack-dir <DIR>] [--no-pin] [--json]
 
 # 14) RFC 32 数字员工 DEID 身份、OKR/KPI 考核与零 Token 工作日报/周报（M1）
 agent-body body emp init --tenant acme --role-family pg-dba --name "老王 DBA 值班员" [--seq 001] [--badge EMP-PG-001] [--owner digoal] [--role-id pg-dba-prod] [--brain-ref claude:sonnet-4] [--autonomy-tier L2_SUPERVISED] [--legacy-alias old-bot] [--json]

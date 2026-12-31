@@ -72,7 +72,22 @@ agent-body body role gaps my-role --limit 10 --json
 
 # 跨客户去敏结晶导出（强制 fail-closed 自检，支持可选 --alias-map TOML/JSON 自定义业务别名替换）
 agent-body body role export ./my-role-pack --out ./exported-skeleton --sanitize [--alias-map ./aliases.toml] --json
+
+# RFC 39 FDE 5 阶段交付工作台 CLI（体检 / 差异比对 / 盲区回流 / 参数化克隆 / fde_plugin.v1 外置插件）
+agent-body body role doctor ./my-role-pack [--live] [--json]
+agent-body body role diff ./base-pack ./target-pack [--json]
+agent-body body role gap-promote --role-id my-role --pack-dir ./my-role-pack --gap-kind zero_hit --target "<QUERY>" --patch-kind exam_case [--note "<TEXT>"] [--json]
+agent-body body role clone ./template-pack --out ./client-pack [--bindings ./bindings.toml] [--new-role-id client-role] [--allow-unresolved] [--json]
+agent-body body role plugin-list [--plugins-dir ./examples/fde_plugins] [--json]
+agent-body body role plugin-run doc_parser --role my-role [--params-json '{"id":"ops","slot":"sop","text":"..."}'] [--apply-pack-dir ./my-role-pack] [--no-pin] [--json]
 ```
+
+仓库内置 `fde_plugin.v1` 外置边界拓展插件（位于 `examples/fde_plugins/`，强制 SHA-256 钉扎、超时封顶与 Fail-Closed 双重消毒）：
+- `doc_parser`：清洗 HTML/文档文本并生成安全语料切片；
+- `pg_schema_introspector`：解析 DDL 并提取表节点与外键关系边；
+- `ticket_to_exam_importer`：将历史工单转换为 `knowledge_recall` / `redline_adversarial` 考卷用例。
+
+WebUI 的 **5 阶段交付工作台**（`src/web/assets/js/15_fde_workbench.js`）串联：建档体检（`doctor`）→ 素材摄取与插件运行 → 影子考场验收与差异比对（`diff`）→ 盲区回流（`gap-promote`）→ 去敏导出与参数化克隆（`clone`）。
 
 ## 4. 验收红线清单
 

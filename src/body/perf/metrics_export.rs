@@ -274,6 +274,60 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
         );
     }
 
+    let fde_doctor = crate::ecosystem::role_pack_doctor::fde_doctor_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_fde_doctor_runs_total Cumulative FDE role pack doctor checks."));
+    append_line(&mut out, format_args!("# TYPE agent_body_fde_doctor_runs_total counter"));
+    for (outcome, count) in fde_doctor {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_fde_doctor_runs_total{{outcome=\"{}\"}} {count}",
+                escape_label(outcome)
+            ),
+        );
+    }
+
+    let fde_gap = crate::ecosystem::role_pack_workbench::fde_gap_promotions_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_fde_gap_promotions_total Cumulative FDE gap-to-patch promotions."));
+    append_line(&mut out, format_args!("# TYPE agent_body_fde_gap_promotions_total counter"));
+    for (target_kind, outcome, count) in fde_gap {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_fde_gap_promotions_total{{target_kind=\"{}\",outcome=\"{}\"}} {count}",
+                escape_label(target_kind),
+                escape_label(outcome)
+            ),
+        );
+    }
+
+    let fde_clone = crate::ecosystem::role_pack_workbench::fde_clone_runs_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_fde_clone_runs_total Cumulative FDE cross-customer role pack clones."));
+    append_line(&mut out, format_args!("# TYPE agent_body_fde_clone_runs_total counter"));
+    for (outcome, count) in fde_clone {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_fde_clone_runs_total{{outcome=\"{}\"}} {count}",
+                escape_label(outcome)
+            ),
+        );
+    }
+
+    let fde_plugin = crate::ecosystem::role_pack_plugin::fde_plugin_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_fde_plugin_runs_total Cumulative FDE external plugin executions."));
+    append_line(&mut out, format_args!("# TYPE agent_body_fde_plugin_runs_total counter"));
+    for (kind, outcome, count) in fde_plugin {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_fde_plugin_runs_total{{kind=\"{}\",outcome=\"{}\"}} {count}",
+                escape_label(kind),
+                escape_label(outcome)
+            ),
+        );
+    }
+
     append_line(&mut out, format_args!("# HELP agent_body_evolution_slow_drift_alerts Number of active slow-drift alerts against recent v2_endgame snapshots."));
     append_line(&mut out, format_args!("# TYPE agent_body_evolution_slow_drift_alerts gauge"));
     append_line(&mut out, format_args!("agent_body_evolution_slow_drift_alerts {}", evo.slow_drift_alerts));

@@ -1,0 +1,7 @@
+schema_version = "agent-body.fde-plugin.v1"
+id = "doc_parser"
+kind = "parser"
+entrypoint = "plugin.py"
+sha256 = "3a32c1375507c1e4068415b346eb155b8c723f09057de647336a6e4969383ec6"
+description = "Converts raw text, Markdown, CSV, or HTML documents into normalized corpus_items"
+timeout_ms = 10000
