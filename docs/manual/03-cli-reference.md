@@ -974,7 +974,18 @@ agent-body body emp card <ID> [--json]
 agent-body body emp shift-dispatch <ID> --task-id <TASK_ID> [--ticket <TICKET>] [--summary <TEXT>] [--ttl-secs <SECS>] [--delegate-to <TARGET>] [--allow-tool <TOOL>] [--allow-path <PATH>] [--json]
 agent-body body emp shift-complete <ID> --task-id <TASK_ID> --fencing-token <TOKEN> [--session-id <SID>] [--ticket <TICKET>] [--file <PATH>] [--contract-id <CID>] [--summary <TEXT>] [--json]
 
-# 18) SIEM 审计事件外发导出（JSONL / OTLP-JSON 文件或 HTTP/HTTPS Webhook）
+# 18) RFC 40 CEO 经济账、HR 人才漏斗与 PIP、数字员工证据化自省闭环
+# 标准闭环顺序：exec-summary / hr-funnel / pip-start -> pip-status -> pip-close / self-retro -> retro-commit -> retro-list
+agent-body body emp exec-summary [--window 7d] [--hour-rate 65.0] [--mins-per-ticket 35.0] [--usd-per-1m-tokens 6.0] [--json]
+agent-body body emp hr-funnel [--window 7d] [--json]
+agent-body body emp pip-start <ID> --owner <OWNER> --reason <REASON> [--target-kpi 75.0] [--require-zero-redlines] [--min-tickets 3] [--min-followup-improved 0] [--due-days 14] [--json]
+agent-body body emp pip-status <ID> [--window 14d] [--json]
+agent-body body emp pip-close <ID> --pip-id <PIP_ID> --outcome <passed|extended|retired> [--note <NOTE>] [--json]
+agent-body body emp self-retro <ID> [--window 7d] [--json]
+agent-body body emp retro-commit <ID> [--window 7d] [--well <TEXT>] [--wrong <TEXT>] [--evidence-ref <REF>] [--root-cause <TEXT>] [--commit <CATEGORY:RULE>] [--json]
+agent-body body emp retro-list <ID> [--limit 10] [--json]
+
+# 19) SIEM 审计事件外发导出（JSONL / OTLP-JSON 文件或 HTTP/HTTPS Webhook）
 agent-body audit siem-export [--format jsonl|otlp-json] [--output <PATH>] [--webhook-url <URL>] [--limit <N>] [--timeout-secs <SECS>]
 ```
 

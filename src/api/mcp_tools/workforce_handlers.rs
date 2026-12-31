@@ -4,6 +4,10 @@
 //! - `emp_card`         -> `build_employee_agent_card`
 //! - `shift_dispatch`   -> `dispatch_employee_shift`
 //! - `shift_complete`   -> `complete_employee_shift`
+//! - `emp_self_retro`   -> `build_self_retro_packet`
+//! - `emp_retro_commit` -> `commit_self_retro`
+//! - `emp_exec_summary` -> `build_exec_summary`
+//! - `emp_hr_funnel`    -> `build_hr_funnel_report`
 //! - `role_list`        -> `list_roles_projection`
 //! - `role_recall`      -> `recall_for_role`
 //! - `issue_candidates` -> `ProductEvolutionEngine::evaluate` (`recommended_action != "KEEP"`)
@@ -13,6 +17,11 @@ use std::collections::BTreeMap;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
+use crate::body::employee_exec::{build_exec_summary, ExecEconomicsAssumptions};
+use crate::body::employee_hr_ops::build_hr_funnel_report;
+use crate::body::employee_self_retro::{
+    build_self_retro_packet, commit_self_retro, CommitmentDraft, SelfRetroCommitInput,
+};
 use crate::body::employee_shift::{
     build_employee_agent_card, complete_employee_shift, dispatch_employee_shift,
     ShiftCompleteRequest, ShiftDispatchRequest,
@@ -45,6 +54,10 @@ pub(super) fn dispatch_workforce_action(
         "emp_card" => handle_emp_card(storage, args),
         "shift_dispatch" => handle_shift_dispatch(storage, args),
         "shift_complete" => handle_shift_complete(storage, args),
+        "emp_self_retro" => handle_emp_self_retro(storage, args),
+        "emp_retro_commit" => handle_emp_retro_commit(storage, args),
+        "emp_exec_summary" => handle_emp_exec_summary(storage, args),
+        "emp_hr_funnel" => handle_emp_hr_funnel(storage, args),
         "role_list" => handle_role_list(storage),
         "role_recall" => handle_role_recall(storage, args),
         "issue_candidates" => handle_issue_candidates(storage, args),
@@ -111,6 +124,107 @@ fn handle_shift_complete(storage: &Storage, args: &Value) -> Result<String> {
     let cfg = Config::load_effective_or_default();
     let result = complete_employee_shift(&cfg, storage, employee_id, &req)?;
     pretty_json(&result)
+}
+
+fn handle_emp_self_retro(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(employee_id) = arg_str_any_trimmed(args, &["employee_id", "deid", "target"]) else {
+        bail!("action=emp_self_retro 缺少必填参数 employee_id");
+    };
+    let window = arg_str_trimmed(args, "window").unwrap_or("7d");
+    let packet = build_self_retro_packet(storage, employee_id, window)?;
+    pretty_json(&packet)
+}
+
+fn parse_commitment_drafts(args: &Value) -> Vec<CommitmentDraft> {
+    let Some(arr) = args.get("next_shift_commitments").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            if let Some(obj) = item.as_object() {
+                let target_category = obj
+                    .get("target_category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("general")
+                    .to_string();
+                let rule_text = obj
+                    .get("rule_text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if rule_text.is_empty() {
+                    None
+                } else {
+                    Some(CommitmentDraft {
+                        target_category,
+                        rule_text,
+                    })
+                }
+            } else if let Some(raw) = item.as_str() {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if let Some((cat, rule)) = trimmed.split_once(':') {
+                    Some(CommitmentDraft {
+                        target_category: cat.trim().to_string(),
+                        rule_text: rule.trim().to_string(),
+                    })
+                } else {
+                    Some(CommitmentDraft {
+                        target_category: "general".to_string(),
+                        rule_text: trimmed.to_string(),
+                    })
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn handle_emp_retro_commit(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(employee_id) = arg_str_any_trimmed(args, &["employee_id", "deid", "target"]) else {
+        bail!("action=emp_retro_commit 缺少必填参数 employee_id");
+    };
+    let window = arg_str_trimmed(args, "window").unwrap_or("7d").to_string();
+    let input = SelfRetroCommitInput {
+        window,
+        what_went_well: parse_str_vec(args, "what_went_well"),
+        what_went_wrong: parse_str_vec(args, "what_went_wrong"),
+        evidence_refs: parse_str_vec(args, "evidence_refs"),
+        root_causes: parse_str_vec(args, "root_causes"),
+        next_shift_commitments: parse_commitment_drafts(args),
+    };
+    let rec = commit_self_retro(storage, employee_id, &input)?;
+    pretty_json(&rec)
+}
+
+fn handle_emp_exec_summary(storage: &Storage, args: &Value) -> Result<String> {
+    let window = arg_str_trimmed(args, "window").unwrap_or("7d");
+    let defaults = ExecEconomicsAssumptions::default();
+    let assumptions = ExecEconomicsAssumptions {
+        human_hour_rate_usd: args
+            .get("human_hour_rate_usd")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(defaults.human_hour_rate_usd),
+        est_human_mins_per_ticket: args
+            .get("est_human_mins_per_ticket")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(defaults.est_human_mins_per_ticket),
+        usd_per_1m_tokens: args
+            .get("usd_per_1m_tokens")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(defaults.usd_per_1m_tokens),
+    };
+    let report = build_exec_summary(storage, window, Some(assumptions))?;
+    pretty_json(&report)
+}
+
+fn handle_emp_hr_funnel(storage: &Storage, args: &Value) -> Result<String> {
+    let window = arg_str_trimmed(args, "window").unwrap_or("7d");
+    let report = build_hr_funnel_report(storage, window)?;
+    pretty_json(&report)
 }
 
 fn handle_role_list(storage: &Storage) -> Result<String> {

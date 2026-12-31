@@ -792,6 +792,16 @@ pub(super) fn handle_body_emp(
         | EmpCommands::Calibration { .. }) => {
             super::body_emp_review::handle_body_emp_review(other, storage)?;
         }
+        other @ (EmpCommands::ExecSummary { .. }
+        | EmpCommands::HrFunnel { .. }
+        | EmpCommands::PipStart { .. }
+        | EmpCommands::PipStatus { .. }
+        | EmpCommands::PipClose { .. }
+        | EmpCommands::SelfRetro { .. }
+        | EmpCommands::RetroCommit { .. }
+        | EmpCommands::RetroList { .. }) => {
+            super::body_emp_persona::handle_body_emp_persona(other, storage)?;
+        }
     }
     Ok(())
 }

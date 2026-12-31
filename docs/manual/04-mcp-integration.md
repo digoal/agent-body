@@ -181,6 +181,7 @@ Agent 本体向瞬态大脑暴露 47 个原子级感官、反射、海马体与�
 > | **Wave 2/3 数字员工运行期护栏与 22 特征记分卡 (`dev`/`ops`/`full`)** | 9 | `undo_list`, `undo_rollback`, `preflight_edit`, `taint_status`, `taint_clear`, `task_claim`, `task_release`, `task_list`, `feature_scorecard` |
 > | **Wave 4 企业级工作流回执与幂等守卫 (`dev`/`ops`/`full`)** | 4 | `work_receipt_generate`, `work_receipt_verify`, `work_receipt_list`, `idempotency_list` |
 > | **Wave 5 企业执行治理：审批队列/Saga/冻结窗口/委派续期 (`dev`/`ops`/`full`)** | 8 | `approval_request`, `approval_pending`, `approval_decide`, `saga_list`, `saga_compensate`, `task_renew`, `task_delegate`, `change_window_status` |
+> | **RFC 40 数字员工三视角闭环 (`dev`/`ops`/`full`)** | 4 | `emp_self_retro`, `emp_retro_commit`（经 `body_handoff`），`emp_exec_summary`, `emp_hr_funnel`（经 `body_governance`） |
 > | **事实层统一手工收工录入与认识论反馈** | 10 | `fact_asset_upsert`, `fact_segment_upsert`, `fact_segment_delete`, `fact_node_upsert`, `fact_node_delete`, `fact_nodes_list`, `fact_edge_upsert`, `fact_edge_delete`, `fact_edge_feedback`, `fact_edges_list` |
 >
 > **召回回执说明**：`body_brief` / `body_memory_search` 在全档位（**含默认 `core` 档**）均保持零新增必填项，且可直接传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，`<= 8 KiB`）。

@@ -49,7 +49,8 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 13 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate / workforce_hr_adapter)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 60 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E 及 RFC 39 FDE 5 阶段交付工作台与插件 E2E
+├── tests/                   # 61 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E、RFC 39 FDE 5 阶段交付工作台与插件 E2E 及 RFC 40 数字员工 CEO/HR/Self 三视角闭环 E2E
+│   ├── digital_employee_ceo_hr_self_e2e.rs # RFC 40 CEO 经济账、HR 5 阶段人才漏斗与 SoD 安全 PIP、零 Token 证据锚定自省与 body_brief 承诺履约 E2E
 │   ├── fde_delivery_workbench_e2e.rs # RFC 39 FDE 5 阶段交付工作台（doctor/diff/gap-promote/clone）与 fde_plugin.v1 外置插件 SHA-256 钉扎/双重消毒/回写 E2E
 │   ├── cluster_ha_failover_e2e.rs # RFC 38 Wave 3 多节点 HA 控制面原子 CAS 租约、单调 fencing_epoch、写转发/拒绝与故障切换 E2E
 │   ├── im_approval_gateway_e2e.rs # RFC 38 Wave 2 飞书/钉钉/Slack 双向 IM 审批卡片投递、回调验签与幂等回执 E2E

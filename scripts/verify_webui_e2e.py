@@ -965,6 +965,83 @@ def run_browser_checks(
         page.wait_for_selector("#workforce-leaderboard-svg svg", state="visible", timeout=10000)
         print("  ✅ [16/16] 数字员工团队治理驾驶舱（#workforce-fleet-panel + 纯 SVG 排行榜 + dry-run 清扫）正常")
 
+        # [17/17] RFC 40: CEO / HR / Self-Retro 3-persona cockpit & detail tab
+        page.wait_for_selector("#workforce-persona-bar", state="visible", timeout=10000)
+        persona_ok = page.evaluate(
+            """async () => {
+                await loadWorkforcePersonas();
+                const execSum = await apiGet('/api/v1/body/employees/exec-summary?window=7d');
+                const hrFunnel = await apiGet('/api/v1/body/employees/hr-funnel?window=14d');
+                const selfFleet = await apiGet('/api/v1/body/employees/self-retro-fleet?window=7d');
+                const list = await apiGet('/api/v1/body/employees');
+                const emps = Array.isArray(list.employees) ? list.employees : [];
+                const deid = emps.length ? emps[0].deid : '';
+                if (!deid) return { ok: false, reason: 'no employee for RFC 40 check' };
+
+                const retroPost = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/self-retro`, {
+                    window: '7d',
+                    what_went_well: ['e2e deterministic retro'],
+                    what_went_wrong: ['check hallucination guard'],
+                    evidence_refs: ['nonexistent-e2e-ev-001'],
+                    root_causes: [],
+                    next_shift_commitments: [{ target_category: 'shell_guard', rule_text: 'Run dry-run before rm' }]
+                });
+                const pipPost = await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/pip`, {
+                    owner: 'e2e-hr',
+                    reason: 'e2e pip coaching check',
+                    target_min_kpi: 80,
+                    due_days: 14
+                });
+                const pipGet = await apiGet(`/api/v1/body/employees/${encodeURIComponent(deid)}/pip?window=14d`);
+                const pipClose = pipPost && pipPost.pip_id
+                    ? await apiPost(`/api/v1/body/employees/${encodeURIComponent(deid)}/pip/close`, {
+                        pip_id: pipPost.pip_id,
+                        outcome: 'passed',
+                        note: 'e2e-close'
+                    })
+                    : null;
+
+                await loadWorkforceSelfRetroAndPip(deid);
+                return {
+                    ok: Boolean(
+                        execSum && typeof execSum.net_roi_usd === 'number' && execSum.risk_exposure
+                        && hrFunnel && Array.isArray(hrFunnel.stages) && hrFunnel.stages.length === 5
+                        && selfFleet && typeof selfFleet.retro_adoption_rate === 'number'
+                        && retroPost && retroPost.unverified_claims_count === 2
+                        && pipPost && pipPost.pip_id
+                        && pipGet && pipGet.active && pipGet.active.plan && pipGet.active.plan.pip_id === pipPost.pip_id
+                        && pipClose && pipClose.status === 'closed_passed'
+                    ),
+                    deid,
+                    unverified: retroPost && retroPost.unverified_claims_count,
+                    pipStatus: pipClose && pipClose.status
+                };
+            }"""
+        )
+        if not persona_ok.get("ok"):
+            errors.append(f"RFC 40 CEO/HR/Self-Retro REST API 契约异常: {persona_ok}")
+
+        page.click('button.wf-persona-btn[data-wf-persona="ceo"]')
+        page.wait_for_selector("#workforce-ceo-panel", state="visible", timeout=10000)
+        page.click('button.wf-persona-btn[data-wf-persona="hr"]')
+        page.wait_for_selector("#workforce-hr-panel", state="visible", timeout=10000)
+        page.wait_for_selector("#workforce-hr-funnel-svg svg", state="visible", timeout=10000)
+        page.click('button.wf-persona-btn[data-wf-persona="self"]')
+        page.wait_for_selector("#workforce-self-fleet-panel", state="visible", timeout=10000)
+        page.click('button.wf-persona-btn[data-wf-persona="all"]')
+
+        page.click('button.wf-tab-btn[data-wf-tab="self-retro"]')
+        page.wait_for_selector("#wf-tab-self-retro", state="visible", timeout=10000)
+        page.wait_for_selector("#wf-self-retro-packet-box", state="visible", timeout=10000)
+        page.wait_for_selector("#wf-pip-status-box", state="visible", timeout=10000)
+        wf40_h_overflow = page.evaluate(
+            "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+        )
+        if wf40_h_overflow["sw"] > wf40_h_overflow["cw"] + 2:
+            errors.append(f"#view-workforce self-retro 视图存在水平溢出: {wf40_h_overflow}")
+        page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
+        print("  ✅ [17/17] RFC 40 三视角驾驶舱（CEO 经济账 / HR 人才漏斗与 PIP / 数字员工证据化自省 Tab）正常")
+
         browser.close()
 
     if console_errors:

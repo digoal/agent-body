@@ -29,6 +29,8 @@ pub const BODY_HANDOFF_ACTIONS: &[&str] = &[
     "emp_card",
     "shift_dispatch",
     "shift_complete",
+    "emp_self_retro",
+    "emp_retro_commit",
 ];
 
 /// Domain 2 (31 actions): memory governance, undo/preflight, taint guard, HITL approvals, sagas, change window, receipts, idempotency, roles & evolution candidates.
@@ -64,6 +66,8 @@ pub const BODY_GOVERNANCE_ACTIONS: &[&str] = &[
     "role_list",
     "role_recall",
     "issue_candidates",
+    "emp_exec_summary",
+    "emp_hr_funnel",
 ];
 
 /// Domain 3 (11 actions): manual fact graph nodes/edges, assets, and semantic segments.

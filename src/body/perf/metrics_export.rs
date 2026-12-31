@@ -15,19 +15,32 @@ fn escape_label(raw: &str) -> String {
         .replace('\n', "\\n")
 }
 
-/// 从 `hook_telemetry` 事件流零成本聚合 Wave 6 反射总线与交接班链路计数
-fn collect_wave6_telemetry_counts(
-    storage: &dyn StorageProvider,
-) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
-    let mut reflex_counts: BTreeMap<String, u64> = BTreeMap::new();
-    let mut shift_counts: BTreeMap<String, u64> = BTreeMap::new();
+#[derive(Default)]
+struct TelemetryRollupCounts {
+    reflex: BTreeMap<String, u64>,
+    shift: BTreeMap<String, u64>,
+    self_retro: BTreeMap<String, u64>,
+    commitment_followup: BTreeMap<String, u64>,
+    pip_plan: BTreeMap<String, u64>,
+    exec_brief: BTreeMap<String, u64>,
+}
+
+fn inc_label(map: &mut BTreeMap<String, u64>, raw: &str) {
+    let key = raw.trim().to_ascii_lowercase();
+    let slot = map.entry(key).or_insert(0);
+    *slot = slot.saturating_add(1);
+}
+
+/// 从 `hook_telemetry` 事件流零成本聚合 Wave 6 反射总线、交接班链路与 RFC 40 数字员工三角色计数
+fn collect_wave6_telemetry_counts(storage: &dyn StorageProvider) -> TelemetryRollupCounts {
+    let mut counts = TelemetryRollupCounts::default();
     let filter = crate::storage::EventQueryFilter {
         stream: Some(crate::hooks::telemetry_sink::HOOK_TELEMETRY_STREAM.to_string()),
         limit: 0,
         ..Default::default()
     };
     let Ok(records) = storage.event_query(&filter) else {
-        return (reflex_counts, shift_counts);
+        return counts;
     };
     for rec in records {
         let kind = rec.payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
@@ -40,9 +53,7 @@ fn collect_wave6_telemetry_counts(
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| rec.payload.get("action_kind").and_then(|v| v.as_str()))
                     .unwrap_or("unknown");
-                let key = raw.trim().to_ascii_lowercase();
-                let slot = reflex_counts.entry(key).or_insert(0);
-                *slot = slot.saturating_add(1);
+                inc_label(&mut counts.reflex, raw);
             }
             "shift_handover_chain" => {
                 let raw = rec
@@ -52,14 +63,49 @@ fn collect_wave6_telemetry_counts(
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| rec.payload.get("outcome").and_then(|v| v.as_str()))
                     .unwrap_or("unknown");
-                let key = raw.trim().to_ascii_lowercase();
-                let slot = shift_counts.entry(key).or_insert(0);
-                *slot = slot.saturating_add(1);
+                inc_label(&mut counts.shift, raw);
+            }
+            "emp_self_retro" => {
+                let raw = rec
+                    .payload
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("unknown");
+                inc_label(&mut counts.self_retro, raw);
+            }
+            "emp_commitment_followup" => {
+                let raw = rec
+                    .payload
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("unknown");
+                inc_label(&mut counts.commitment_followup, raw);
+            }
+            "emp_hr_pip" => {
+                let raw = rec
+                    .payload
+                    .get("action_kind")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| rec.payload.get("outcome").and_then(|v| v.as_str()))
+                    .unwrap_or("unknown");
+                inc_label(&mut counts.pip_plan, raw);
+            }
+            "emp_exec_brief" => {
+                let raw = rec
+                    .payload
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("ok");
+                inc_label(&mut counts.exec_brief, raw);
             }
             _ => {}
         }
     }
-    (reflex_counts, shift_counts)
+    counts
 }
 
 #[inline]
@@ -168,7 +214,9 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# TYPE agent_body_feature_activation_rate gauge"));
     append_line(&mut out, format_args!("agent_body_feature_activation_rate {activation_rate:.4}"));
 
-    let (reflex_counts, shift_counts) = collect_wave6_telemetry_counts(storage);
+    let counts = collect_wave6_telemetry_counts(storage);
+    let reflex_counts = counts.reflex;
+    let shift_counts = counts.shift;
     append_line(&mut out, format_args!("# HELP agent_body_reflex_bus_events_total Cumulative reflex activation bus telemetry events by decision."));
     append_line(&mut out, format_args!("# TYPE agent_body_reflex_bus_events_total counter"));
     if reflex_counts.is_empty() {
@@ -196,6 +244,70 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
                 format_args!(
                     "agent_body_employee_shifts_total{{status=\"{}\"}} {count}",
                     escape_label(&status)
+                ),
+            );
+        }
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_emp_self_retro_total Cumulative digital employee self-retrospective commits by outcome."));
+    append_line(&mut out, format_args!("# TYPE agent_body_emp_self_retro_total counter"));
+    if counts.self_retro.is_empty() {
+        append_line(&mut out, format_args!("agent_body_emp_self_retro_total{{outcome=\"none\"}} 0"));
+    } else {
+        for (outcome, count) in counts.self_retro {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_emp_self_retro_total{{outcome=\"{}\"}} {count}",
+                    escape_label(&outcome)
+                ),
+            );
+        }
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_emp_commitment_followup_total Cumulative self-retrospective commitment follow-up evaluations by status."));
+    append_line(&mut out, format_args!("# TYPE agent_body_emp_commitment_followup_total counter"));
+    if counts.commitment_followup.is_empty() {
+        append_line(&mut out, format_args!("agent_body_emp_commitment_followup_total{{status=\"none\"}} 0"));
+    } else {
+        for (status, count) in counts.commitment_followup {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_emp_commitment_followup_total{{status=\"{}\"}} {count}",
+                    escape_label(&status)
+                ),
+            );
+        }
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_emp_pip_plan_total Cumulative HR PIP plan lifecycle events by action."));
+    append_line(&mut out, format_args!("# TYPE agent_body_emp_pip_plan_total counter"));
+    if counts.pip_plan.is_empty() {
+        append_line(&mut out, format_args!("agent_body_emp_pip_plan_total{{action=\"none\"}} 0"));
+    } else {
+        for (action, count) in counts.pip_plan {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_emp_pip_plan_total{{action=\"{}\"}} {count}",
+                    escape_label(&action)
+                ),
+            );
+        }
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_emp_exec_brief_total Cumulative CEO executive economics summary queries by outcome."));
+    append_line(&mut out, format_args!("# TYPE agent_body_emp_exec_brief_total counter"));
+    if counts.exec_brief.is_empty() {
+        append_line(&mut out, format_args!("agent_body_emp_exec_brief_total{{outcome=\"none\"}} 0"));
+    } else {
+        for (outcome, count) in counts.exec_brief {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_emp_exec_brief_total{{outcome=\"{}\"}} {count}",
+                    escape_label(&outcome)
                 ),
             );
         }

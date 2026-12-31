@@ -479,4 +479,104 @@ pub(crate) enum EmpCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "CEO 经营经济账、战略目标汇总与风险敞口摘要（RFC 40）")]
+    ExecSummary {
+        #[arg(long, default_value = "7d", help = "统计窗口（如 24h / 7d / 30d）")]
+        window: String,
+        #[arg(long, default_value_t = 65.0, help = "估算人力时薪（USD）")]
+        hour_rate: f64,
+        #[arg(long, default_value_t = 35.0, help = "估算单票节省人时（分钟）")]
+        mins_per_ticket: f64,
+        #[arg(long, default_value_t = 6.0, help = "估算百万 Token 单价（USD）")]
+        usd_per_1m_tokens: f64,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "HR 5 阶段人才漏斗、转正阻断、PIP 与校准报告（RFC 40）")]
+    HrFunnel {
+        #[arg(long, default_value = "7d", help = "统计窗口（如 24h / 7d / 30d）")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "为数字员工发起结构化 PIP 辅导整改计划（RFC 40）")]
+    PipStart {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "PIP 负责人")]
+        owner: String,
+        #[arg(long, help = "发起原因")]
+        reason: String,
+        #[arg(long, default_value_t = 75.0, help = "目标最低 KPI")]
+        target_kpi: f64,
+        #[arg(long, default_value_t = true, help = "是否要求零红线违约")]
+        require_zero_redlines: bool,
+        #[arg(long, default_value_t = 3, help = "目标最低关单数")]
+        min_tickets: usize,
+        #[arg(long, default_value_t = 0, help = "要求改进的承诺履约数")]
+        min_followup_improved: usize,
+        #[arg(long, default_value_t = 14, help = "整改周期（天）")]
+        due_days: u32,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "查看数字员工当前 PIP 达标验真状态与历史记录（RFC 40）")]
+    PipStatus {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value = "14d", help = "评估窗口")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "结案数字员工 PIP 整改计划（RFC 40）")]
+    PipClose {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "PIP 计划 ID")]
+        pip_id: String,
+        #[arg(long, help = "结案结果: passed | extended | retired")]
+        outcome: String,
+        #[arg(long, default_value = "", help = "结案备注")]
+        note: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "拉取数字员工证据化自省包与承诺履约验证（RFC 40）")]
+    SelfRetro {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value = "7d", help = "统计窗口（如 24h / 7d / 30d）")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "提交证据锚定的数字员工自我复盘与下班承诺（RFC 40）")]
+    RetroCommit {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value = "7d", help = "统计窗口")]
+        window: String,
+        #[arg(long = "well", help = "做得好的点（可重复）")]
+        well: Vec<String>,
+        #[arg(long = "wrong", help = "待改进问题（可重复）")]
+        wrong: Vec<String>,
+        #[arg(long = "evidence-ref", help = "锚定的真实 evidence_id/event_id（可重复）")]
+        evidence_refs: Vec<String>,
+        #[arg(long = "root-cause", help = "根因分析（可重复）")]
+        root_causes: Vec<String>,
+        #[arg(long = "commit", help = "下班承诺，格式 category:rule（最多 3 条）")]
+        commits: Vec<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "列出数字员工历史自我复盘记录（RFC 40）")]
+    RetroList {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value_t = 10, help = "返回条数上限")]
+        limit: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }

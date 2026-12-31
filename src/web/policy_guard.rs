@@ -580,6 +580,9 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ("/reviews/peer", "emp_review_peer"),
                 ("/reviews/manager", "emp_review_manager"),
                 ("/reviews", "emp_review_open"),
+                ("/self-retro", "emp_retro_commit"),
+                ("/pip/close", "emp_lifecycle"),
+                ("/pip", "emp_lifecycle"),
             ]
             .into_iter()
             .find_map(|(suffix, act)| {

@@ -38,6 +38,7 @@ pub mod artifact_endpoints;
 pub mod core_endpoints;
 pub mod employee_endpoints;
 pub mod employee_lease_endpoints;
+pub mod employee_persona_endpoints;
 pub mod employee_review_endpoints;
 pub mod employee_shadow_endpoints;
 pub mod enterprise_endpoints;

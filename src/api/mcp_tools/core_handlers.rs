@@ -59,6 +59,25 @@ impl McpToolRegistry {
                 if include_receipt {
                     text.push_str(&output.receipt.render_markdown_block());
                 }
+                let explicit_emp = args
+                    .get("employee_id")
+                    .or_else(|| args.get("deid"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some((emp_ref, _)) =
+                    crate::body::employee_lease::resolve_bound_employee_ref(explicit_emp)
+                {
+                    if let Some(block) =
+                        crate::body::employee_self_retro::build_brief_commitment_block(
+                            &self.storage,
+                            &emp_ref,
+                        )
+                    {
+                        text.push_str("\n\n");
+                        text.push_str(&block);
+                    }
+                }
                 Ok(text)
             }
 

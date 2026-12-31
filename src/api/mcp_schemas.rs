@@ -228,6 +228,7 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "emp_card",
     "shift_dispatch",
     "shift_complete",
+    "emp_self_retro", "emp_retro_commit", "emp_exec_summary", "emp_hr_funnel",
     "role_list",
     "role_recall",
     "issue_candidates",
@@ -1001,8 +1002,8 @@ mod tests {
 
     #[test]
     fn domain_tools_form_disjoint_exact_partition_of_all_body_state_actions() {
-        assert_eq!(BODY_HANDOFF_ACTIONS.len(), 14);
-        assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 31);
+        assert_eq!(BODY_HANDOFF_ACTIONS.len(), 16);
+        assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 33);
         assert_eq!(BODY_FACT_WRITE_ACTIONS.len(), 11);
         assert_eq!(BODY_OPS_STATE_ACTIONS.len(), 39);
 
@@ -1122,7 +1123,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 95);
+        assert_eq!(full_actions.len(), 99);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()

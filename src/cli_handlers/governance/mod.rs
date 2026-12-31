@@ -2,6 +2,7 @@ mod audit;
 mod bench_feedback;
 mod body;
 mod body_emp;
+mod body_emp_persona;
 mod body_emp_review;
 mod body_enterprise;
 mod body_guardrails;

@@ -1466,6 +1466,54 @@
               </div>
               <div class="muted-text" style="margin-top:4px;font-size:12px;">唯一数字身份（DEID / UID）、换脑不断账、五维 KPI 雷达与趋势图、OKR 反指标一票否决（HITL 建议）与日报/周报证据导出（CLI 同源：<code>agent-body body emp list|kpi|okr|report</code>）。</div>
 
+              <div id="workforce-persona-bar" class="mt-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(37,99,235,0.04));">
+                <strong style="font-size:12px;margin-right:4px;">视角切换：</strong>
+                <button class="btn btn-primary btn-xs wf-persona-btn" data-wf-persona="all">🌐 全景模式</button>
+                <button class="btn btn-ghost btn-xs wf-persona-btn" data-wf-persona="ceo">👔 CEO 经营驾驶舱</button>
+                <button class="btn btn-ghost btn-xs wf-persona-btn" data-wf-persona="hr">🧑‍💼 HR 人才与绩效台</button>
+                <button class="btn btn-ghost btn-xs wf-persona-btn" data-wf-persona="self">🪞 数字员工自省档案</button>
+              </div>
+
+              <div id="workforce-ceo-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  <strong style="font-size:13px;">👔 CEO 经营经济账与风险控制面 (RFC 40)</strong>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+                    <select id="wf-ceo-window" class="input input-xs" style="width:70px;"><option value="7d" selected>7d</option><option value="14d">14d</option><option value="30d">30d</option></select>
+                    <input id="wf-ceo-hour-rate" class="input input-xs" style="width:70px;" type="number" value="65" title="人力时薪 USD" />
+                    <input id="wf-ceo-mins-ticket" class="input input-xs" style="width:70px;" type="number" value="35" title="单票节省分钟" />
+                    <input id="wf-ceo-token-price" class="input input-xs" style="width:70px;" type="number" value="6" title="百万Token单价 USD" />
+                    <button id="btn-wf-ceo-refresh" class="btn btn-ghost btn-xs">刷新经营账</button>
+                  </div>
+                </div>
+                <div id="workforce-ceo-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;"></div>
+                <div class="panel-grid-2">
+                  <div class="card"><div style="font-size:12px;font-weight:600;margin-bottom:4px;">战略目标达成汇总 (team_goal_ref)</div><div id="workforce-ceo-goals"></div></div>
+                  <div class="card"><div style="font-size:12px;font-weight:600;margin-bottom:4px;">跨大脑单位经济账</div><div id="workforce-ceo-brains"></div></div>
+                </div>
+                <div id="workforce-ceo-recs" class="mt-8"></div>
+              </div>
+
+              <div id="workforce-hr-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                  <strong style="font-size:13px;">🧑‍💼 HR 5 阶段人才漏斗与 PIP 整改台 (RFC 40)</strong>
+                  <button id="btn-wf-hr-refresh" class="btn btn-ghost btn-xs">刷新漏斗</button>
+                </div>
+                <div id="workforce-hr-meta" class="muted-text" style="font-size:12px;margin-bottom:6px;">加载中...</div>
+                <div class="panel-grid-2">
+                  <div class="card"><div style="font-size:12px;font-weight:600;margin-bottom:4px;">人才生命周期漏斗 (Pure SVG)</div><div id="workforce-hr-funnel-svg"></div></div>
+                  <div class="card"><div style="font-size:12px;font-weight:600;margin-bottom:4px;">流转阻断与 PIP 待批清单 (点击跳转)</div><div id="workforce-hr-pipeline-list" style="max-height:170px;overflow:auto;"></div></div>
+                </div>
+              </div>
+
+              <div id="workforce-self-fleet-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
+                <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                  <strong style="font-size:13px;">🪞 数字员工自省与承诺履约总览 (RFC 40)</strong>
+                  <button id="btn-wf-self-fleet-refresh" class="btn btn-ghost btn-xs">刷新自省总览</button>
+                </div>
+                <div id="workforce-self-fleet-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;"></div>
+                <div id="workforce-self-fleet-list" style="max-height:150px;overflow:auto;"></div>
+              </div>
+
               <div id="workforce-live-drift-panel" class="mt-8" style="padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.015));">
                 <div class="item-top" style="flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                   <strong style="font-size:13px;">🚨 在岗运行与目标偏离雷达 (Live Status · Goal Drift · HITL Queue)</strong>
@@ -1550,6 +1598,7 @@
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="okr">OKR 与反指标</button>
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reports">日报/周报与风险</button>
                     <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="reviews">考评与校准 (360)</button>
+                    <button class="btn btn-ghost btn-xs wf-tab-btn" data-wf-tab="self-retro">🪞 自我复盘与 PIP</button>
                   </div>
                 </div>
                 <div id="workforce-selected-health-strip" class="mb-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
@@ -1694,6 +1743,44 @@
                 </div>
                 <div id="wf-tab-reviews" class="wf-tab-pane" style="display:none;">
                   <div id="wf-review-panel"><div class="empty">请先选择数字员工以查看 360 考评与校准</div></div>
+                </div>
+                <div id="wf-tab-self-retro" class="wf-tab-pane" style="display:none;">
+                  <div class="panel-grid-2">
+                    <div class="card">
+                      <div class="item-top" style="margin-bottom:6px;">
+                        <strong style="font-size:12px;">🪞 自省证据包与承诺履约</strong>
+                        <button id="btn-wf-self-retro-refresh" class="btn btn-ghost btn-xs">刷新</button>
+                      </div>
+                      <div id="wf-self-retro-packet-box"><div class="empty">选择数字员工后加载证据化自省包</div></div>
+                      <div class="mt-8" style="border-top:1px dashed var(--border);padding-top:6px;">
+                        <div style="font-size:12px;font-weight:600;margin-bottom:4px;">提交证据锚定自省</div>
+                        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                          <input id="wf-retro-well" class="input input-xs" style="flex:1;min-width:120px;" type="text" placeholder="做得好的点" />
+                          <input id="wf-retro-wrong" class="input input-xs" style="flex:1;min-width:120px;" type="text" placeholder="待改进问题" />
+                          <input id="wf-retro-evref" class="input input-xs" style="width:130px;" type="text" placeholder="evidence_id" />
+                          <input id="wf-retro-commit" class="input input-xs" style="flex:1;min-width:150px;" type="text" placeholder="下班承诺 category:rule" />
+                          <button id="btn-wf-retro-commit" class="btn btn-primary btn-xs">落账自省</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">历史自省记录</div>
+                      <div id="wf-self-retro-history-box" style="max-height:110px;overflow:auto;margin-bottom:8px;"></div>
+                      <div style="font-size:12px;font-weight:600;margin-bottom:4px;border-top:1px dashed var(--border);padding-top:6px;">HR PIP 整改计划</div>
+                      <div id="wf-pip-status-box" style="margin-bottom:6px;"></div>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;">
+                        <input id="wf-pip-owner" class="input input-xs" style="width:90px;" type="text" placeholder="owner" value="hr-lead" />
+                        <input id="wf-pip-reason" class="input input-xs" style="flex:1;min-width:110px;" type="text" placeholder="整改原因" />
+                        <input id="wf-pip-target-kpi" class="input input-xs" style="width:70px;" type="number" value="75" />
+                        <button id="btn-wf-pip-start" class="btn btn-ghost btn-xs">发起 PIP</button>
+                      </div>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                        <input id="wf-pip-close-id" class="input input-xs" style="flex:1;min-width:110px;" type="text" placeholder="pip_id" />
+                        <select id="wf-pip-close-outcome" class="input input-xs" style="width:100px;"><option value="passed">passed</option><option value="extended">extended</option><option value="retired">retired</option></select>
+                        <button id="btn-wf-pip-close" class="btn btn-ghost btn-xs">结案</button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <div id="workforce-shadow-panel" class="card mt-12">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">

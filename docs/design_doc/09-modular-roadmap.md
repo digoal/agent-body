@@ -102,7 +102,8 @@ gantt
   - 本地 WebUI / REST / SSE 控制面与 `emp card` + `shift handover` 本地协作流；
   - **外部 OIDC / SSO 身份集成（RFC 38 Wave 1）**：支持 EdDSA JWKS / HS256 JWT、RFC 7662 Token Introspection、UserInfo 端点与加密级 SoD `decided_by` 绑定（`GET /api/v1/auth/whoami`）；
   - **双向 IM 审批网关（RFC 38 Wave 2）**：基于 `contrib/workforce_hr_adapter` + `src/web/im_gateway.rs` 实现飞书 / 钉钉 / Slack 卡片投递、回调验签与幂等回执（`body approval-dispatch`、`POST /api/v1/connectors/im/dispatch`、`POST /api/v1/connectors/im/callback/{feishu|dingtalk|slack}`）；
-  - **多节点 HA 控制面（RFC 38 Wave 3）**：基于原子文件 CAS + `coordination_locks` 租约与单调 `fencing_epoch` 实现主备选举、写请求转发/拒绝、主动让位与就绪探针（`mesh ha-status`、`mesh ha-step-down`、`GET /healthz`、`GET /readyz?role=leader`、`GET /api/v1/cluster/status`、`POST /api/v1/cluster/step-down`）。
+  - **多节点 HA 控制面（RFC 38 Wave 3）**：基于原子文件 CAS + `coordination_locks` 租约与单调 `fencing_epoch` 实现主备选举、写请求转发/拒绝、主动让位与就绪探针（`mesh ha-status`、`mesh ha-step-down`、`GET /healthz`、`GET /readyz?role=leader`、`GET /api/v1/cluster/status`、`POST /api/v1/cluster/step-down`）；
+  - **数字员工三视角闭环（RFC 40）**：面向 CEO（ROI 经济账、`team_goal_ref` 战略汇总、单脑集中度风险敞口）、HR（5 阶段人才漏斗、结构化 PIP 与 SoD 安全达标验真）与数字员工自己（零 Token 证据锚定自省、防幻觉校验、`body_brief` `<= 240 B` 承诺注入与下期履约核验），全栈对齐 CLI / MCP / REST / WebUI 三视角驾驶舱与 Prometheus 指标。
 - **诚实连接器边界（Honest Connector Boundary · Zero New Crates）**：
   - **OIDC / JWKS 签名算法**：在 **0 新增外部 Cargo 依赖** 约束下，离线 JWKS 原生验签支持 EdDSA 与 HS256；对于 RS256 / ES256 令牌，需自动回退至在线 RFC 7662 Introspection 或 UserInfo 端点完成校验；
   - **HA 租约后端验证面**：PostgreSQL / DuckDB / SQLite `coordination_locks` 适配器共享同一租约契约；仓内 E2E（`tests/cluster_ha_failover_e2e.rs`）基于 `shared_lease_file` 原子 CAS 模式完成故障切换实测；

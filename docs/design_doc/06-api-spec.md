@@ -678,6 +678,12 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | GET | `/search?q=...` | body_memory_search + body_asset_search |
 | GET | `/health` | 健康检查（无需认证） |
 | GET | `/status` | 服务状态 |
+| GET | `/api/v1/body/employees/exec-summary` | RFC 40 CEO 经营经济账与风险敞口摘要（`emp_exec_summary`） |
+| GET | `/api/v1/body/employees/hr-funnel` | RFC 40 HR 5 阶段人才漏斗与校准摘要（`emp_hr_funnel`） |
+| GET | `/api/v1/body/employees/self-retro-fleet` | RFC 40 数字员工自省覆盖率与承诺改善总览 |
+| GET/POST | `/api/v1/body/employees/:id/self-retro` | RFC 40 拉取自省证据包 / 提交证据锚定自省（`emp_self_retro` / `emp_retro_commit`） |
+| GET/POST | `/api/v1/body/employees/:id/pip` | RFC 40 查看 PIP 达标验真 / 发起 PIP 计划 |
+| POST | `/api/v1/body/employees/:id/pip/close` | RFC 40 结案 PIP 计划 |
 
 ### REST 错误格式
 

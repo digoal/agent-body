@@ -573,6 +573,24 @@ pub fn try_route_body_employees(
             _ => None,
         };
     }
+    if path == "/api/v1/body/employees/exec-summary" {
+        return match req.method {
+            Method::Get => Some(super::employee_persona_endpoints::handle_exec_summary(req, storage)),
+            _ => None,
+        };
+    }
+    if path == "/api/v1/body/employees/hr-funnel" {
+        return match req.method {
+            Method::Get => Some(super::employee_persona_endpoints::handle_hr_funnel(req, storage)),
+            _ => None,
+        };
+    }
+    if path == "/api/v1/body/employees/self-retro-fleet" {
+        return match req.method {
+            Method::Get => Some(super::employee_persona_endpoints::handle_self_retro_fleet(req, storage)),
+            _ => None,
+        };
+    }
 
     let rest = path.strip_prefix("/api/v1/body/employees/")?;
     let mut parts = rest.split('/');
@@ -854,6 +872,29 @@ pub fn try_route_body_employees(
         ),
         (Method::Post, Some("reviews"), Some("manager")) => Some(
             super::employee_review_endpoints::handle_review_manager(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Get, Some("self-retro"), None) => Some(
+            super::employee_persona_endpoints::handle_employee_self_retro_get(
+                req, storage, &emp_id,
+            ),
+        ),
+        (Method::Post, Some("self-retro"), None) => Some(
+            super::employee_persona_endpoints::handle_employee_self_retro_post(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Get, Some("pip"), None) => Some(
+            super::employee_persona_endpoints::handle_employee_pip_get(req, storage, &emp_id),
+        ),
+        (Method::Post, Some("pip"), None) => Some(
+            super::employee_persona_endpoints::handle_employee_pip_post(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Post, Some("pip"), Some("close")) => Some(
+            super::employee_persona_endpoints::handle_employee_pip_close(
                 req, storage, auth_token, &emp_id,
             ),
         ),

@@ -74,6 +74,7 @@ function switchWorkforceTab(tab) {
     if (tab === "kpi" || tab === "okr") loadWorkforceKpi(wfSelectedDeid);
     if (tab === "reports") loadWorkforceReportsAndRisks(wfSelectedDeid);
     if (tab === "reviews" && typeof loadWorkforceReviews === "function") loadWorkforceReviews(wfSelectedDeid);
+    if (tab === "self-retro" && typeof loadWorkforceSelfRetroAndPip === "function") loadWorkforceSelfRetroAndPip(wfSelectedDeid);
   }
 }
 
@@ -88,6 +89,9 @@ async function loadBodyWorkforce() {
     const data = await apiGet(`/api/v1/body/employees${qs}`);
     if (typeof loadWorkforceFleet === "function") {
       loadWorkforceFleet();
+    }
+    if (typeof loadWorkforcePersonas === "function") {
+      loadWorkforcePersonas();
     }
     const list = Array.isArray(data.employees) ? data.employees : [];
     wfEmployeesCache = list;
@@ -165,6 +169,7 @@ async function selectWorkforceEmployee(deid, skipHighlight) {
       typeof loadWorkforceLeases === "function" ? loadWorkforceLeases(deid) : Promise.resolve(),
       typeof loadWorkforceDelegationRollup === "function" ? loadWorkforceDelegationRollup(deid) : Promise.resolve(),
       typeof loadWorkforceReviews === "function" ? loadWorkforceReviews(deid) : Promise.resolve(),
+      typeof loadWorkforceSelfRetroAndPip === "function" ? loadWorkforceSelfRetroAndPip(deid) : Promise.resolve(),
     ]);
   } catch (err) {
     wfToast(`加载员工详情失败: ${err.message || err}`, true);

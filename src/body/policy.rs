@@ -554,12 +554,20 @@ pub fn classify_mcp_action(
                     pick_non_empty_str(args, &["employee_id", "task_id", "target"]),
                     false,
                 )),
+                "emp_retro_commit" => Some((
+                    "emp_retro_commit".to_string(),
+                    pick_non_empty_str(args, &["employee_id", "deid", "target"]),
+                    false,
+                )),
                 "undo_list"
                 | "preflight_edit"
                 | "taint_status"
                 | "task_list"
                 | "feature_scorecard"
                 | "emp_card"
+                | "emp_self_retro"
+                | "emp_exec_summary"
+                | "emp_hr_funnel"
                 | "role_list"
                 | "role_recall"
                 | "issue_candidates" => None,
