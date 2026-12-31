@@ -17,6 +17,7 @@ use crate::hooks::change_window::{evaluate_change_window_at, parse_freeze_window
 use crate::storage::{Storage, StorageProvider};
 use crate::web::api::WebResponse;
 use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
+use crate::web::oidc::{record_oidc_auth_metric, RbacRole, VerifiedPrincipal};
 
 use super::{check_auth, query_str};
 
@@ -82,8 +83,8 @@ pub fn handle_body_approvals_request(
 struct ApprovalDecideBody {
     request_id: String,
     decision: String,
-    #[serde(default = "default_decided_by")]
-    decided_by: String,
+    #[serde(default)]
+    decided_by: Option<String>,
     #[serde(default)]
     note: Option<String>,
 }
@@ -97,13 +98,48 @@ pub fn handle_body_approvals_decide(
     req: &HttpRequest,
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
+    verified_principal: Option<&VerifiedPrincipal>,
 ) -> HttpResponse {
-    if let Some(resp) = check_auth(req, auth_token) {
-        return resp;
+    if verified_principal.is_none() {
+        if let Some(resp) = check_auth(req, auth_token) {
+            return resp;
+        }
     }
     let body: ApprovalDecideBody = match req.json() {
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}")),
+    };
+    let effective_decided_by = if let Some(principal) = verified_principal {
+        if !principal.role.has_at_least(RbacRole::Approver) {
+            record_oidc_auth_metric(&principal.method, "forbidden");
+            return WebResponse::error(
+                StatusCode::FORBIDDEN,
+                "Forbidden: approval decision requires approver or admin role",
+            );
+        }
+        let actor = principal.effective_actor();
+        if let Some(supplied) = body
+            .decided_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !supplied.eq_ignore_ascii_case(actor) {
+                record_oidc_auth_metric(&principal.method, "spoof_blocked");
+                return WebResponse::error(
+                    StatusCode::FORBIDDEN,
+                    "Forbidden: decided_by does not match verified OIDC principal",
+                );
+            }
+        }
+        actor.to_string()
+    } else {
+        body.decided_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(default_decided_by)
     };
     let env = crate::body::envelope::AutonomyEnvelope::evaluate(
         "approval_decide",
@@ -128,7 +164,7 @@ pub fn handle_body_approvals_decide(
         storage.as_ref(),
         &body.request_id,
         status,
-        &body.decided_by,
+        &effective_decided_by,
         body.note.as_deref(),
     ) {
         Ok(item) => WebResponse::success(json!(item)),

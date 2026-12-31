@@ -39,6 +39,18 @@ pub(crate) struct ApprovalDecideArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct ApprovalDispatchArgs {
+    #[arg(long, help = "待派发的审批请求 ID (apr-*)")]
+    pub approval_id: String,
+    #[arg(long, help = "目标 IM 渠道: feishu | dingtalk | slack")]
+    pub channel: String,
+    #[arg(long, help = "可选覆盖 webhook URL（必须为 http/https 且无 CRLF）")]
+    pub webhook_url: Option<String>,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct SagaListArgs {
     #[arg(long, help = "按 session_id 过滤（可选）")]
     pub session_id: Option<String>,

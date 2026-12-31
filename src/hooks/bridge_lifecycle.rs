@@ -245,6 +245,27 @@ fn audit_session_residue_hint(payload: &Value) -> Option<String> {
     Some(msg)
 }
 
+pub(crate) fn build_session_start_guard_prefix(
+    storage: &crate::storage::Storage,
+    payload: &Value,
+) -> Option<String> {
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(warn) =
+        crate::body::work_receipt::auto_verify_latest_receipt_for_workspace(storage, cwd)
+    {
+        parts.push(warn);
+    }
+    if let Some(rp_header) = crate::hooks::reflex_bus::build_compact_role_pack_header(cwd) {
+        parts.push(rp_header);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 pub(crate) fn handle_stop_with_config(
     client: BridgeClient,
     cfg: &crate::config::Config,
@@ -259,6 +280,9 @@ pub(crate) fn handle_stop_with_config(
         .or_else(|| payload.get("sessionId"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    if !session_id.is_empty() {
+        crate::hooks::budget_guard::record_session_convergence_if_warned(cfg, session_id);
+    }
     let vg_mode = cfg.runtime.verify_gate_mode_parsed();
     let vg_decision = crate::hooks::verify_gate::evaluate_stop(cfg, vg_mode, session_id);
     if let Some(mut decision_val) = vg_decision.to_hook_decision() {
@@ -284,6 +308,23 @@ pub(crate) fn handle_stop_with_config(
         });
     }
     json!({})
+}
+
+pub(crate) fn handle_session_end_with_config(
+    client: BridgeClient,
+    cfg: &crate::config::Config,
+    payload: &Value,
+) -> Value {
+    let session_id = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if !session_id.is_empty() {
+        crate::hooks::budget_guard::record_session_convergence_if_warned(cfg, session_id);
+    }
+    handle_session_end(client, payload)
 }
 
 pub(crate) fn handle_session_end(client: BridgeClient, payload: &Value) -> Value {

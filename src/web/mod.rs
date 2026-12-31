@@ -1,6 +1,8 @@
 pub mod http;
 pub mod api;
 pub mod audit_api;
+pub mod oidc;
+pub mod im_gateway;
 pub mod topology;
 pub mod locks_api;
 pub mod parity_api;

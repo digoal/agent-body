@@ -295,7 +295,7 @@ pub fn emit_employee_telemetry(
     record_hook_telemetry_with_storage_best_effort(storage, &ev);
 }
 
-fn find_promoted_role_pack_sha(storage: &Storage, role_id: &str) -> Result<Option<String>> {
+pub(crate) fn find_promoted_role_pack_sha(storage: &Storage, role_id: &str) -> Result<Option<String>> {
     let filter = EventQueryFilter {
         stream: Some(FDE_ROLE_LIFECYCLE_STREAM.to_string()),
         event_type: Some("role_promoted".to_string()),

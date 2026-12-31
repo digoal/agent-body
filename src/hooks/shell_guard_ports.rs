@@ -588,6 +588,52 @@ pub(super) fn is_decode_pipe_producer(bin: &str, args: &[ShellToken]) -> bool {
     }
 }
 
+pub(super) fn has_env_dump_piped_to_egress(lower: &str) -> bool {
+    let mut saw_env = false;
+    for part in lower.split('|') {
+        let seg = part.split([';', '\n']).next_back().unwrap_or(part);
+        let seg = seg.split("&&").last().unwrap_or(seg);
+        let seg = seg.split("||").last().unwrap_or(seg).trim();
+        let mut ws = seg.split_whitespace();
+        let bin = ws.next().map(super::shell_guard::cmd_basename).unwrap_or_default();
+        let next = ws.next();
+        if matches!(bin.as_str(), "env" | "printenv")
+            || (bin == "set" && next.is_none())
+            || (bin == "export" && matches!(next, None | Some("-p")))
+        {
+            saw_env = true;
+        } else if saw_env && matches!(bin.as_str(), "curl" | "wget" | "http" | "httpie" | "nc" | "ncat" | "netcat" | "socat") {
+            return true;
+        } else if seg.contains("&&") || seg.contains("||") {
+            saw_env = false;
+        }
+    }
+    false
+}
+
+pub(super) fn check_credential_read_target_impl(
+    raw: &str,
+    cwd: Option<&str>,
+    out: &mut super::shell_guard::ShellAnalysis,
+) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return; }
+    let norm = normalize_shell_path(trimmed, cwd);
+    let mut hit = check_credential_read_path(&norm).or_else(|| check_credential_read_path(trimmed));
+    if hit.is_none() {
+        if let Ok(canon) = std::fs::canonicalize(&norm) {
+            let c = canon.to_string_lossy();
+            hit = check_credential_read_path(&c)
+                .or_else(|| is_sensitive_credential_path(&c).then_some("符号链接解析目标为敏感凭据文件"));
+        }
+    }
+    if let Some(desc) = hit {
+        if !out.critical_path_hits.iter().any(|(p, _)| p == &norm) {
+            out.critical_path_hits.push((norm, desc));
+        }
+    }
+}
+
 pub(super) fn has_egress_secret_env_or_key(lower: &str) -> bool {
     // 1. 通用 sk-... 长令牌（>=16 个字符）
     let mut rest = lower;

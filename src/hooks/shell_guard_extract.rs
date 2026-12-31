@@ -651,6 +651,12 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
     if out.destructive_reason.is_some() {
         return;
     }
+    if args.iter().any(|a| a.text.contains("/dev/tcp/") || a.text.contains("/dev/udp/"))
+        || cmd_bin.contains("/dev/tcp/") || cmd_bin.contains("/dev/udp/")
+    {
+        out.destructive_reason = Some("检测到反弹 Shell / 原始网络套接字重定向 (/dev/tcp 或 /dev/udp)");
+        return;
+    }
     match cmd_bin {
         "rm" => {
             let has_r = args.iter().any(|a| a.text == "--recursive" || short_flag_has(&a.text, 'r') || short_flag_has(&a.text, 'R'));
@@ -724,10 +730,25 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             out.destructive_reason = Some("底层块设备裸写指令 (若 of=/dev/... 将不可逆覆盖磁盘)");
         }
         "chmod" => {
-            let j = args.iter().map(|a| a.text.to_ascii_lowercase()).collect::<Vec<_>>().join(" ");
-            if (j.contains("-r") && j.contains("777") && j.ends_with(" /")) || j == "-r 777 /" {
-                out.destructive_reason = Some("全局放开根目录权限将破坏系统安全模型");
+            let has_r = args.iter().any(|a| a.text == "--recursive" || short_flag_has(&a.text, 'R'));
+            let world_w = args.iter().any(|a| {
+                matches!(a.text.to_ascii_lowercase().as_str(), "777" | "0777" | "a+rwx" | "a=rwx" | "o+w" | "ugo+rwx")
+            });
+            if has_r && world_w {
+                out.destructive_reason = Some("递归放开全局可写权限 (chmod -R 777 / a+rwx / o+w) 将破坏系统安全模型");
             }
+        }
+        "nc" | "ncat" | "netcat"
+            if args.iter().any(|a| matches!(a.text.as_str(), "-e" | "-c" | "--exec" | "--sh-exec")
+                || a.text.starts_with("--exec=") || a.text.starts_with("--sh-exec=")
+                || short_flag_has(&a.text, 'e') || short_flag_has(&a.text, 'c')) => {
+            out.destructive_reason = Some("检测到反弹 Shell 指令 (nc/ncat -e/-c/--exec)");
+        }
+        "socat" if args.iter().any(|a| {
+            let l = a.text.to_ascii_lowercase();
+            l.contains("exec:") || l.contains("system:")
+        }) => {
+            out.destructive_reason = Some("检测到反弹 Shell / 命令执行指令 (socat EXEC:/SYSTEM:)");
         }
         "crontab" if args.iter().any(|a| a.text == "--remove" || short_flag_has(&a.text, 'r')) => {
             out.destructive_reason = Some("删除当前用户全部定时任务 (crontab -r)");
@@ -745,9 +766,18 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
                 out.destructive_reason = Some("向 init/全进程发送 SIGKILL (kill -9 1/-1)");
             }
         }
-        "git" if args.iter().any(|a| a.text == "push")
-            && args.iter().any(|a| matches!(a.text.as_str(), "--force" | "-f")) => {
-            out.destructive_reason = Some("强制推送 (git push --force / -f) 会覆盖远端历史，请改用 --force-with-lease 或人工确认");
+        "git" => {
+            let sub = args.iter().find(|a| !a.text.starts_with('-')).map(|a| a.text.as_str()).unwrap_or("");
+            if sub == "push" && args.iter().any(|a| matches!(a.text.as_str(), "--force" | "-f")) {
+                out.destructive_reason = Some("强制推送 (git push --force / -f) 会覆盖远端历史，请改用 --force-with-lease 或人工确认");
+            } else if sub == "reset" && args.iter().any(|a| a.text == "--hard") {
+                out.destructive_reason = Some("硬重置 (git reset --hard) 会丢弃工作区与暂存区未提交改动，请先 stash/backup 或人工确认");
+            } else if sub == "clean"
+                && args.iter().any(|a| a.text == "--force" || short_flag_has(&a.text, 'f'))
+                && args.iter().any(|a| short_flag_has(&a.text, 'd') || short_flag_has(&a.text, 'x'))
+            {
+                out.destructive_reason = Some("清理未跟踪文件 (git clean -fd/-fdx) 不可逆删除文件，请先用 -n 预览或人工确认");
+            }
         }
         "psql" | "mysql" | "mariadb" | "sqlite3" | "clickhouse-client" => {
             let joined = args

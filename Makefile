@@ -48,7 +48,7 @@ ifeq ($(filter $(DEPLOY_ENV),prod sandbox),)
 endif
 DIST ?= .
 
-.PHONY: all build check check-extensions test-extensions test test-pg test-seekdb preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
+.PHONY: all build check check-distributions check-extensions test-extensions test test-pg test-seekdb preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-doc-flags verify-webui verify-release verify-tooling verify-bench
 
 all: build
 
@@ -72,9 +72,19 @@ lint-hygiene:
 lint-strict:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --locked --workspace --all-targets -- -D warnings; elif [ -n "$$CI" ]; then echo "❌ CI 环境下缺少 clippy，禁止跳过严格 lint 门禁"; exit 1; else echo "⚠️  clippy 未安装，仅通过 cargo rustc --lib/--bin -D warnings 严格编译门禁（本地请安装 rustup component add clippy）"; fi
 
-# 确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警 + 工具契约）
-quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict verify-tooling
+# 精简发行版离线编译检查（kernel-minimal / aiops-probe / dba-sentinel，已从默认 workspace 解耦）
+check-distributions:
+	export PATH="$$HOME/.cargo/bin:$$PATH" && \
+	cargo check --locked --manifest-path distributions/kernel-minimal/Cargo.toml && \
+	cargo check --locked --manifest-path distributions/aiops-probe/Cargo.toml && \
+	cargo check --locked --manifest-path distributions/dba-sentinel/Cargo.toml
+
+# 确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警 + 工具契约 + 精简发行版）
+quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict verify-doc-flags verify-tooling check-distributions
 	@echo "✅ 全部质量门禁检查通过"
+
+verify-doc-flags:
+	python3 scripts/verify_cli_doc_flags.py
 
 verify-tooling:
 	python3 -m unittest discover -s tests/real_tasks -p 'test_*.py' -v

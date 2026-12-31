@@ -20,6 +20,7 @@ use agent_body::coordination::delegation::{
     issue_delegation_at, DelegationIssueRequest,
 };
 use agent_body::storage::Storage;
+use agent_body_sdk::{KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
 use agent_body::web::http::{HttpRequest, Method, StatusCode};
 use agent_body::web::parity_api::try_route_prefixed;
 use agent_body::web::WebServer;
@@ -31,6 +32,28 @@ fn temp_storage() -> (tempfile::TempDir, Storage) {
     let db = dir.path().join("rfc33_m2.db");
     let storage = Storage::open(&db).expect("open sqlite storage");
     (dir, storage)
+}
+
+fn promote_role_for_test(storage: &Storage, role_id: &str, pack_sha256: &str) {
+    let ev = KernelEventRecord {
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+        event_id: format!("rp-{}", uuid::Uuid::new_v4().simple()),
+        stream: "fde_role_lifecycle".to_string(),
+        event_type: "role_promoted".to_string(),
+        source_ext: "test".to_string(),
+        entity_id: Some(role_id.to_string()),
+        occurred_at: Utc::now().to_rfc3339(),
+        payload: json!({
+            "role_id": role_id,
+            "pack_sha256": pack_sha256,
+        }),
+        evidence_sha256: String::new(),
+        action: None,
+    };
+    storage
+        .provider()
+        .event_append("fde_role_lifecycle", &ev)
+        .expect("append role_promoted event");
 }
 
 fn make_req(method: Method, path: &str, body: serde_json::Value) -> HttpRequest {
@@ -89,7 +112,7 @@ fn autonomy_lease_enforces_lifecycle_ttl_revoke_expiry_and_pack_drift_fail_close
     );
     assert!(err_prob_l1.is_err(), "Probation L1 lease must be rejected");
 
-    // 4. 转正为 Active 后签发 L1_AUTONOMIC，验证 TTL 下限钳制与脱敏
+    // 4. 转正为 Active 后，未 promote 岗位包禁止签发非 L0 租约
     transition_employee_lifecycle(
         &storage,
         &emp.deid,
@@ -99,6 +122,30 @@ fn autonomy_lease_enforces_lifecycle_ttl_revoke_expiry_and_pack_drift_fail_close
         None,
     )
     .expect("activate");
+
+    let err_unpromoted = grant_autonomy_lease(
+        &storage,
+        &emp.deid,
+        GrantLeaseInput {
+            tier: "L2_SUPERVISED".into(),
+            ttl_secs: 3600,
+            ..Default::default()
+        },
+    );
+    assert!(
+        err_unpromoted.is_err(),
+        "unpromoted role must reject L2_SUPERVISED lease"
+    );
+    assert!(
+        err_unpromoted
+            .unwrap_err()
+            .to_string()
+            .contains("尚未通过 role promote 上岗验收"),
+        "expected role promote error message"
+    );
+
+    // 岗位包通过 promote 后签发 L1_AUTONOMIC，验证 TTL 下限钳制与脱敏
+    promote_role_for_test(&storage, "role-alpha", "sha-role-alpha-v1");
 
     let short = grant_autonomy_lease(
         &storage,
@@ -215,6 +262,7 @@ fn blueprint_revoke_supports_dry_run_tenant_filter_retired_exclusion_and_pip_dem
     )
     .expect("e3");
 
+    promote_role_for_test(&storage, "pg-dba", "sha-pg-dba-v1");
     transition_employee_lifecycle(&storage, &e1.deid, EmployeeLifecycle::Active, None, None, None)
         .expect("e1 active");
     transition_employee_lifecycle(&storage, &e2.deid, EmployeeLifecycle::Active, None, None, None)
@@ -429,6 +477,7 @@ fn rest_routes_and_pdp_block_l3_targets_for_leases_and_blueprint_revoke() {
     )
     .expect("register");
 
+    promote_role_for_test(&storage, "pg-dba", "sha-pg-dba-v1");
     let auth: Option<String> = None;
 
     // POST /leases

@@ -1,7 +1,7 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**已发布 [`v1.4.0`](../releases/v1.4.0.md)（基准 `Bench v4.1` · `34` 组 CLI · 全工作区 `29` 套件 / `1114` 项测试全绿：`1108 passed / 0 failed / 6 ignored`）；在 `v1.3.0` M0–M4 五阶段闭环基础上，已完成 RFC 24 脑体神经总线 B1/B2/B3（`941e0a4`、`1a68207`、`b38d99a`：4 原语总线 + MCP Gateway + `minimal` 10 核心前门工具 + opt-in Shell Shim）。后续按需推进外部真实 Canary 留存验证、第三方外部安全审计与宿主机 `make install`。**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-21（v1.4.0 RFC 24 脑体神经总线发版同步）
+> 状态：**当前基线 `v1.6.0`（`1423339`）→ 推进 Wave 6（RFC 37：[热路径神经化、零 Token 实证闭环与全模块演进](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md)）。历史已发布 [`v1.4.0`](../releases/v1.4.0.md)（基准 `Bench v4.1` · `34` 组 CLI · 全工作区 `29` 套件 / `1114` 项测试全绿：`1108 passed / 0 failed / 6 ignored`）；在 `v1.3.0` M0–M4 五阶段闭环基础上，已完成 RFC 24 脑体神经总线 B1/B2/B3、Wave 3 反纸上谈兵、RFC 27 基因包、Wave 5/RFC 32 等基线演进。宿主 `v1.6.0` 实证记分卡：`proven=6 | neutral=0 | vaporware=0 | harmful=4 | insufficient_data=5 | uninstrumented=9 | slow_drift_alerts=2`。**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-31（`v1.6.0 -> Wave 6 (RFC 37)` 规格与全模块路线图同步）
 > 对应 ISSUE：#65
 > 承接：[第 11 轮复盘](../retrospective/2026-12-12-agent-body-r11-release-parity-asset-forgetting-and-claim-review.md) · [第 10 轮复盘](../retrospective/2026-12-11-agent-body-r10-canary-audit-and-freeze-discipline-review.md) · [第 9 轮复盘](../retrospective/2026-12-10-agent-body-r9-freeze-breach-hypergraph-rebound-and-shell-guard-review.md) · [第 8 轮复盘](../retrospective/2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) · [第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
@@ -375,3 +375,28 @@ python3 scripts/real_task_eval.py --tasks 20 --models 2 --clients 2 --repeat 3
 | **R32-M1 核心闭环** | 五维 DEID 身份 + 严格 FSM + 换脑不断账 + 强制反指标 OKR + 零 Token 五维 KPI 与日报/周报 | `src/body/employee_{identity,kpi_calc,okr_kpi,report}.rs` + `agent-body body emp`（12 子命令）+ `tests/digital_employee_identity_and_ops_integration.rs`（5 用例端到端含 XSS 防护与 `role_promoted` 校验） | ✅ **已完成** |
 | **R32-M2 可视化工作台** | WebUI Workforce 视图 + `/api/v1/body/employees/*` REST + 纯 SVG 五维雷达/趋势图 + `FEATURE_CATALOG` #24 + Playwright E2E | `src/web/parity_api/employee_endpoints.rs` + `src/web/assets/js/11_workforce.js` + `src/web/policy_guard.rs` + `FEATURE_CATALOG` #24 `digital_employee_ops` + `tests/digital_employee_m2_workforce_webui.rs`（3 用例）+ Playwright E2E `[15/15]` | ✅ **已完成** |
 | **R32-M3 团队治理与闭环** | 团队聚合 + 安全优先榜单 + 跨大脑 A/B + HITL 审批提案桥接 + 幂等错峰定时报告清扫 | `src/body/employee_fleet.rs` + `src/web/assets/js/12_workforce_fleet.js` + `src/daemon/scheduler.rs`（opt-in）+ `body emp fleet\|hitl-propose\|sweep` + `tests/digital_employee_m3_fleet_and_governance.rs`（3 用例）+ Playwright E2E `[16/16]` | ✅ **已完成** |
+
+---
+
+## 六、Wave 6（RFC 37）：全模块演进路线图索引与里程碑检查点
+
+> 规格全文：[`37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md`](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md)。
+> 基线：`v1.6.0`（`1423339`）→ 目标 `v1.7.0`；硬约束：0 新表（33）、0 新 SPI（66+13）、0 新顶层 `pub mod`（27）、0 新顶层 MCP 工具（47，`core`=10/`3,589 B` 冻结，`dev`/`ops <= 4,075 B`）、0 新顶层 CLI 组（34）、0 新外部依赖、0 内置 LLM 调用 / +0 日常额外 token、单文件生产代码 `<= 1,000L`。
+
+### 全模块演进路线图索引
+
+完整逐模块演进矩阵（`模块/Crate | 当前定位 | Wave 6 (v1.7) 动作 | v1.8~v2.0 演进 | 终局与退出指标`）维护于 RFC 37 第 6 节：
+
+- **27 个顶层核心模块（`src/`）**：详见 [RFC 37 §6.1](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md#61-27-个顶层核心模块src)（重点 `tune`/`wire`：`hooks`、`feedback`、`body`、`coordination`、`preflight`、`session`、`changes`、`daemon`、`ecosystem`、`benchmark`、`env`、`web`；其余 `keep`）。
+- **3 个微内核 Crate（`kernel/`）**：详见 [RFC 37 §6.2](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md#62-3-个微内核-cratekernel)（`body-kernel`、`body-protocol`、`body-sdk`）。
+- **13 个周边扩展（`contrib/`）**：详见 [RFC 37 §6.3](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md#63-13-个周边扩展contrib)（保持与主干解耦演进，按需对接 `#25/#26` 遥测、`DEID`、`work_receipt` 与基因包）。
+- **3 套精简发行版（`distributions/`）**：`aiops-probe`、`dba-sentinel`、`kernel-minimal`（Wave 6 维持冻结解耦姿态）。
+
+### Wave 6 里程碑检查点（`M-W6.1 ~ M-W6.4`）
+
+| 里程碑 | 核心目标 | 关键交付与退出门 | 状态 |
+| --- | --- | --- | --- |
+| **M-W6.1 可观测性与规格定锚** | 冻结 RFC 37、`FEATURE_CATALOG` `24 -> 26` 与 4 态 `EvolutionAction` | 完成 `#25 reflex_activation_bus` (`n_min=20, max_avg_inj=80`)、`#26 shift_handover_chain` (`n_min=10, max_avg_inj=0`) 契约及 `keep/tune/wire/demote_or_retire` 矩阵；零表/零 SPI/零新工具 | 🔄 **进行中**（规格已落盘） |
+| **M-W6.2 4 项 `harmful` 止血与误判修复** | 压降注入预算、收敛 `budget_guard`、补齐 `failure_taxonomy` | `aopcc_recovery` & `loop_breaker` 注入 `< 200 tok/次`；`budget_guard` 重复 `ask` 按 epoch 限流收敛；`failure_taxonomy` `other <= 18%`（硬门 `< 25%`）；止住 `aopcc_recovery` `-60%` 慢漂移 | ⏳ 待实施 |
+| **M-W6.3 热路径神经总线与 Saga/回执闭环** | 接通 9 个 `uninstrumented` 特征并实现 `work_receipt` 自动核验 | `reflex_activation_bus` 接入 `PreInvocation` / `PostInvocation` / `Stop` / `SessionClose`；多文件编辑登记隐式 Saga；自动核验推进 `verified > 0` 并 100% 拦截篡改 | ⏳ 待实施 |
+| **M-W6.4 A2A-Lite 班次交接与全量验收** | 落地 `card` / `shift-dispatch` / `shift-complete` 与回归测试 | 在既有 `body` CLI 组内闭环名片导出、幂等派单、栅栏锁校验与回执结算（`max_avg_inj=0`）；`tests/rfc37_wave6_reflex_and_shift_closure.rs` 与 `make quality-gate` 全绿 | ⏳ 待实施 |

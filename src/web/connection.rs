@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -5,8 +6,11 @@ use tokio::sync::broadcast;
 
 use crate::storage::Storage;
 use crate::web::http::{HttpRequest, HttpResponse, Method, StatusCode};
+use crate::web::oidc::{record_oidc_auth_metric, OidcVerifier, VerifiedPrincipal};
 use crate::web::policy_guard::is_state_changing_request;
-use crate::web::server::{check_write_or_sensitive_auth, forbidden_json, WebServer};
+use crate::web::server::{
+    check_write_or_sensitive_auth, constant_time_eq, forbidden_json, WebServer,
+};
 
 async fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
     stream.write_all(&resp.to_bytes()).await?;
@@ -14,6 +18,7 @@ async fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io:
 }
 
 /// 处理单次 TCP 连接
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_connection(
     mut stream: TcpStream,
     storage: Storage,
@@ -22,6 +27,9 @@ pub(super) async fn handle_connection(
     auth_token: Option<String>,
     enforce_token_for_writes: bool,
     bound_port: Option<u16>,
+    oidc_verifier: Option<Arc<OidcVerifier>>,
+    im_gateway_config: Arc<crate::config::ImGatewayConfig>,
+    ha_coordinator: Option<Arc<crate::mesh::ha::HaCoordinator>>,
 ) -> anyhow::Result<()> {
     const MAX_HEADER_BYTES: usize = 32 * 1024;
     let mut buffer = [0u8; 4096];
@@ -191,22 +199,261 @@ pub(super) async fn handle_connection(
         .await;
     }
 
+    // RFC 38 Wave 3: HA 健康探针（公开只读，免鉴权）
+    if req.method == Method::Get && matches!(req.path.as_str(), "/healthz" | "/readyz") {
+        let mut resp = if let Some(ha) = ha_coordinator.as_ref() {
+            if req.path == "/healthz" {
+                ha.handle_healthz()
+            } else {
+                ha.handle_readyz(&req)
+            }
+        } else {
+            HttpResponse::json(
+                StatusCode::OK,
+                &serde_json::json!({"status": "ok", "ready": true, "role": "standalone", "fencing_epoch": 0}),
+            )
+        };
+        resp.apply_cors_for_trusted_origin(
+            origin_hdr.as_deref(),
+            host_hdr.as_deref(),
+            bound_port,
+            enforce_token_for_writes,
+        );
+        write_response(&mut stream, &resp).await?;
+        return Ok(());
+    }
+
+    // 异步 OIDC/SSO 预检（在 spawn_blocking 之前完成，避免阻塞 Tokio worker）
+    let is_whoami = req.method == Method::Get && req.path == "/api/v1/auth/whoami";
+    let is_public_read = req.method == Method::Get
+        && (matches!(
+            req.path.as_str(),
+            "/" | "/index.html" | "/favicon.ico" | "/api/v1/health" | "/healthz" | "/readyz"
+        ) || req.path.starts_with("/assets/"));
+    let is_mesh = req.path.starts_with("/api/v1/mesh/");
+    let uses_envelope_auth = matches!(
+        req.path.as_str(),
+        "/api/v1/mesh/dialogue" | "/api/v1/mesh/transfer"
+    );
+    let uses_federated_auth = is_mesh && crate::mesh::federation::has_federated_token_header(&req);
+    let is_im_callback = req.method == Method::Post
+        && crate::web::im_gateway::is_im_callback_path(&req.path);
+    let is_protected = is_whoami
+        || is_state_changing_request(&req)
+        || (enforce_token_for_writes
+            && req.method == Method::Get
+            && !is_public_read
+            && (req.path.starts_with("/api/") || req.path == "/metrics"));
+
+    let mut verified_principal: Option<VerifiedPrincipal> = None;
+    if let Some(verifier) = oidc_verifier.as_ref() {
+        if verifier.is_enabled()
+            && is_protected
+            && !uses_envelope_auth
+            && !uses_federated_auth
+            && !is_im_callback
+        {
+            let bearer = req
+                .headers
+                .get("authorization")
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            match bearer {
+                Some(tok) => match verifier.verify_bearer_token(tok).await {
+                    Ok(principal) => {
+                        record_oidc_auth_metric(&principal.method, "ok");
+                        verified_principal = Some(principal);
+                    }
+                    Err(err_msg) => {
+                        let static_ok = verifier.allow_static_token_fallback()
+                            && auth_token
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(|expected| constant_time_eq(tok, expected))
+                                .unwrap_or(false);
+                        if static_ok {
+                            record_oidc_auth_metric("static", "ok");
+                        } else {
+                            record_oidc_auth_metric("none", "unauthorized");
+                            let mut resp = crate::web::api::WebResponse::error(
+                                StatusCode::UNAUTHORIZED,
+                                &format!("Unauthorized: OIDC authentication failed ({err_msg})"),
+                            );
+                            resp.apply_cors_for_trusted_origin(
+                                origin_hdr.as_deref(),
+                                host_hdr.as_deref(),
+                                bound_port,
+                                enforce_token_for_writes,
+                            );
+                            write_response(&mut stream, &resp).await?;
+                            return Ok(());
+                        }
+                    }
+                },
+                None => {
+                    record_oidc_auth_metric("none", "unauthorized");
+                    let mut resp = crate::web::api::WebResponse::error(
+                        StatusCode::UNAUTHORIZED,
+                        "Unauthorized: missing Bearer token",
+                    );
+                    resp.apply_cors_for_trusted_origin(
+                        origin_hdr.as_deref(),
+                        host_hdr.as_deref(),
+                        bound_port,
+                        enforce_token_for_writes,
+                    );
+                    write_response(&mut stream, &resp).await?;
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // 异步 IM 审批卡片出站派发（避免在 spawn_blocking 内阻塞 Tokio reqwest 客户端）
+    let require_auth = enforce_token_for_writes || is_state_changing_request(&req);
+    // RFC 38 Wave 3: 集群状态与主动 step-down 端点
+    if req.method == Method::Get && req.path == "/api/v1/cluster/status" {
+        if enforce_token_for_writes && verified_principal.is_none() {
+            if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, true) {
+                resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+                write_response(&mut stream, &resp).await?;
+                return Ok(());
+            }
+        }
+        let mut resp = match ha_coordinator.as_ref() {
+            Some(ha) => ha.handle_cluster_status(),
+            None => HttpResponse::json(
+                StatusCode::OK,
+                &serde_json::json!({"role": "standalone", "fencing_epoch": 0, "backend": "standalone"}),
+            ),
+        };
+        resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+        write_response(&mut stream, &resp).await?;
+        return Ok(());
+    }
+    if req.method == Method::Post && req.path == "/api/v1/cluster/step-down" {
+        if verified_principal.is_none() {
+            if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, require_auth) {
+                resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+                write_response(&mut stream, &resp).await?;
+                return Ok(());
+            }
+        }
+        let mut resp = match ha_coordinator.as_ref() {
+            Some(ha) => ha.handle_cluster_step_down(),
+            None => HttpResponse::json(StatusCode::OK, &serde_json::json!({"role": "standalone", "fencing_epoch": 0})),
+        };
+        resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+        write_response(&mut stream, &resp).await?;
+        return Ok(());
+    }
+    // RFC 38 Wave 3: 写请求 HA 护栏（Follower 转发/拒绝，Stale Leader fencing 409）
+    if let Some(ha) = ha_coordinator.as_ref() {
+        if ha.is_enabled() && crate::mesh::ha::HaCoordinator::should_guard_write(&req) {
+            if verified_principal.is_none() {
+                if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, require_auth) {
+                    ha.apply_cluster_headers(&mut resp);
+                    resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+                    write_response(&mut stream, &resp).await?;
+                    return Ok(());
+                }
+            }
+            let snap = ha.status_snapshot();
+            match snap.role {
+                crate::mesh::ha::ClusterRole::Follower => {
+                    let mut resp = if ha.config().standby_write_policy.eq_ignore_ascii_case("reject")
+                        || snap.leader_url.trim().is_empty()
+                    {
+                        crate::mesh::ha::record_write_forward_metric("rejected");
+                        let mut r = crate::web::api::WebResponse::error(
+                            StatusCode(503, "Service Unavailable"),
+                            "Standby node rejects write requests",
+                        );
+                        ha.apply_cluster_headers(&mut r);
+                        r
+                    } else {
+                        ha.forward_write_request(&req, &snap.leader_url, &snap.leader_id).await
+                    };
+                    resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+                    write_response(&mut stream, &resp).await?;
+                    return Ok(());
+                }
+                crate::mesh::ha::ClusterRole::Leader => {
+                    if let Err(current_epoch) = ha.verify_leader_fence() {
+                        let mut resp = HttpResponse::json(
+                            StatusCode(409, "Conflict"),
+                            &serde_json::json!({
+                                "code": 409,
+                                "error": "StaleLeaderFenced",
+                                "message": "Leader lease lost or fenced by newer epoch",
+                                "fenced_epoch": snap.fencing_epoch,
+                                "current_epoch": current_epoch,
+                            }),
+                        );
+                        ha.apply_cluster_headers(&mut resp);
+                        resp.apply_cors_for_trusted_origin(origin_hdr.as_deref(), host_hdr.as_deref(), bound_port, enforce_token_for_writes);
+                        write_response(&mut stream, &resp).await?;
+                        return Ok(());
+                    }
+                }
+                crate::mesh::ha::ClusterRole::Standalone => {}
+            }
+        }
+    }
+    if req.method == Method::Post && req.path == "/api/v1/connectors/im/dispatch" {
+        if verified_principal.is_none() {
+            if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, require_auth) {
+                resp.apply_cors_for_trusted_origin(
+                    origin_hdr.as_deref(),
+                    host_hdr.as_deref(),
+                    bound_port,
+                    enforce_token_for_writes,
+                );
+                write_response(&mut stream, &resp).await?;
+                return Ok(());
+            }
+        }
+        let mut resp = crate::web::im_gateway::handle_im_dispatch_http(
+            &req,
+            storage.provider().clone(),
+            im_gateway_config.as_ref(),
+            verified_principal.as_ref(),
+        )
+        .await;
+        resp.apply_cors_for_trusted_origin(
+            origin_hdr.as_deref(),
+            host_hdr.as_deref(),
+            bound_port,
+            enforce_token_for_writes,
+        );
+        write_response(&mut stream, &resp).await?;
+        return Ok(());
+    }
+
     // 统一路由分发 (在 spawn_blocking 中执行，避免阻塞 Tokio worker 并兼容同步预检/DB调用)
     let is_demo_run = req.method == Method::Post && req.path == "/api/v1/demo/run";
     let is_bench_run = req.method == Method::Post && req.path == "/api/v1/benchmark/run";
     let demo_path = req.path.clone();
-    let require_auth = enforce_token_for_writes || is_state_changing_request(&req);
+    let im_cfg_for_route = im_gateway_config.clone();
     let mut resp = tokio::task::spawn_blocking(move || {
-        WebServer::route_request_storage_with_policy_and_port(
+        WebServer::route_request_storage_with_policy_and_port_and_principal_and_im(
             &req,
             storage,
             &start_time,
             &auth_token,
             require_auth,
             bound_port,
+            verified_principal,
+            im_cfg_for_route.as_ref(),
         )
     })
     .await?;
+    if let Some(ha) = ha_coordinator.as_ref() {
+        ha.apply_cluster_headers(&mut resp);
+    }
     resp.apply_cors_for_trusted_origin(
         origin_hdr.as_deref(),
         host_hdr.as_deref(),

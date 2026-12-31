@@ -291,7 +291,11 @@ impl BodyDaemon {
                 port: self.config.web.port,
                 auth_token: self.config.web.auth_token.clone(),
             };
-            let server = crate::web::WebServer::from_storage(web_config, self.storage.clone());
+            let ha = crate::mesh::ha::build_ha_coordinator(&self.config.mesh, self.storage.provider().clone());
+            let server = crate::web::WebServer::from_storage(web_config, self.storage.clone())
+                .with_oidc(self.config.web.oidc.clone())
+                .with_im_gateway(self.config.web.im_gateway.clone())
+                .with_ha(ha);
             let broadcaster = server.event_broadcaster();
             crate::hooks::bridge_event_bus_to_sse(event_bus.subscribe(), broadcaster.clone());
 

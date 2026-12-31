@@ -60,14 +60,18 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
     - 九大活体治理能力覆盖：① 错误记忆分级降级与熔断（`src/memory/revision.rs`）、② 内容级/多模态语义切片 `asset_segments` / `asset_segments_fts`（`src/scanner/semantic_chunks.rs`）、③ SKILL 冷库托管 SHA-256 与 TTL 按需唤醒（`src/ecosystem/skill_vault.rs`）、④ 用户态三道同步写穿屏障（`src/hooks/write_through.rs`）、⑤ 多 Agent 资产注册表与 4D 碰撞防重（`src/ecosystem/governance.rs`）、⑥ 任务后临时环境回收账本（默认 `dry-run`、`reusable_env` 先落 `~/new/note/` 再停服，`src/session/ephemeral_ledger.rs`）、⑦ 活元数据 6D 反熵增三端对等（`src/feedback/anti_entropy.rs`）、⑧ 事实层统一手工收工录入（`07_fact_manual.js`）、⑨ 冲突/修订记忆 Append-Only 原子权威覆盖（`src/memory/override_engine.rs`、`08_memory_override.js`）。
     - 所有 HTTP 写路由与带副作用查询（含 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes`）必须经过 `src/web/policy_guard.rs` 鉴权与 PDP `L1/L2/L3` 策略评估；`/api/v1/benchmark/run` SLA/质量门禁失败返回 `422 Unprocessable Entity`，`/api/v1/sessions/:id/reclaim` 拒绝矛盾参数 `{"apply":true,"dry_run":true}`（`400 Bad Request`）。
 16. **可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware，对齐规约 #25 & #26）**:
-    - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决枚举（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`，唯一真相源 `src/feedback/feature_scorecard.rs`），并登记进 `FEATURE_CATALOG`（当前 **18 项**：Wave 3 14 项 + Wave 4 `idempotency_guard` / `approval_binding` / `work_receipt` / `failure_taxonomy`）；
+    - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决枚举（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`，唯一真相源 `src/feedback/feature_scorecard.rs`），并登记进 `FEATURE_CATALOG`（当前 **26 项**：Wave 3 14 项 + Wave 4 4 项 + Wave 5 4 项 + RFC 31/32 2 项 + Wave 6 `reflex_activation_bus` / `shift_handover_chain` 2 项）；
     - **Emitter-Evaluator Parity 红线**：发射端 `action_kind`/`outcome` 词表必须与评估端规则集合严格对齐（排除 `dry_run`/`preview`、拆分零节省提示 vs 真实省流截断、隔离 `mark`/`clear` 与拦截分母），杜绝静默 `Uninstrumented` 或假 `Harmful`；
-    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（24 项契约 + 非测试遥测发射点覆盖）强制守卫。
+    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（26 项契约 + 非测试遥测发射点覆盖）强制守卫。
 17. **企业级执行内核、RFC 28 4 KiB 预算与零膨胀红线（Wave 5，对齐 [30-digital-employee-wave5-enterprise-execution-spec.md](../../docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)）**:
     - 坚持 **47 个顶层 MCP 工具 (+0)**、**34 个顶层 CLI 组 (+0)** 与 **`core` 档位绝对冻结**（10 工具 / 7 `body_state` actions / `< 4096 B`）；
     - RFC 28 四个领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`）在 `dev` 与 `ops` 档位必须各自严守 **`<= 4075 B`**（预留 21 B 给 `defer_loading`）；
     - Wave 5 新增企业级能力（`temporal_policy_guard` / `change_window_guard` / `saga_lifecycle` / `delegation_contract`、HITL 审批队列、任务 TTL 续租）必须零新增 SQLite 表、零新增 `core` 体积、高危写动作（`approval_decide` / `saga_compensate` / `task_delegate`）强制归类 `L2_SUPERVISED`；
-    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)；数字员工唯一身份（DEID）与 OKR/KPI/日报周报绩效运营层见 [32-digital-employee-identity-and-performance-ops-spec.md](../../docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md)；FDE 考卷 `pass^k`/过程门禁、影子实习转正及可撤销自治租约见 [33-fde-hr-probation-rubric-and-autonomy-lease-spec.md](../../docs/design_doc/33-fde-hr-probation-rubric-and-autonomy-lease-spec.md)；目标导向 OKR 信心指数、月度跟踪复盘与 360 证据锚定考评校准见 [34-goal-outcome-performance-review-spec.md](../../docs/design_doc/34-goal-outcome-performance-review-spec.md)；Core 契约与 `contrib/` 企业定制适配器分层边界见 [35-core-contract-and-contrib-enterprise-adapters-spec.md](../../docs/design_doc/35-core-contract-and-contrib-enterprise-adapters-spec.md)；零 Token 硬摩擦采集与 GitHub Issue 飞轮见 [36-zero-token-telemetry-and-issue-flywheel-spec.md](../../docs/design_doc/36-zero-token-telemetry-and-issue-flywheel-spec.md)。
+    - 后续 FDE 岗位交付包（`role-pack/`）与数字员工上岗控制面草案见 [31-fde-role-pack-and-onboarding-control-plane-spec.md](../../docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md)；数字员工唯一身份（DEID）与 OKR/KPI/日报周报绩效运营层见 [32-digital-employee-identity-and-performance-ops-spec.md](../../docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md)；FDE 考卷 `pass^k`/过程门禁、影子实习转正及可撤销自治租约见 [33-fde-hr-probation-rubric-and-autonomy-lease-spec.md](../../docs/design_doc/33-fde-hr-probation-rubric-and-autonomy-lease-spec.md)；目标导向 OKR 信心指数、月度跟踪复盘与 360 证据锚定考评校准见 [34-goal-outcome-performance-review-spec.md](../../docs/design_doc/34-goal-outcome-performance-review-spec.md)；Core 契约与 `contrib/` 企业定制适配器分层边界见 [35-core-contract-and-contrib-enterprise-adapters-spec.md](../../docs/design_doc/35-core-contract-and-contrib-enterprise-adapters-spec.md)；零 Token 硬摩擦采集与 GitHub Issue 飞轮见 [36-zero-token-telemetry-and-issue-flywheel-spec.md](../../docs/design_doc/36-zero-token-telemetry-and-issue-flywheel-spec.md)；Wave 6 热路径反射激活总线、记分卡 26 项与 `EvolutionAction` 及 A2A-Lite 班次交接闭环见 [37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md](../../docs/design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md)；企业连接器 v2.0（OIDC/SSO、飞书/钉钉/Slack 双向 IM 审批网关与多节点 HA 控制面）见 [38-enterprise-connectors-v2-ha-oidc-im-spec.md](../../docs/design_doc/38-enterprise-connectors-v2-ha-oidc-im-spec.md)。
+18. **热路径反射优先与零死水原则（Reflex-First Activation & Zero-Dead-Water，Wave 6，对齐 [37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md](../../docs/design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md)）**:
+    - 严禁继续堆砌“只在冷门 CLI / 单元测试存在、日常热路径静音”的死水功能；所有安全与治理能力必须通过零 Token 确定性反射总线 `src/hooks/reflex_bus.rs` 接线至 `PreTool` / `SessionStart` 热路径（只读快路径 O(1) 零 DB 零字节注入，写路径严格置于 `shell_guard` / `session_taint` 之后，`Allow` 严格 `+0` 注入字节）；
+    - 每项 `FEATURE_CATALOG` 特征（26 项）必须给出 4 态 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）并持续追踪整体**激活率**，优先清零 `harmful` 与 `uninstrumented` 积压后再规划新器官；
+    - 班次交接与委派闭环（`src/body/employee_shift.rs`：`body emp card` / `shift-dispatch` / `shift-complete`）必须复用既有 `kernel_event_log`、`task_claim` `fencing_token`、`employee_lease` 与 `work_receipt` 自动验签，严禁新增 SQLite 表、顶层 MCP 工具或外部依赖。
 
 ---
 
@@ -102,7 +106,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/api/` | 47 个原生 MCP (JSON-RPC 2.0 stdio) 工具注册（含 4 领域拆分工具）与 Hook 门禁 | 必须与 CLI/Web 1:1:1 映射 |
 | ├── `src/benchmark/` | 双轨/三轨实证 Benchmark `v4.1` 引擎（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` 账本） | 必须真机实测与 SHA-256 存证 |
 | ├── `src/demo/` | 路演沙盒引擎（7 大黄金剧目、ROI 核算、`demo:*` 隔离） | 严禁假数据，必须真引擎实跑 |
-| ├── `src/feedback/` | `user_feedback.md` 双向总账、`FreshnessReconciler`、`P1~P5` 五点对比自进化探针、Wave 3/4 `FEATURE_CATALOG`（18 项）/ `FeatureScorecard` / 慢漂移告警 (`feature_scorecard{,_rules,_wave4}.rs`) | 探针自愈、反纸上谈兵裁决与反馈沉淀闭环 |
+| ├── `src/feedback/` | `user_feedback.md` 双向总账、`FreshnessReconciler`、`P1~P5` 五点对比自进化探针、Wave 3~6 `FEATURE_CATALOG`（26 项）/ `FeatureScorecard` / `EvolutionAction` 4 态动作 / 慢漂移告警 (`feature_scorecard{,_rules,_wave4,_wave5,_wave6}.rs`) | 探针自愈、反纸上谈兵裁决与反馈沉淀闭环 |
 | ├── `src/platform/` | 跨平台原生探针 (Linux/macOS/Windows) | 解析函数纯函数跨平台编译 |
 | ├── `src/mesh/` | 轻量多机联邦 HTTP Peer Mesh & `MeshEnvelope v1.0` | 写接口鉴权、HMAC 签名防重放与沙盒收件箱 |
 | ├── `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | 严禁存明文密钥 |
@@ -114,10 +118,10 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | `user_feedback.md` | 主理人与 Agent 实际使用体验与探针自上报总账 | `body_feedback` 双向读写目标 |
 | `docs/manual/` | 面向使用者与架构师的分卷深度技术手册 (01~10) | 保持与代码演进实时同步 |
 | `docs/src_doc/` | 开发者指南、产品边界治理、活跃演进路线图与历史 `archive/` | 任务流转枢纽，统一 kebab-case |
-| `docs/design_doc/` | 架构设计文档闭环交付件 (01~30，含 CLI 参数模块 `src/cli_wave4_args.rs` / `src/cli_wave5_args.rs`) | 顶层架构事实依据，统一 kebab-case |
+| `docs/design_doc/` | 架构设计文档闭环交付件 (01~37，含 CLI 参数模块 `src/cli_wave4_args.rs` / `src/cli_wave5_args.rs` / `src/cli_emp_args.rs`) | 顶层架构事实依据，统一 kebab-case |
 | `docs/idea_doc/` | 初始思考、方案推导与设计全过程长文 | 原始产品哲学思考沉淀 |
 | `docs/markdown/` | 面向公众传播的技术长文与高保真 SVG 架构图 | 宣传与技术分享沉淀 |
-| `skills/` | 本项目内置技能库 (`developer`, `doc-writer`, `guide`, `citizen-align`, `retrospective`, `evolution-radar`) | 指导 Agent 认知、迭代、文档对齐、复盘沉淀与月度演进雷达 |
+| `skills/` | 本项目内置技能库 (`developer`, `doc-writer`, `guide`, `citizen-align`, `retrospective`, `evolution-radar`, `fde-onboarder`, `agent-body-issue-reporter`) | 指导 Agent 认知、迭代、文档对齐、FDE 交付、Issue 飞轮、复盘沉淀与演进雷达 |
 
 ---
 
@@ -225,7 +229,7 @@ flowchart TD
 - [ ] 新增的字段和表结构是否已在 `schema.sql`/`pg_schema.sql`/`duckdb_schema.sql`、`models.rs`、`spi.rs` 保持同步，并在 `src/storage/sqlite_provider/schema_reconcile.rs` 与 `tests/schema_migration_regression.rs` 覆盖老库无损迁移？
 - [ ] **新增外部依赖或环境假设时，是否已同步在 `INSTALL.md` 说明并在 `src/preflight/mod.rs` 中增加预检探针？**
 - [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（7 项：`evolution-check` + `citizen-audit` 9 项动态交叉审计含 `CC-9_feature_scorecard_coverage` + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译 + `verify-tooling` 工具链单测）与 `RUST_TEST_THREADS=1 cargo test --workspace`（全绿，计数以 `make evolution-check` / `EVOLUTION_GUIDE.md` 为准）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
-- [ ] **活体治理与 PDP 门禁自检**：新增或修改 9 大活体治理能力/路由时，是否已接入 `src/web/policy_guard.rs`（含副作用 GET 鉴权与 L1/L2/L3 PDP 评估），并通过 `python3 scripts/verify_webui_e2e.py --mode both`（当前 9 个 JS 模块 `01_core.js`..`09_memory_governance.js`，覆盖 `[0/12]`..`[12/12]` 与 `[13/13]`，含 `07_fact_manual.js` 与 `08_memory_override.js`）？
+- [ ] **活体治理与 PDP 门禁自检**：新增或修改 9 大活体治理能力/路由时，是否已接入 `src/web/policy_guard.rs`（含副作用 GET 鉴权与 L1/L2/L3 PDP 评估），并通过 `python3 scripts/verify_webui_e2e.py --mode both`（当前 14 个 JS 模块 `01_core.js`..`14_workforce_reviews.js`，覆盖 `[0/12]`..`[12/12]` 与 `[13/13]`，含 `07_fact_manual.js`、`08_memory_override.js`、`10_fde_roles.js`..`14_workforce_reviews.js`）？
 - [ ] **可观测先行自检（Rule #16）**：新增特性是否已登记 `FEATURE_CATALOG`（非空 `primary_kpi` / `counter_metric` / `min_sample_size > 0` 与 6 态裁决合约）并通过 `CC-9_feature_scorecard_coverage`？
 - [ ] **二进制位置无关与发版一致性自检（规约 #11 & #28）**：生产路径是否 0 处 `env!("CARGO_MANIFEST_DIR")`？改名/核心修复提交后是否已重编安装 `make restart` 并核验 `agent-body --version` hash 与 `HEAD` 一致且 `DQ5 >= 98%`？
 - [ ] 是否执行了 `agent-body preflight` 验证环境诊断通过？

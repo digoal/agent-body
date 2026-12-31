@@ -256,8 +256,9 @@ impl McpServer {
                                         "deprecated": true,
                                         "replacement_tool": replacement,
                                         "removal_target": "v1.7.0",
+                                        "core_profile_retained": true,
                                         "message": format!(
-                                            "Tool 'body_state' is deprecated in v1.5.0 for action '{}'; use '{}' instead.",
+                                            "Tool 'body_state' is deprecated in dev/ops/full profiles (core profile retains the frozen 7-action compact surface). For action '{}', use '{}' instead.",
                                             action, replacement
                                         )
                                     }),

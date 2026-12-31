@@ -1,0 +1,170 @@
+//! MCP 数字员工名片、值班交接、岗位包与进化候选处理器。
+//!
+//! 映射关系（挂接于 `body_handoff` / `body_governance` / `body_state`）：
+//! - `emp_card`         -> `build_employee_agent_card`
+//! - `shift_dispatch`   -> `dispatch_employee_shift`
+//! - `shift_complete`   -> `complete_employee_shift`
+//! - `role_list`        -> `list_roles_projection`
+//! - `role_recall`      -> `recall_for_role`
+//! - `issue_candidates` -> `ProductEvolutionEngine::evaluate` (`recommended_action != "KEEP"`)
+
+use std::collections::BTreeMap;
+
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+
+use crate::body::employee_shift::{
+    build_employee_agent_card, complete_employee_shift, dispatch_employee_shift,
+    ShiftCompleteRequest, ShiftDispatchRequest,
+};
+use crate::config::Config;
+use crate::ecosystem::role_pack_ops::recall_for_role;
+use crate::ecosystem::role_pack_studio::list_roles_projection;
+use crate::feedback::product_evolution::ProductEvolutionEngine;
+use crate::storage::Storage;
+
+use super::{arg_bool, arg_str_any_trimmed, arg_str_trimmed, arg_u64, arg_usize, pretty_json};
+
+fn parse_str_vec(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn dispatch_workforce_action(
+    storage: &Storage,
+    action: &str,
+    args: &Value,
+) -> Option<Result<String>> {
+    let res = match action {
+        "emp_card" => handle_emp_card(storage, args),
+        "shift_dispatch" => handle_shift_dispatch(storage, args),
+        "shift_complete" => handle_shift_complete(storage, args),
+        "role_list" => handle_role_list(storage),
+        "role_recall" => handle_role_recall(storage, args),
+        "issue_candidates" => handle_issue_candidates(storage, args),
+        _ => return None,
+    };
+    Some(res)
+}
+
+fn handle_emp_card(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(employee_id) = arg_str_any_trimmed(args, &["employee_id", "deid", "target"]) else {
+        bail!("action=emp_card 缺少必填参数 employee_id");
+    };
+    let cfg = Config::load_effective_or_default();
+    let card = build_employee_agent_card(&cfg, storage, employee_id)?;
+    pretty_json(&card)
+}
+
+fn handle_shift_dispatch(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(employee_id) = arg_str_any_trimmed(args, &["employee_id", "deid", "target"]) else {
+        bail!("action=shift_dispatch 缺少必填参数 employee_id");
+    };
+    let Some(task_id) = arg_str_trimmed(args, "task_id") else {
+        bail!("action=shift_dispatch 缺少必填参数 task_id");
+    };
+    let req = ShiftDispatchRequest {
+        task_id: task_id.to_string(),
+        ticket_ref: arg_str_trimmed(args, "ticket_ref").map(str::to_string),
+        summary: arg_str_any_trimmed(args, &["summary", "goal_summary", "note"])
+            .unwrap_or("")
+            .to_string(),
+        ttl_secs: args.get("ttl_secs").and_then(|v| v.as_u64()),
+        delegate_to: arg_str_any_trimmed(args, &["delegate_to", "child_agent"]).map(str::to_string),
+        allowed_tools: parse_str_vec(args, "allowed_tools"),
+        allowed_paths: parse_str_vec(args, "allowed_paths"),
+    };
+    let cfg = Config::load_effective_or_default();
+    let result = dispatch_employee_shift(&cfg, storage, employee_id, &req)?;
+    pretty_json(&result)
+}
+
+fn handle_shift_complete(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(employee_id) = arg_str_any_trimmed(args, &["employee_id", "deid", "target"]) else {
+        bail!("action=shift_complete 缺少必填参数 employee_id");
+    };
+    let Some(task_id) = arg_str_trimmed(args, "task_id") else {
+        bail!("action=shift_complete 缺少必填参数 task_id");
+    };
+    let fencing_token = arg_u64(args, "fencing_token", 0);
+    if fencing_token == 0 {
+        bail!("action=shift_complete 缺少必填参数 fencing_token（必须 >= 1）");
+    }
+    let req = ShiftCompleteRequest {
+        task_id: task_id.to_string(),
+        fencing_token,
+        session_id: arg_str_trimmed(args, "session_id").map(str::to_string),
+        ticket_ref: arg_str_trimmed(args, "ticket_ref").map(str::to_string),
+        modified_files: parse_str_vec(args, "modified_files"),
+        contract_id: arg_str_any_trimmed(args, &["contract_id", "parent_contract_id"])
+            .map(str::to_string),
+        summary: arg_str_any_trimmed(args, &["summary", "note"])
+            .unwrap_or("")
+            .to_string(),
+    };
+    let cfg = Config::load_effective_or_default();
+    let result = complete_employee_shift(&cfg, storage, employee_id, &req)?;
+    pretty_json(&result)
+}
+
+fn handle_role_list(storage: &Storage) -> Result<String> {
+    let projection = list_roles_projection(storage)?;
+    pretty_json(&projection)
+}
+
+fn handle_role_recall(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(role_id) = arg_str_any_trimmed(args, &["role_id", "target"]) else {
+        bail!("action=role_recall 缺少必填参数 role_id（或 target）");
+    };
+    let query = arg_str_any_trimmed(args, &["query", "content"]).unwrap_or("");
+    let limit = arg_usize(args, "limit", 10).clamp(1, 100);
+    let include_superseded = arg_bool(args, "include_superseded", false);
+    let report = recall_for_role(storage, role_id, query, limit, include_superseded)?;
+    pretty_json(&report)
+}
+
+fn handle_issue_candidates(storage: &Storage, args: &Value) -> Result<String> {
+    let window = arg_str_trimmed(args, "window").unwrap_or("7d");
+    let limit = arg_usize(args, "limit", 20).clamp(1, 200);
+    let history = arg_usize(args, "history", 10).clamp(1, 100);
+    let report = ProductEvolutionEngine::evaluate(storage, window, history);
+
+    let mut action_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for item in &report.adoption.items {
+        *action_counts
+            .entry(item.recommended_action.clone())
+            .or_insert(0) += 1;
+    }
+
+    let candidates: Vec<_> = report
+        .adoption
+        .items
+        .iter()
+        .filter(|it| !it.recommended_action.eq_ignore_ascii_case("KEEP"))
+        .take(limit)
+        .cloned()
+        .collect();
+
+    let total_non_keep = report
+        .adoption
+        .items
+        .iter()
+        .filter(|it| !it.recommended_action.eq_ignore_ascii_case("KEEP"))
+        .count();
+
+    pretty_json(&json!({
+        "window": report.window,
+        "generated_at": report.generated_at,
+        "action_counts": action_counts,
+        "total_candidates": total_non_keep,
+        "candidates": candidates,
+        "signals_count": report.signals.len(),
+        "signals": report.signals.iter().take(limit).collect::<Vec<_>>(),
+    }))
+}

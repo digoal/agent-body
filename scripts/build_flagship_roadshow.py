@@ -51,6 +51,7 @@ from deck_engine import (
     vis_enterprise_digital_employee_loop,
     vis_wave4_enterprise_loop,
 )
+from deck_visuals import vis_digital_employee_enterprise_closure
 
 from evolution_manifest import extract_manifest
 
@@ -61,6 +62,8 @@ BENCH_VER = _MANIFEST["bench_spec_version"]
 MOD_CNT = _COUNTS["modules"]
 TOOL_CNT = _COUNTS["mcp_tools"]
 ACTION_CNT = _COUNTS["body_state_actions"]
+DEV_ACTION_CNT = _COUNTS["dev_body_state_actions"]
+FEAT_CNT = _COUNTS["feature_catalog"]
 SPI_CNT = _COUNTS["spi_methods"]
 TABLE_CNT = _COUNTS["tables"]
 WL_CNT = _COUNTS["workloads"]
@@ -75,6 +78,7 @@ TEST_CNT = _COUNTS["verified_tests"]
 
 ROOT = Path(__file__).resolve().parent.parent
 PRES_DIR = ROOT / "presentation"
+SUITE_CNT = len(list((ROOT / "tests").glob("*.rs")))
 
 
 def build_roadshow_deck() -> None:
@@ -95,7 +99,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (29 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (30 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -745,41 +749,62 @@ def build_roadshow_deck() -> None:
         {
             "eyebrow": f"17.12 · v{APP_VER} · ENTERPRISE · AI 数字员工闭环",
             "title": "企业业务流程落地：AI 数字员工上岗的 6 大确定性优势",
-            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>23 特征零 Token 验收</b>",
+            "lead": f"可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>{FEAT_CNT} 特征零 Token 验收</b>",
             "svg": vis_enterprise_digital_employee_loop(animated=True),
             "anim_caps": [
                 "Step 1/4：经 mcp --gateway 与 [[gateway.secret_bindings]] 零明文接驳企业工具链，编排层留给既有 BPM/LangGraph",
                 "Step 2/4：preflight-edit + undo v2 成组回滚 + loop_breaker / verify_gate / budget_guard + 变更冻结窗口守卫",
                 "Step 3/4：task_claim 原子领单/续期/委派 + 审批队列 + Saga 补偿生命周期 + L0~L3 PDP 与双域审计追责",
-                "Step 4/4：FEATURE_CATALOG 23 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
+                f"Step 4/4：FEATURE_CATALOG {FEAT_CNT} 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
             ],
-            "next": "再往企业生产上线走最后一步：Wave 4/5 闭环（RFC 26/27/28/30）让每次副作用都可防重、可绑票、可补偿、可验真。",
+            "next": "再往企业生产上线走一步：Wave 4/5 闭环（RFC 26/27/28/30）让每次副作用都可防重、可绑票、可补偿、可验真。",
             "script": (
                 "把镜头拉到企业业务流程：工单、CMDB、数据库巡检、CI/CD——为什么很多 AI 数字员工演示惊艳、上岗却总翻车？核心不是模型不够聪明，而是少了宿主机侧的确定性底座。\n"
                 "第一层接驳安全：第三方企业 MCP 走 `mcp --gateway` 钉扎防投毒，凭据通过 `[[gateway.secret_bindings]]` 句柄注入，明文不进模型上下文，再叠加会话污点 v2 守住外发与持久化路径；\n"
                 "第二层执勤护栏：动刀前 `preflight-edit`，改坏用 `undo v2` 按 `group_id` 整组回滚（兼容删除新建文件），无人值守还有 `loop_breaker`、`verify_gate`（默认 warn）、`budget_guard` 与变更冻结窗口四道刹车；\n"
-                "第三层多体与验收：`task_claim` 配合续期/委派避免多个数字员工抢单撞车，人机审批队列与 Saga 补偿管住高危执行，双域审计确保责任可溯，最后用 `body evolution --features` 跑 23 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
+                f"第三层多体与验收：`task_claim` 配合续期/委派避免多个数字员工抢单撞车，人机审批队列与 Saga 补偿管住高危执行，双域审计确保责任可溯，最后用 `body evolution --features` 跑 {FEAT_CNT} 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。最新 R1~R7 加固已闭合 `shell_guard` 绕过、HTTP 班次交接 200、原子导出与角色晋升门禁、冷启动防虚胖、6 项数字员工 MCP 动作与 `audit siem-export`。"
             ),
         },
         # 17.13 Wave 4/5 企业级工作流与执行治理闭环
         {
             "eyebrow": f"17.13 · v{APP_VER} · WAVE 4/5 · RFC 26–30 ENTERPRISE LOOP",
             "title": "Wave 4/5 企业级数字员工闭环：防重 · 绑票 · 补偿 · 验真",
-            "lead": f"0 新建表 · 0 新 SPI · core 冻结 · <b>body_state 7 / 68 / {ACTION_CNT} actions</b>",
+            "lead": f"0 新建表 · 0 新 SPI · core 冻结 · <b>body_state 7 / {DEV_ACTION_CNT} / {ACTION_CNT} actions</b>",
             "svg": vis_wave4_enterprise_loop(animated=True),
             "anim_caps": [
                 "Step 1/4：idempotency_guard 拦截重复副作用提交 + temporal_policy / change_window 守住变更冻结窗口",
                 "Step 2/4：approval_binding 绑死载荷哈希/工单/Agent + approval_{request,pending,decide} 人机审批队列",
                 "Step 3/4：work_receipt 生成 RFC 2104 hmac_sha256 可验工单回执，支持会话关闭自动签发",
-                "Step 4/4：saga_{list,compensate} + task_{renew,delegate} + failure_taxonomy 直通 23 项记分卡与 CC-9",
+                f"Step 4/4：saga_{{list,compensate}} + task_{{renew,delegate}} + failure_taxonomy 直通 {FEAT_CNT} 项记分卡与 CC-9",
             ],
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": "再看最关键的一步：从装配入职到班次交接与自愈飞轮，企业级 AI Agent 数字员工闭环是如何跑通的。",
             "script": (
-                "Wave 3 解决的是「跑飞与虚胖」，Wave 4/5（RFC 26/27/28/30）补上的是企业生产交付最在意的执行治理拼图——而且全程零新增 SQLite 表（33）、零新增 SPI（66+13）、零新增顶层 MCP/CLI 工具（47 / 34），`core` 档位继续冻结在 10 工具 / 7 action：\n"
+                f"Wave 3 解决的是「跑飞与虚胖」，Wave 4/5（RFC 26/27/28/30）补上的是企业生产交付最在意的执行治理拼图——而且全程零新增 SQLite 表（{TABLE_CNT}）、零新增 SPI（{SPI_CNT}+13）、零新增顶层 MCP/CLI 工具（{TOOL_CNT} / 34），`core` 档位继续冻结在 10 工具 / 7 action：\n"
                 "1) 幂等与冻结窗口：`idempotency_guard` 防双写，`temporal_policy_guard` 与 `change_window_guard` 在窗口期内阻断或告警高危变更；\n"
                 "2) 参数绑定审批与队列：`body approve` 绑死载荷/工单/执行体，并补齐 `approval-{request,pending,decide}` 人机审批队列；\n"
                 "3) 可验工单回执 `work_receipt`：升级 RFC 2104 `hmac_sha256` 会话作用域签名，支持 `work_receipt_auto_on_close` 自动签发与离线验真；\n"
-                "4) 补偿、委派与 23 项记分卡：`saga-{list,compensate}`、`task-{renew,delegate}` 与 `failure_taxonomy` O(1) 归类汇总进 23 项 `FEATURE_CATALOG` 记分卡，并由 `CC-9` 锁死发射端与评估端一致。"
+                f"4) 补偿、委派与 {FEAT_CNT} 项记分卡：`saga-{{list,compensate}}`、`task-{{renew,delegate}}` 与 `failure_taxonomy` O(1) 归类汇总进 {FEAT_CNT} 项 `FEATURE_CATALOG` 记分卡，并由 `CC-9` 锁死发射端与评估端一致。"
+            ),
+        },
+        # 17.14 企业级 AI Agent 数字员工闭环（RFC 27–37）
+        {
+            "eyebrow": f"17.14 · v{APP_VER} · ENTERPRISE CLOSURE · RFC 27–37",
+            "title": "企业级 AI Agent 数字员工闭环：入职 · 治理 · 班次交接 · 自愈飞轮",
+            "lead": f"从零编译基因包到热路径反射与 {FEAT_CNT} 特征进化罗盘 · <b>{SUITE_CNT} 套集成测试 / {TEST_CNT} 用例护航</b>",
+            "svg": vis_digital_employee_enterprise_closure(animated=True),
+            "anim_caps": [
+                "Step 1/4：RFC 27 gene_pack 零编译四槽位 + RFC 31 role-pack/pass^k 岗位考卷 + RFC 32 DEID 身份与权限谱系",
+                "Step 2/4：RFC 33 Shadow 毕业与自治租约 + RFC 34 OKR/360 绩效复盘 + RFC 35 workforce_hr_adapter 企业外接",
+                "Step 3/4：RFC 37 reflex_bus 零 Token 热路径反射 + A2A-Lite 名片/班次交接（card/shift-dispatch/shift-complete）+ SessionStart 自动验签",
+                f"Step 4/4：RFC 36 零 Token 遥测 Issue 飞轮 + {FEAT_CNT} 特征 EvolutionAction 防纸上谈兵罗盘，真实回执驱动岗位持续进化",
+            ],
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "如果有人问，Agent Body 到底怎么把一个临时调用的大模型变成真正能扛活的企业级数字员工？看这一张四步闭环图就够了。\n"
+                "先把人招进来、装对工具：RFC 27 用 `gene_pack` 零编译四槽位把感知、护栏、事务和评分装成可插拔的领域基因包；RFC 31 再用 `role-pack` 和 `pass^k` 考卷做准入，连续回放达标才能上岗；RFC 32 给它分配统一的 `DEID` 工号和权限谱系，从此不再是匿名的野模型。\n"
+                "上岗之后别急着一把放权：RFC 33 先走 Shadow 影子演练，跑稳了再签发自治租约；RFC 34 把 OKR 和 360 绩效复盘接到真实工单结果上；真要对接公司既有的 HR 和排班系统，RFC 35 的 `workforce_hr_adapter` 在核心契约之外零耦合适配。\n"
+                "到了每天高频执勤和换班的现场，RFC 37 直接在热路径上接通了零 Token 反射总线 `reflex_bus`，用 A2A-Lite 名片和班次命令 `card`、`shift-dispatch`、`shift-complete` 把接力标准定死，而且 `SessionStart` 会自动对交接回执验签，彻底告别「上一班口头说做完了、下一班其实没接上」。\n"
+                f"最后怎么让这套数字员工越用越聪明、又不越堆越臃肿？RFC 36 把零 Token 遥测接成 Issue 飞轮，再配上 {FEAT_CNT} 项特征的 `EvolutionAction` 防纸上谈兵罗盘——真实班次回执直接回流去修考卷、调护栏、改租约。而且全套闭环仍然守在 {TABLE_CNT} 张表、{SPI_CNT}+13 SPI、{TOOL_CNT} 个 MCP 工具、{SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例的克制边界里。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -795,7 +820,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 12 视图/16 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (38 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (39 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

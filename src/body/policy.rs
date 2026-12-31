@@ -544,7 +544,25 @@ pub fn classify_mcp_action(
                     pick_non_empty_str(args, &["task_id", "target"]),
                     false,
                 )),
-                "undo_list" | "preflight_edit" | "taint_status" | "task_list" | "feature_scorecard" => None,
+                "shift_dispatch" => Some((
+                    "emp_shift_dispatch".to_string(),
+                    pick_non_empty_str(args, &["employee_id", "task_id", "target"]),
+                    false,
+                )),
+                "shift_complete" => Some((
+                    "emp_shift_complete".to_string(),
+                    pick_non_empty_str(args, &["employee_id", "task_id", "target"]),
+                    false,
+                )),
+                "undo_list"
+                | "preflight_edit"
+                | "taint_status"
+                | "task_list"
+                | "feature_scorecard"
+                | "emp_card"
+                | "role_list"
+                | "role_recall"
+                | "issue_candidates" => None,
                 other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args)
                     .or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args))
                     .or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args))

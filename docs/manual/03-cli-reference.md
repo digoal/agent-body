@@ -576,7 +576,10 @@ agent-body [OPTIONS] <COMMAND>
 
 ### 2.20 `platform` / `mesh` — 跨平台原生探针与 `MeshEnvelope v1.0` 联邦协同 (Phase 18 & 41)
 - `agent-body platform <info|ports|services>`: 使用运行时 `PlatformProbe`（Linux `/proc`+systemd、macOS `lsof`+launchd、Windows `netstat`+schtasks）查看本机监听端口与自动化任务。
-- `agent-body mesh <peers|local|ping|facts|locks|port|acquire|graph|dialogue-send|dialogue-inbox|dialogue-ack|transfer-send|transfer-inbox|transfer-accept|transfer-reject>`: 基于 `MeshEnvelope v1.0`（HMAC-SHA256 签名 + `+-300s` 防重放）支持跨节点只读/租约锁协同、跨机图谱联邦探查（`graph`）、双向脱敏对话（`dialogue-*`）与 `<=10MB` `~/.agent-body/mesh_inbox/` 沙盒投递（`transfer-*`）（对应 `body_mesh_query`）。
+- `agent-body mesh <peers|local|ping|facts|locks|port|acquire|graph|dialogue-send|dialogue-inbox|dialogue-ack|transfer-send|transfer-inbox|transfer-accept|transfer-reject|ha-status|ha-step-down>`: 基于 `MeshEnvelope v1.0`（HMAC-SHA256 签名 + `+-300s` 防重放）支持跨节点只读/租约锁协同、跨机图谱联邦探查（`graph`）、双向脱敏对话（`dialogue-*`）与 `<=10MB` `~/.agent-body/mesh_inbox/` 沙盒投递（`transfer-*`）（对应 `body_mesh_query`）。
+  - `mesh ha-status [--json]`: **RFC 38 Wave 3** 查看当前节点在多节点 HA 控制面中的角色（leader/follower）、单调 `fencing_epoch`、租约持有者与健康状态。
+  - `mesh ha-step-down [--json]`: **RFC 38 Wave 3** 触发当前 Leader 节点主动让位，释放租约并递增 `fencing_epoch` 以触发安全切换。
+  - **RFC 38 配套 HTTP 探针与集群端点**: `GET /healthz`（存活探针）、`GET /readyz`（支持 `?role=leader` 就绪检查）、`GET /api/v1/cluster/status`、`POST /api/v1/cluster/step-down`。
 
 ---
 
@@ -740,6 +743,8 @@ agent-body [OPTIONS] <COMMAND>
   - `approval-request --action <ACTION> [--target <TARGET>] [--requested-by <ID>] [--reason <TEXT>] [--payload-sha256 <HASH>] [--ttl-secs 300] [--json]`: **Wave 5 (RFC 30)** 向企业人机审批队列发起待审批请求。
   - `approval-pending [--json]`: **Wave 5 (RFC 30)** 列出当前待人工裁决的审批请求队列。
   - `approval-decide --request-id <ID> --decision approved|rejected|revoked --decided-by <USER> [--note <TEXT>] [--json]`: **Wave 5 (RFC 30)** 对待审批请求执行同意、拒绝或撤回裁决。
+  - `body approval-dispatch --request-id <ID> --channel feishu|dingtalk|slack [--webhook-url <URL>] [--json]`: **RFC 38 Wave 2** 将待审批请求投递至飞书 / 钉钉 / Slack 双向 IM 审批网关并记录回执。
+  - **RFC 38 配套 OIDC/IM HTTP 端点**: `GET /api/v1/auth/whoami`（查看当前 OIDC/SSO 认证身份与 SoD 绑定）、`POST /api/v1/connectors/im/dispatch`（IM 审批卡片下发）、`POST /api/v1/connectors/im/callback/{feishu|dingtalk|slack}`（平台回调验签与裁决回写）。
   - `saga-list [--session-id <ID>] [--json]`: **Wave 5 (RFC 30)** 查看 R2/R3 Saga 补偿计划与执行状态台账。
   - `saga-compensate --saga-id <ID> [--client <CLIENT>] [--json]`: **Wave 5 (RFC 30)** 按 LIFO 逆序执行指定 Saga 的确定性补偿动作。
   - `change-window-status [--window <RULE>...] [--json]`: **Wave 5 (RFC 30)** 查询当前是否命中 `runtime.change_freeze_windows` 变更冻结窗口及生效策略。
@@ -906,7 +911,7 @@ agent-body mcp --gateway --gateway-profile minimal
 # 12) RFC 27 零编译四槽位基因包校验、幂等挂载、6 态达尔文记分卡与实证结晶导出
 agent-body skill gene-validate examples/gene_packs/pg-dba/gene_pack.toml --json
 agent-body skill gene-install examples/gene_packs/pg-dba/gene_pack.toml --enable-gateway --json
-agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --window 7d --json
+agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --since 2026-12-01T00:00:00Z --json
 agent-body skill gene-crystallize examples/gene_packs/pg-dba/gene_pack.toml --source prod-cluster --out /tmp/pg-dba.crystallized.toml
 
 # 13) RFC 31 FDE 岗位数字员工包（M1 核心闭环 + M2 多角色热切换与验收报告 + M3 盲区飞轮与去敏结晶导出）
@@ -956,6 +961,15 @@ agent-body body emp review-self <ID> --period <PERIOD> --grade <S|A|B|C|D> --cla
 agent-body body emp review-peer <ID> --period <PERIOD> --reviewer <REVIEWER> --case-ref <CASE_REF> [--accuracy 4] [--sla 4] [--handoff 4] [--safety 4] [--strengths <TEXT>] [--improvements <TEXT>] [--json]
 agent-body body emp review-manager <ID> --period <PERIOD> --manager <MANAGER> --grade <S|A|B|C|D> [--score <SCORE>] [--rationale <TEXT>] [--finalize] [--hitl] [--json]
 agent-body body emp review-list <ID> [--period <PERIOD>] [--viewer manager] [--json]
+
+# 17) RFC 37 Wave 6 数字员工 A2A-Lite 能力名片与值班交接闭环
+# 标准闭环顺序：card -> shift-dispatch -> shift-complete（校验 fencing_token + 自动验签 work_receipt）
+agent-body body emp card <ID> [--json]
+agent-body body emp shift-dispatch <ID> --task-id <TASK_ID> [--ticket <TICKET>] [--summary <TEXT>] [--ttl-secs <SECS>] [--delegate-to <TARGET>] [--allow-tool <TOOL>] [--allow-path <PATH>] [--json]
+agent-body body emp shift-complete <ID> --task-id <TASK_ID> --fencing-token <TOKEN> [--session-id <SID>] [--ticket <TICKET>] [--file <PATH>] [--contract-id <CID>] [--summary <TEXT>] [--json]
+
+# 18) SIEM 审计事件外发导出（JSONL / OTLP-JSON 文件或 HTTP/HTTPS Webhook）
+agent-body audit siem-export [--format jsonl|otlp-json] [--output <PATH>] [--webhook-url <URL>] [--limit <N>] [--timeout-secs <SECS>]
 ```
 
 

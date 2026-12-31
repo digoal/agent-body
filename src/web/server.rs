@@ -38,7 +38,7 @@ impl WebConfig {
 }
 
 /// 恒定时间字节比较，降低 Bearer Token 时序侧信道风险
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
     if ab.len() != bb.len() {
@@ -162,6 +162,9 @@ pub struct WebServer {
     storage: Storage,
     start_time: Instant,
     event_tx: broadcast::Sender<String>,
+    oidc_verifier: Option<Arc<crate::web::oidc::OidcVerifier>>,
+    im_gateway_config: Arc<crate::config::ImGatewayConfig>,
+    ha_coordinator: Option<Arc<crate::mesh::ha::HaCoordinator>>,
 }
 
 impl WebServer {
@@ -177,7 +180,32 @@ impl WebServer {
             storage,
             start_time: Instant::now(),
             event_tx,
+            oidc_verifier: None,
+            im_gateway_config: Arc::new(crate::config::ImGatewayConfig::default()),
+            ha_coordinator: None,
         }
+    }
+
+    /// 启用/配置外部 OIDC/SSO 验证器（仅在 `oidc.enabled == true` 时激活）
+    pub fn with_oidc(mut self, oidc: crate::config::OidcConfig) -> Self {
+        if oidc.enabled {
+            self.oidc_verifier = Some(Arc::new(crate::web::oidc::OidcVerifier::new(oidc)));
+        } else {
+            self.oidc_verifier = None;
+        }
+        self
+    }
+
+    /// 启用/配置双向 IM 审批网关（飞书 / 钉钉 / Slack）
+    pub fn with_im_gateway(mut self, im_gateway: crate::config::ImGatewayConfig) -> Self {
+        self.im_gateway_config = Arc::new(im_gateway);
+        self
+    }
+
+    /// 启用/配置多节点 HA 控制面租约协调器 (RFC 38 Wave 3)
+    pub fn with_ha(mut self, ha: Arc<crate::mesh::ha::HaCoordinator>) -> Self {
+        self.ha_coordinator = Some(ha);
+        self
     }
 
     /// 获取事件广播发送器
@@ -249,6 +277,22 @@ impl WebServer {
         let start_time = self.start_time;
         let event_tx = self.event_tx.clone();
         let auth_token = self.config.auth_token.clone();
+        let oidc_verifier = self.oidc_verifier.clone();
+        let im_gateway_config = self.im_gateway_config.clone();
+        let ha_coordinator = self.ha_coordinator.clone();
+        let _ha_shutdown = if let Some(ha) = ha_coordinator.as_ref() {
+            if ha.is_enabled() {
+                let ha_init = Arc::clone(ha);
+                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || ha_init.tick_election()).await {
+                    eprintln!("[HA][WARN] initial tick_election failed: {e}");
+                }
+                Some(ha.spawn_heartbeat())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         loop {
             match listener.accept().await {
@@ -256,6 +300,9 @@ impl WebServer {
                     let storage = storage.clone();
                     let event_tx = event_tx.clone();
                     let auth_token = auth_token.clone();
+                    let oidc_verifier = oidc_verifier.clone();
+                    let im_gateway_config = im_gateway_config.clone();
+                    let ha_coordinator = ha_coordinator.clone();
                     tokio::spawn(async move {
                         if let Err(e) = super::connection::handle_connection(
                             stream,
@@ -265,6 +312,9 @@ impl WebServer {
                             auth_token,
                             non_loopback,
                             bound_port,
+                            oidc_verifier,
+                            im_gateway_config,
+                            ha_coordinator,
                         )
                         .await
                         {
@@ -327,20 +377,74 @@ impl WebServer {
         enforce_token_for_writes: bool,
         bound_port: Option<u16>,
     ) -> HttpResponse {
+        Self::route_request_storage_with_policy_and_port_and_principal(
+            req,
+            storage,
+            start_time,
+            auth_token,
+            enforce_token_for_writes,
+            bound_port,
+            None,
+        )
+    }
+
+    /// 持有完整 `Storage` 门面与可选已验 OIDC 主体的路由分发
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn route_request_storage_with_policy_and_port_and_principal(
+        req: &HttpRequest,
+        storage: Storage,
+        start_time: &Instant,
+        auth_token: &Option<String>,
+        enforce_token_for_writes: bool,
+        bound_port: Option<u16>,
+        verified_principal: Option<crate::web::oidc::VerifiedPrincipal>,
+    ) -> HttpResponse {
+        Self::route_request_storage_with_policy_and_port_and_principal_and_im(
+            req,
+            storage,
+            start_time,
+            auth_token,
+            enforce_token_for_writes,
+            bound_port,
+            verified_principal,
+            &crate::config::ImGatewayConfig::default(),
+        )
+    }
+
+    /// 持有完整 `Storage` 门面、可选已验 OIDC 主体与 IM 网关配置的路由分发
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn route_request_storage_with_policy_and_port_and_principal_and_im(
+        req: &HttpRequest,
+        storage: Storage,
+        start_time: &Instant,
+        auth_token: &Option<String>,
+        enforce_token_for_writes: bool,
+        bound_port: Option<u16>,
+        verified_principal: Option<crate::web::oidc::VerifiedPrincipal>,
+        im_gateway_config: &crate::config::ImGatewayConfig,
+    ) -> HttpResponse {
         if req.method == Method::Head {
             let mut get_req = req.clone();
             get_req.method = Method::Get;
-            let mut resp = Self::route_request_storage_with_policy_and_port(
+            let mut resp = Self::route_request_storage_with_policy_and_port_and_principal_and_im(
                 &get_req,
                 storage,
                 start_time,
                 auth_token,
                 enforce_token_for_writes,
                 bound_port,
+                verified_principal,
+                im_gateway_config,
             );
             resp.body.clear();
             return resp;
         }
+        let static_token_opt: Option<String> = if verified_principal.is_some() {
+            None
+        } else {
+            auth_token.clone()
+        };
+        let auth_token = &static_token_opt;
         let storage_facade = storage;
         let storage = storage_facade.provider().clone();
         let host_hdr = req.headers.get("host").map(String::as_str);
@@ -380,7 +484,13 @@ impl WebServer {
             "/api/v1/mesh/dialogue" | "/api/v1/mesh/transfer"
         );
         let uses_federated_auth = is_mesh && crate::mesh::federation::has_federated_token_header(req);
-        if !uses_envelope_auth && !uses_federated_auth {
+        let im_callback_channel = if req.method == Method::Post {
+            crate::web::im_gateway::channel_from_callback_path(&req.path)
+        } else {
+            None
+        };
+        let is_im_callback = im_callback_channel.is_some();
+        if verified_principal.is_none() && !uses_envelope_auth && !uses_federated_auth && !is_im_callback {
             if let Some(mut err_resp) =
                 check_write_or_sensitive_auth(req, auth_token, enforce_token_for_writes)
             {
@@ -404,7 +514,7 @@ impl WebServer {
                 return err_resp;
             }
         }
-        if is_state_changing_request(req) && !req.body.is_empty() {
+        if is_state_changing_request(req) && !req.body.is_empty() && !is_im_callback {
             let is_json = req
                 .headers
                 .get("content-type")
@@ -446,7 +556,47 @@ impl WebServer {
             response.headers.insert("traceparent".to_string(), traceparent);
             return response;
         }
-        let mut resp = match (req.method.clone(), req.path.as_str()) {
+        let mut resp = if let Some(ch) = im_callback_channel {
+            crate::web::im_gateway::handle_im_callback(req, storage.as_ref(), im_gateway_config, ch)
+        } else {
+            match (req.method.clone(), req.path.as_str()) {
+            (Method::Get, "/api/v1/auth/whoami") => {
+                if let Some(principal) = verified_principal.as_ref() {
+                    api::WebResponse::success(serde_json::json!({
+                        "sub": principal.sub,
+                        "email": principal.email,
+                        "groups": principal.groups,
+                        "role": principal.role.as_str(),
+                        "method": principal.method,
+                        "effective_actor": principal.effective_actor(),
+                    }))
+                } else if let Some(expected) =
+                    auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                {
+                    let auth_header = req.headers.get("authorization").cloned().unwrap_or_default();
+                    let tok = auth_header.strip_prefix("Bearer ").unwrap_or(&auth_header);
+                    if constant_time_eq(tok, expected) {
+                        api::WebResponse::success(serde_json::json!({
+                            "sub": "static-token",
+                            "email": "",
+                            "groups": [],
+                            "role": "admin",
+                            "method": "static",
+                            "effective_actor": "static-token",
+                        }))
+                    } else {
+                        api::WebResponse::error(
+                            StatusCode::UNAUTHORIZED,
+                            "Unauthorized: invalid or missing Bearer token",
+                        )
+                    }
+                } else {
+                    api::WebResponse::error(
+                        StatusCode::UNAUTHORIZED,
+                        "Unauthorized: authentication required",
+                    )
+                }
+            }
             (Method::Get, "/api/v1/overview") => api::handle_overview_with_storage(&storage_facade),
             (Method::Get, "/api/v1/brief") => parity_api::handle_brief(req, storage),
             (Method::Post, "/api/v1/placement/suggest") => parity_api::handle_placement_suggest(req, storage),
@@ -535,7 +685,12 @@ impl WebServer {
                 parity_api::handle_body_approvals_request(req, storage.clone(), auth_token)
             }
             (Method::Post, "/api/v1/body/approvals/decide") => {
-                parity_api::handle_body_approvals_decide(req, storage.clone(), auth_token)
+                parity_api::handle_body_approvals_decide(
+                    req,
+                    storage.clone(),
+                    auth_token,
+                    verified_principal.as_ref(),
+                )
             }
             (Method::Get, "/api/v1/body/sagas") => {
                 parity_api::handle_body_sagas(req, storage.clone())
@@ -583,6 +738,7 @@ impl WebServer {
             }
             _ => parity_api::try_route_prefixed(req, &storage_facade, auth_token)
                 .unwrap_or_else(|| Self::route_request(req, storage.as_ref(), start_time, auth_token)),
+            }
         };
         let elapsed_us = t0.elapsed().as_micros() as u64;
         if should_audit {

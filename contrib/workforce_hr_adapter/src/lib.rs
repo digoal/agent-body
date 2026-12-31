@@ -4,6 +4,7 @@
 //! - Core 保持厂商无关；特定大厂考评档位、IM 推送签名与外部 OKR 同步一律沉淀于本扩展。
 
 pub mod im_cards;
+pub mod im_gateway;
 pub mod rubric;
 
 use std::path::Path;

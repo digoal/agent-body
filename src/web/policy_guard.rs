@@ -559,6 +559,8 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ("/shadow", "emp_shadow_record"),
                 ("/leases/revoke", "emp_lease_revoke"),
                 ("/leases", "emp_lease_grant"),
+                ("/shift/dispatch", "emp_shift_dispatch"),
+                ("/shift/complete", "emp_shift_complete"),
                 ("/reviews/self", "emp_review_self"),
                 ("/reviews/peer", "emp_review_peer"),
                 ("/reviews/manager", "emp_review_manager"),

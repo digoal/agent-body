@@ -28,6 +28,9 @@ _VIS_DQ_CNT = _VIS_COUNTS["dq"]
 _VIS_TOTAL_SLA = _VIS_WL_CNT + _VIS_MICRO_CNT + _VIS_DQ_CNT
 _VIS_TOOL_CNT = _VIS_COUNTS["mcp_tools"]
 _VIS_CLI_CNT = _VIS_COUNTS["cli_commands"]
+_VIS_FEAT_CNT = _VIS_COUNTS["feature_catalog"]
+_VIS_TABLE_CNT = _VIS_COUNTS["tables"]
+_VIS_SPI_CNT = _VIS_COUNTS["spi_methods"]
 
 # Palette — Warm Architectural Blueprint (light, crisp, high-contrast, never dark)
 C_PAPER = "#FAF8F4"
@@ -646,7 +649,7 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
     parts.append(f'<rect x="16" y="192" width="1440" height="60" rx="14" fill="{C_TEAL_D}"/>')
     parts.append(icon("plug", 62, 222, 28, C_PAPER))
     parts.append(f'<text x="92" y="228" font-family="var(--f-r)" font-size="20" fill="{C_PAPER}" font-weight="700">统一神经接口总线</text>')
-    bus_pills = [(f"{_VIS_TOOL_CNT} MCP 工具", 470), (f"{_VIS_CLI_CNT} CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 10 视图", 1130), ("10ms 接力", 1340)]
+    bus_pills = [(f"{_VIS_TOOL_CNT} MCP 工具", 470), (f"{_VIS_CLI_CNT} CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 12 视图", 1130), ("10ms 接力", 1340)]
     for lbl, px in bus_pills:
         parts.append(f'<rect x="{px - 88}" y="205" width="176" height="34" rx="17" fill="#27697D"/>')
         parts.append(f'<text x="{px}" y="227" font-family="var(--f-m)" font-size="13" fill="{C_PAPER}" font-weight="600" text-anchor="middle">{lbl}</text>')
@@ -2692,7 +2695,7 @@ def vis_wave2_safety_loop(animated: bool = True) -> str:
 
 
 def vis_wave4_enterprise_loop(animated: bool = True) -> str:
-    """Wave 4 enterprise digital employee closed loop (4 primitives + 18-feature scorecard)."""
+    """Wave 4 enterprise digital employee closed loop (4 primitives + 26-feature scorecard)."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
     parts = [
@@ -2772,7 +2775,7 @@ def vis_wave4_enterprise_loop(animated: bool = True) -> str:
     parts.append(f'<path d="M184,466 L184,442" stroke="{C_TEAL}" stroke-width="2.4" stroke-dasharray="6,4" marker-end="url(#w4_t)"/>')
     parts.append(
         f'<text x="46" y="499" font-family="var(--f-r)" font-size="16" fill="{C_TEAL_D}" font-weight="700">'
-        f'24 项 FEATURE_CATALOG 零 Token 反虚胖记分卡 × Emitter-Evaluator Parity (CC-9 静态发射端校验)</text>'
+        f'{_VIS_FEAT_CNT} 项 FEATURE_CATALOG 零 Token 反虚胖记分卡 × Emitter-Evaluator Parity (CC-9 静态发射端校验)</text>'
     )
     parts.append(
         f'<text x="46" y="525" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">'
@@ -2787,7 +2790,7 @@ def vis_wave4_enterprise_loop(animated: bool = True) -> str:
     parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#w4_sh)"/>')
     parts.append(
         f'<text x="46" y="599" font-family="var(--f-r)" font-size="15" fill="{C_PAPER}" font-weight="700">'
-        f'Wave 4 克制红线：0 新建表 (33) · 0 新 SPI (66+13) · 0 新 MCP 工具 (43) · 0 新 CLI 组 (34) · core 冻结 (10 工具 / 7 action)</text>'
+        f'Wave 4 克制红线：0 新建表 ({_VIS_TABLE_CNT}) · 0 新 SPI ({_VIS_SPI_CNT}+13) · 0 新 MCP 工具 ({_VIS_TOOL_CNT}) · 0 新 CLI 组 ({_VIS_CLI_CNT}) · core 冻结 (10 工具 / 7 action)</text>'
     )
     parts.append(
         f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
@@ -2876,13 +2879,13 @@ def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
     parts.append(f'<line x1="1020" y1="112" x2="1456" y2="112" stroke="{C_CLAY}" stroke-width="1.3" opacity="0.45"/>')
     parts.append(icon_badge("radar", 1068, 68, 22, C_CLAY))
     parts.append(f'<text x="1108" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">多体秩序、审计与验收</text>')
-    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">task_claim · 18 特征记分卡</text>')
+    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">task_claim · {_VIS_FEAT_CNT} 特征记分卡</text>')
 
     c3_rows = [
         ("原子领单 task_claim", "fencing_token · 12 Agent 0 脑裂"),
         ("协作锁 / WFG / L0~L3 PDP", "debug P99=28µs · 双域审计"),
         ("跨班次接力与记忆治理", "Track 3 跨会话 Token -47.28%"),
-        ("18 特征零 Token 记分卡", "body evolution --features"),
+        (f"{_VIS_FEAT_CNT} 特征零 Token 记分卡", "body evolution --features"),
     ]
     for idx, (head, desc) in enumerate(c3_rows):
         ry = 128 + idx * 76
@@ -2914,7 +2917,7 @@ def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
 
 
 def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
-    """Wave 3/4 anti-vaporware 18-feature scorecard, 6 verdicts, slow-drift & runtime guardrails."""
+    """Wave 3/4 anti-vaporware 26-feature scorecard, 6 verdicts, slow-drift & runtime guardrails."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
     parts = [
@@ -2930,7 +2933,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
     parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
     parts.append(icon_badge("radar", 64, 68, 22, C_TEAL))
     parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">Rule #16 · 零 Token 采集</text>')
-    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 24 项特征</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · {_VIS_FEAT_CNT} 项特征</text>')
 
     parts.append(f'<rect x="36" y="128" width="190" height="106" rx="12" fill="{C_PAPER}" stroke="{C_TEAL}" stroke-width="1.3"/>')
     parts.append(f'<text x="131" y="162" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">hook_telemetry</text>')
@@ -3017,7 +3020,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
         parts.append(f'<text x="1060" y="{ry + 48}" font-family="var(--f-s)" font-size="13" fill="{C_INK2}">{desc}</text>')
 
     parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
-    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 24 项特征与发射端覆盖</text>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 {_VIS_FEAT_CNT} 项特征与发射端覆盖</text>')
     parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12" fill="{C_INK2}" text-anchor="middle">agent-body body evolution --features</text>')
     parts.append("</g>")
 
@@ -3036,4 +3039,114 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
 
     parts.append("</svg>")
     return "".join(parts)
+
+
+def vis_digital_employee_enterprise_closure(animated: bool = True) -> str:
+    """Enterprise AI Agent Digital Employee full closure (RFC 27 / 31 / 32-34 / 35 / 36 / 37)."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("dec"),
+    ]
+
+    cols = [
+        (
+            1, 16, C_TEAL, C_TEAL_L, C_TEAL_D, "bolt",
+            "① 装配与入职", "RFC 27 · 31 · 32",
+            [
+                ("gene_pack 基因包", "RFC 27 · 零编译四槽位", "Sense / Guard / Tx / Score"),
+                ("role-pack + pass^k", "RFC 31 · 岗位考卷准入", "隔离回放连续达标"),
+                ("DEID 数字员工身份", "RFC 32 · 统一工号与谱系", "权限边界与操作归属"),
+            ],
+            "装好能力 · 考过再上岗",
+        ),
+        (
+            2, 384, C_GREEN, C_GREEN_L, C_GREEN, "shield",
+            "② 治理与绩效", "RFC 33 · 34 · 35",
+            [
+                ("Shadow 毕业与租约", "RFC 33 · 渐进式放权", "影子演练 → 自治租约"),
+                ("OKR / 360 绩效复盘", "RFC 34 · 结果导向考核", "可量化贡献与复盘"),
+                ("workforce_hr_adapter", "RFC 35 · 企业 HR 外接", "核心契约零绑定适配"),
+            ],
+            "先影子 · 再放权 · 可考核",
+        ),
+        (
+            3, 752, C_GOLD, C_GOLD_L, C_GOLD, "capsule",
+            "③ 反射与交接", "RFC 37 · Wave 6",
+            [
+                ("reflex_bus 热路径总线", "零 Token 确定性反射", "Hook / PreTool 直连"),
+                ("A2A-Lite 班次交接", "card / shift-dispatch", "shift-complete 闭环"),
+                ("SessionStart 自动验签", "接班回执零信任校验", "防断链 · 防冒充"),
+            ],
+            "快反射 · 稳交接 · 自动验",
+        ),
+        (
+            4, 1120, C_CLAY, C_CLAY_L, C_CLAY, "radar",
+            "④ 进化与飞轮", f"RFC 36 · {_VIS_FEAT_CNT} 特征",
+            [
+                ("Issue 自愈飞轮", "RFC 36 · 零 Token 遥测", "异常聚类直通工单"),
+                ("EvolutionAction 罗盘", f"{_VIS_FEAT_CNT} 项特征反纸上谈兵", "6 态裁决防虚胖"),
+                ("回流迭代基因包", "真数据驱动增删改", "淘汰无收益特性"),
+            ],
+            "用数据驱动岗位持续进化",
+        ),
+    ]
+
+    for step, x, fg, bg, txt_col, ic, heading, sub, items, foot in cols:
+        parts.append(s(step))
+        parts.append(f'<rect x="{x}" y="24" width="336" height="456" rx="18" fill="{C_WHITE}" stroke="{fg}" stroke-width="2" filter="url(#dec_sh)"/>')
+        parts.append(f'<rect x="{x}" y="24" width="336" height="84" rx="18" fill="{bg}"/>')
+        parts.append(f'<rect x="{x}" y="86" width="336" height="22" fill="{bg}"/>')
+        parts.append(f'<line x1="{x}" y1="108" x2="{x + 336}" y2="108" stroke="{fg}" stroke-width="1.2" opacity="0.4"/>')
+        parts.append(icon_badge(ic, x + 44, 66, 20, fg))
+        parts.append(f'<text x="{x + 80}" y="61" font-family="var(--f-r)" font-size="19" fill="{C_INK}" font-weight="700">{heading}</text>')
+        parts.append(f'<text x="{x + 80}" y="87" font-family="var(--f-m)" font-size="12" fill="{txt_col}" font-weight="700">{sub}</text>')
+
+        for idx, (t, m, d) in enumerate(items):
+            ry = 124 + idx * 92
+            parts.append(f'<rect x="{x + 18}" y="{ry}" width="300" height="78" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+            parts.append(f'<rect x="{x + 18}" y="{ry}" width="5" height="78" rx="2.5" fill="{fg}"/>')
+            parts.append(f'<text x="{x + 34}" y="{ry + 25}" font-family="var(--f-r)" font-size="14.5" fill="{C_INK}" font-weight="700">{t}</text>')
+            parts.append(f'<text x="{x + 34}" y="{ry + 47}" font-family="var(--f-m)" font-size="11.5" fill="{txt_col}" font-weight="600">{m}</text>')
+            parts.append(f'<text x="{x + 34}" y="{ry + 67}" font-family="var(--f-s)" font-size="11.5" fill="{C_INK2}">{d}</text>')
+
+        parts.append(f'<rect x="{x + 18}" y="408" width="300" height="54" rx="12" fill="{bg}" stroke="{fg}" stroke-width="1.1"/>')
+        parts.append(f'<text x="{x + 168}" y="440" font-family="var(--f-r)" font-size="13.5" fill="{txt_col}" font-weight="700" text-anchor="middle">{foot}</text>')
+        parts.append("</g>")
+
+    # Horizontal arrows between columns
+    arrow_specs = [
+        (352, 380, C_TEAL, "dec_t"),
+        (720, 748, C_GREEN, "dec_g"),
+        (1088, 1116, C_GOLD, "dec_go"),
+    ]
+    for x1, x2, col, mk in arrow_specs:
+        parts.append(f'<line x1="{x1}" y1="252" x2="{x2}" y2="252" stroke="{col}" stroke-width="3" marker-end="url(#{mk})"/>')
+
+    # Feedback return loop bar (Step 4 -> Step 1)
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="498" width="1440" height="50" rx="12" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.5"/>')
+    parts.append(f'<path d="M1288,480 L1288,498" stroke="{C_CLAY}" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#dec_c)"/>')
+    parts.append(f'<path d="M184,498 L184,484" stroke="{C_TEAL}" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#dec_t)"/>')
+    parts.append(
+        f'<text x="736" y="529" font-family="var(--f-r)" font-size="14.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">'
+        f'真实班次回执与 {_VIS_FEAT_CNT} 项特征裁决 → 自动回流迭代 role-pack 考卷、gene_pack 护栏与自治租约阈值</text>'
+    )
+    parts.append("</g>")
+
+    # Bottom architecture freeze guard bar
+    parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#dec_sh)"/>')
+    parts.append(
+        f'<text x="46" y="599" font-family="var(--f-r)" font-size="15" fill="{C_PAPER}" font-weight="700">'
+        f'架构冻结底线：0 新表 ({_VIS_TABLE_CNT}) · 0 新 SPI ({_VIS_SPI_CNT}+13) · 0 新 MCP ({_VIS_TOOL_CNT}) · 0 新 CLI ({_VIS_CLI_CNT}) · core 冻结 (10 工具 / 3,589 B)</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
+        f'0 额外 LLM Token · {_VIS_ACTION_CNT} actions</text>'
+    )
+
+    parts.append("</svg>")
+    return "".join(parts)
+
 

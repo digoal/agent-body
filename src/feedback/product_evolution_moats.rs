@@ -90,11 +90,10 @@ pub(super) fn evaluate_endgame_v2(inputs: &EvalInputs) -> EndgameEvalOutput {
         (PILLAR_QUADRANT_A, "象限 A · 过渡杠杆与减法罗盘", 0.15),
         (PILLAR_BASE_FLOOR, "底盘卫生与基准门槛", 0.10),
     ];
-    let (mut pillar_scores, mut weighted_sum, mut total_evaluated) = (Vec::with_capacity(4), 0.0f64, 0usize);
+    let (mut pillar_scores, mut weighted_sum) = (Vec::with_capacity(4), 0.0f64);
     for (id, title, weight) in specs {
         let matched: Vec<&ClaimVerdict> = claims.iter().filter(|c| c.pillar == id).collect();
         let evaluated: Vec<&&ClaimVerdict> = matched.iter().filter(|c| c.status != ClaimStatus::InsufficientData).collect();
-        total_evaluated += evaluated.len();
         let score = if evaluated.is_empty() { 0.0 } else {
             round2(evaluated.iter().map(|c| c.score_pct).sum::<f64>() / evaluated.len() as f64)
         };
@@ -109,13 +108,19 @@ pub(super) fn evaluate_endgame_v2(inputs: &EvalInputs) -> EndgameEvalOutput {
 
     let floor_penalty = if claims.iter().any(|c| c.id == "R1_BENCHMARK_AND_RUNTIME_FLOOR" && c.status == ClaimStatus::Miss) { 10.0 } else { 0.0 };
     let overall_readiness_score = round2((weighted_sum - floor_penalty).clamp(0.0, 100.0));
-    let overall_verdict = if guardrails_tripped > 0 { "degraded" }
-        else if total_evaluated == 0 { "insufficient_data" }
-        else if overall_readiness_score >= 80.0 { "healthy" }
-        else if overall_readiness_score >= 60.0 { "evolving" }
-        else { "needs_attention" }.to_string();
+    let overall_verdict = resolve_overall_verdict(guardrails_tripped, overall_readiness_score, &claims);
 
     EndgameEvalOutput { claims, pillar_scores, guardrails, guardrails_tripped, overall_readiness_score, overall_verdict, marginal_savings_pct }
+}
+
+fn resolve_overall_verdict(guardrails_tripped: usize, overall_readiness_score: f64, claims: &[ClaimVerdict]) -> String {
+    let insufficient_count = claims.iter().filter(|c| matches!(c.status, ClaimStatus::InsufficientData)).count();
+    let evaluated_count = claims.len().saturating_sub(insufficient_count);
+    if guardrails_tripped > 0 { "degraded" }
+    else if evaluated_count == 0 || (!claims.is_empty() && insufficient_count * 2 > claims.len()) { "insufficient_data" }
+    else if overall_readiness_score >= 80.0 { "healthy" }
+    else if overall_readiness_score >= 60.0 { "evolving" }
+    else { "needs_attention" }.to_string()
 }
 
 pub(super) fn classify_adoption_items(adoption: &mut AdoptionBreakdown, marginal_savings_pct: Option<f64>) {
@@ -849,5 +854,38 @@ mod tests {
         let single_init = evaluate_endgame_v2(&inputs);
         assert_eq!(single_init.overall_readiness_score, 0.0);
         assert_eq!(single_init.overall_verdict, "insufficient_data");
+    }
+
+    #[test]
+    fn cold_start_sparse_coverage_forces_insufficient_data_verdict() {
+        let mk_claim = |idx: usize, status: ClaimStatus| ClaimVerdict {
+            id: format!("C{idx}"),
+            pillar: PILLAR_QUADRANT_B.to_string(),
+            name: format!("claim {idx}"),
+            advertised_claim: String::new(),
+            target_threshold: String::new(),
+            observed_value: Some(90.0),
+            observed_summary: String::new(),
+            sample_size: if status == ClaimStatus::InsufficientData { 0 } else { 5 },
+            status,
+            score_pct: if status == ClaimStatus::InsufficientData { 0.0 } else { 95.0 },
+            gap_summary: String::new(),
+            recommended_action: String::new(),
+        };
+        let mut claims: Vec<ClaimVerdict> = (0..7)
+            .map(|i| mk_claim(i, ClaimStatus::InsufficientData))
+            .collect();
+        claims.extend((7..10).map(|i| mk_claim(i, ClaimStatus::Pass)));
+
+        assert_eq!(resolve_overall_verdict(0, 92.0, &claims), "insufficient_data");
+        // Guardrail trip still takes precedence as "degraded".
+        assert_eq!(resolve_overall_verdict(1, 92.0, &claims), "degraded");
+
+        // At exactly 50% (5/10), coverage is no longer strictly < 50% insufficient.
+        let mut half_claims: Vec<ClaimVerdict> = (0..5)
+            .map(|i| mk_claim(i, ClaimStatus::InsufficientData))
+            .collect();
+        half_claims.extend((5..10).map(|i| mk_claim(i, ClaimStatus::Pass)));
+        assert_eq!(resolve_overall_verdict(0, 85.0, &half_claims), "healthy");
     }
 }

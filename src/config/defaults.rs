@@ -437,6 +437,26 @@ impl Default for MeshConfig {
             max_transfer_bytes: default_mesh_max_transfer_bytes(),
             inbox_dir: None,
             transfer_allowed_roots: vec![],
+            ha: HaConfig::default(),
+        }
+    }
+}
+
+pub(super) fn default_ha_cluster_id() -> String { "default".to_string() }
+pub(super) fn default_ha_lease_ttl_secs() -> u64 { 10 }
+pub(super) fn default_ha_heartbeat_interval_secs() -> u64 { 2 }
+pub(super) fn default_ha_standby_write_policy() -> String { "forward".to_string() }
+
+impl Default for HaConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cluster_id: default_ha_cluster_id(),
+            lease_ttl_secs: default_ha_lease_ttl_secs(),
+            heartbeat_interval_secs: default_ha_heartbeat_interval_secs(),
+            standby_write_policy: default_ha_standby_write_policy(),
+            shared_lease_file: String::new(),
+            advertise_url: String::new(),
         }
     }
 }
@@ -453,6 +473,71 @@ pub(super) fn default_web_port() -> u16 {
     8765
 }
 
+pub(super) fn default_oidc_role_claim() -> String {
+    "groups".to_string()
+}
+
+pub(super) fn default_oidc_cache_ttl_secs() -> u64 {
+    60
+}
+
+pub(super) fn default_oidc_clock_skew_secs() -> u64 {
+    30
+}
+
+pub(super) fn default_oidc_allow_static_token_fallback() -> bool {
+    true
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            issuer: String::new(),
+            audience: String::new(),
+            jwks_uri: String::new(),
+            hs256_secret_env: String::new(),
+            introspection_endpoint: String::new(),
+            userinfo_endpoint: String::new(),
+            client_id: String::new(),
+            client_secret_env: String::new(),
+            role_claim: default_oidc_role_claim(),
+            admin_groups: Vec::new(),
+            approver_groups: Vec::new(),
+            operator_groups: Vec::new(),
+            cache_ttl_secs: default_oidc_cache_ttl_secs(),
+            clock_skew_secs: default_oidc_clock_skew_secs(),
+            allow_static_token_fallback: default_oidc_allow_static_token_fallback(),
+        }
+    }
+}
+
+pub(super) fn default_im_gateway_max_skew_secs() -> u64 {
+    300
+}
+
+pub(super) fn default_im_gateway_dispatch_timeout_ms() -> u64 {
+    5000
+}
+
+impl Default for ImGatewayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            feishu_webhook_url: String::new(),
+            feishu_secret_env: String::new(),
+            dingtalk_webhook_url: String::new(),
+            dingtalk_secret_env: String::new(),
+            slack_webhook_url: String::new(),
+            slack_signing_secret_env: String::new(),
+            callback_base_url: String::new(),
+            max_skew_secs: default_im_gateway_max_skew_secs(),
+            dispatch_timeout_ms: default_im_gateway_dispatch_timeout_ms(),
+            approver_allowlist: Vec::new(),
+        }
+    }
+}
+
 impl Default for WebConfig {
     fn default() -> Self {
         Self {
@@ -460,6 +545,8 @@ impl Default for WebConfig {
             host: default_web_host(),
             port: default_web_port(),
             auth_token: None,
+            oidc: OidcConfig::default(),
+            im_gateway: ImGatewayConfig::default(),
         }
     }
 }

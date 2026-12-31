@@ -27,7 +27,7 @@ use crate::cli_emp_args::EmpCommands;
 
 pub(super) fn handle_body_emp(
     action: EmpCommands,
-    _cfg: &Config,
+    cfg: &Config,
     storage: &Storage,
 ) -> Result<()> {
     match action {
@@ -778,6 +778,11 @@ pub(super) fn handle_body_emp(
                     println!("   - ⚠️  {r}");
                 }
             }
+        }
+        other @ (EmpCommands::Card { .. }
+        | EmpCommands::ShiftDispatch { .. }
+        | EmpCommands::ShiftComplete { .. }) => {
+            super::body_emp_review::handle_body_emp_shift(other, cfg, storage)?;
         }
         other @ (EmpCommands::ReviewStart { .. }
         | EmpCommands::ReviewSelf { .. }

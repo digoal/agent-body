@@ -10,13 +10,13 @@ description: 基于 agent-body 仓库真实演化锚点（FEATURE_CATALOG、Prod
 
 | 锚点 | 路径 / 接口 | 用途 |
 |---|---|---|
-| **特性 KPI 合约目录** | `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`） | 登记 Wave 1~5 全部 **24 项**核心特性（含 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`、`temporal_policy_guard`、`change_window_guard`、`saga_lifecycle`、`delegation_contract`）及其 `primary_kpi`、`counter_metric`、基线与 `min_sample_size` |
-| **记分卡裁决规则** | `src/feedback/feature_scorecard_rules.rs` + `feature_scorecard_wave4.rs` | Rule #16 **6 态裁决枚举**（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）与慢漂移检测；RFC 27 `Proven -> gene-crystallize` 零编译基因结晶闭环 |
+| **特性 KPI 合约目录** | `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`） | 登记 Wave 1~6 全部 **26 项**核心特性（新增 `#25 reflex_activation_bus`、`#26 shift_handover_chain`；覆盖 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`、`temporal_policy_guard`、`change_window_guard`、`saga_lifecycle`、`delegation_contract`、`fde_role_pack`、`digital_employee_ops`）及其 `primary_kpi`、`counter_metric`、基线与 `min_sample_size` |
+| **记分卡裁决规则** | `src/feedback/feature_scorecard_rules.rs` + `feature_scorecard_wave{4,5,6}.rs` | Rule #16 **6 态裁决枚举**（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）、4 态 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）、激活率与慢漂移检测；RFC 27 `Proven -> gene-crystallize` 零编译基因结晶闭环 |
 | **产品演进引擎** | `ProductEvolutionEngine`（`src/feedback/`） | 聚合终局罗盘 v2（`B1~B4` / `C1~C4` / `A1` / `R1` + `G1~G3` 护栏）、Feature Scorecard 与 `failure_taxonomy_summary` |
-| **CLI 巡检入口** | `agent-body body evolution --window 7d --features [--json]` | 一键查看终局断言 + 24 项特性记分卡、失败分类汇总与慢漂移告警 |
+| **CLI 巡检入口** | `agent-body body evolution --window 7d --features [--json]` | 一键查看终局断言 + 26 项特性记分卡、激活率、`EvolutionAction` 建议、失败分类汇总与慢漂移告警 |
 | **MCP / Web 同源入口** | `body_ops_state(action="feature_scorecard")`（RFC 28 领域拆分工具；兼容 `body_state`）、`GET /api/v1/body/feature-scorecard?window=7d&history=10` | 多端对等读取同一套裁决结果与 `failure_taxonomy_summary` |
 | **Prometheus 指标** | `agent_body_feature_verdict_count{verdict="<key>"}`、`agent_body_evolution_slow_drift_alerts` | 持续监控裁决分布与慢漂移告警计数（`src/body/perf/metrics_export.rs`） |
-| **自动化覆盖门禁** | `python3 scripts/citizen_sync.py --audit`（`CC-9_feature_scorecard_coverage`） | 校验 `FEATURE_CATALOG` 非空、无重复、覆盖全部 18 项核心 ID、指标齐全且非测试 `src/` 存在遥测发射点 |
+| **自动化覆盖门禁** | `python3 scripts/citizen_sync.py --audit`（`CC-9_feature_scorecard_coverage`） | 校验 `FEATURE_CATALOG` 非空、无重复、覆盖全部 26 项核心 ID、指标齐全且非测试 `src/` 存在遥测发射点 |
 
 ## 标准演进工作流
 
@@ -27,10 +27,10 @@ description: 基于 agent-body 仓库真实演化锚点（FEATURE_CATALOG、Prod
 ```bash
 agent-body body evolution --window 7d --features
 agent-body body evolution --window 7d --snapshot --json
-python3 scripts/citizen_sync.py --audit   # 核查 CC-9_feature_scorecard_coverage（18 项 + 发射点）
+python3 scripts/citizen_sync.py --audit   # 核查 CC-9_feature_scorecard_coverage（26 项 + 发射点）
 ```
 
-按 `FeatureVerdict` 6 态裁决分流动作：
+按 `FeatureVerdict` 6 态裁决与 4 态 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）分流动作，并关注整体**激活率**（已触发有效遥测的特征占比）：
 - **`Proven`**：样本达标（`sample_size >= min_sample_size`）、主指标达标、反指标未破红线（省流类 `net_tokens > 0`），保留并作为后续基线；
 - **`Neutral`**：样本达标但暂未达到 `Proven` 且未沦为 `Vaporware`/`Harmful`（含慢漂移触发后待复核降级），调优阈值或继续观察；
 - **`Vaporware`**：样本达标、已有触发但主指标未达目标且相对基线提升 `<= 0.02`，停止叠加并复盘设计价值或删除空转逻辑；
@@ -66,6 +66,6 @@ python3 scripts/citizen_sync.py --audit   # 核查 CC-9_feature_scorecard_covera
 
 - [ ] 已读取真实 `body evolution --features` 或 `GET /api/v1/body/feature-scorecard` 输出（无数据/样本不足分别标为 `Uninstrumented` / `InsufficientData`）
 - [ ] 已核查 `failure_taxonomy_summary` 中 `unknown` 占比与 Top 复发故障分类
-- [ ] `CC-9_feature_scorecard_coverage` 通过（18 项契约 + 发射点覆盖），新建议特性均已给出 `primary_kpi` / `counter_metric` / `min_sample_size`
+- [ ] `CC-9_feature_scorecard_coverage` 通过（26 项契约 + 发射点覆盖 + `EvolutionAction` 与激活率），新建议特性均已给出 `primary_kpi` / `counter_metric` / `min_sample_size`
 - [ ] 所有外部项目、产品、论文与价格均附可核验一手 URL，自报基准明确标注“厂商自报”
 - [ ] 零“把已有能力包装成新建议”的注水内容，零编造数据

@@ -87,6 +87,10 @@ pub(crate) enum MeshCommands {
     TransferReject {
         transfer_id: String,
     },
+    #[command(about = "查看本节点 HA 集群租约角色与 fencing_epoch (RFC 38 Wave 3)")]
+    HaStatus,
+    #[command(about = "主动让出本节点 HA Leader 租约以触发无损切主 (RFC 38 Wave 3)")]
+    HaStepDown,
 }
 
 #[derive(Subcommand)]

@@ -13,7 +13,7 @@ pub const DOMAIN_BODY_STATE_TOOL_NAMES: &[&str] = &[
     "body_ops_state",
 ];
 
-/// Domain 1 (11 actions): continuity handoff, locks, task claims/delegation, ephemeral session resources.
+/// Domain 1 (14 actions): continuity handoff, locks, task claims/delegation, ephemeral session resources, digital employee card/shifts.
 pub const BODY_HANDOFF_ACTIONS: &[&str] = &[
     "handoff_save",
     "handoff_resume",
@@ -26,9 +26,12 @@ pub const BODY_HANDOFF_ACTIONS: &[&str] = &[
     "session_resources",
     "session_register_resource",
     "session_reclaim",
+    "emp_card",
+    "shift_dispatch",
+    "shift_complete",
 ];
 
-/// Domain 2 (28 actions): memory governance, undo/preflight, taint guard, HITL approvals, sagas, change window, receipts, idempotency.
+/// Domain 2 (31 actions): memory governance, undo/preflight, taint guard, HITL approvals, sagas, change window, receipts, idempotency, roles & evolution candidates.
 pub const BODY_GOVERNANCE_ACTIONS: &[&str] = &[
     "memory_trust_update",
     "memory_quarantine",
@@ -58,6 +61,9 @@ pub const BODY_GOVERNANCE_ACTIONS: &[&str] = &[
     "work_receipt_verify",
     "work_receipt_list",
     "idempotency_list",
+    "role_list",
+    "role_recall",
+    "issue_candidates",
 ];
 
 /// Domain 3 (11 actions): manual fact graph nodes/edges, assets, and semantic segments.
@@ -157,6 +163,8 @@ const BODY_HANDOFF_PROPS: &[&str] = &[
     "apply",
     "note_dir",
     "limit",
+    "employee_id",
+    "shift_id",
 ];
 
 const BODY_GOVERNANCE_PROPS: &[&str] = &[
@@ -426,6 +434,8 @@ fn domain_prop_short_desc(key: &str) -> Option<&'static str> {
         "expires_at" => Some("过期"),
         "pin" => Some("置顶"),
         "tier" => Some("层级"),
+        "employee_id" => Some("员工ID"),
+        "shift_id" => Some("班次ID"),
         _ => None,
     }
 }

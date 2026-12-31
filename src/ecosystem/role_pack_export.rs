@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::ecosystem::role_pack::{has_secret_leak, RolePackBundle};
 use crate::scanner::SecretRedactor;
@@ -461,6 +462,23 @@ fn sanitize_toml_value(
     }
 }
 
+// ── Atomic Staging Guard ──────────────────────────────────────────────────────
+
+struct StagingDirGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl Drop for StagingDirGuard {
+    fn drop(&mut self) {
+        if self.active && self.path.exists() {
+            if let Err(e) = fs::remove_dir_all(&self.path) {
+                eprintln!("[role_pack_export] cleanup staging dir failed ({}): {e}", self.path.display());
+            }
+        }
+    }
+}
+
 // ── Export Pipeline ───────────────────────────────────────────────────────────
 
 pub fn export_sanitized_role_pack(
@@ -478,6 +496,9 @@ pub fn export_sanitized_role_pack(
         validate_alias_map(&opts.alias_map)?;
     }
     if out_dir.exists() {
+        if !out_dir.is_dir() {
+            bail!("导出阻断: 目标路径已存在且非目录: {}", out_dir.display());
+        }
         let mut entries = fs::read_dir(out_dir)?;
         if entries.next().is_some() && !opts.force {
             bail!(
@@ -486,8 +507,21 @@ pub fn export_sanitized_role_pack(
             );
         }
     }
-    fs::create_dir_all(out_dir)
-        .with_context(|| format!("创建导出目录失败: {}", out_dir.display()))?;
+    let parent_dir = match out_dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    fs::create_dir_all(&parent_dir)
+        .with_context(|| format!("创建导出父目录失败: {}", parent_dir.display()))?;
+    let dir_name = out_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("role_pack");
+    let staging_dir = parent_dir.join(format!(".{dir_name}.staging-{}", Uuid::new_v4().simple()));
+    fs::create_dir_all(&staging_dir)
+        .with_context(|| format!("创建导出暂存目录失败: {}", staging_dir.display()))?;
+    let mut staging_guard = StagingDirGuard { path: staging_dir.clone(), active: true };
 
     let bundle = RolePackBundle::load_from_dir(role_dir)?;
     let table_names = extract_ddl_table_names(&bundle);
@@ -542,7 +576,7 @@ pub fn export_sanitized_role_pack(
             .map(|s| sanitize_text(s, &aliases, &forbidden_literals))
             .collect();
     }
-    fs::write(out_dir.join("role.toml"), toml::to_string_pretty(&role_cfg)?)?;
+    fs::write(staging_dir.join("role.toml"), toml::to_string_pretty(&role_cfg)?)?;
     exported_files.push("role.toml".to_string());
 
     // 2. corpus.toml + placeholder skeleton files (zero raw customer corpus)
@@ -581,7 +615,7 @@ pub fn export_sanitized_role_pack(
             .map(|t| sanitize_text(t, &aliases, &forbidden_literals))
             .collect();
 
-        let dst = out_dir.join(&src.path);
+        let dst = staging_dir.join(&src.path);
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -604,7 +638,7 @@ pub fn export_sanitized_role_pack(
         placeholder_corpus_files += 1;
     }
     fs::write(
-        out_dir.join("corpus.toml"),
+        staging_dir.join("corpus.toml"),
         toml::to_string_pretty(&corpus_cfg)?,
     )?;
     exported_files.push("corpus.toml".to_string());
@@ -686,7 +720,7 @@ pub fn export_sanitized_role_pack(
             .map(|s| sanitize_text(s, &aliases, &forbidden_literals));
     }
     fs::write(
-        out_dir.join("connectors.toml"),
+        staging_dir.join("connectors.toml"),
         toml::to_string_pretty(&conn_cfg)?,
     )?;
     exported_files.push("connectors.toml".to_string());
@@ -724,7 +758,7 @@ pub fn export_sanitized_role_pack(
         g.prescription = sanitize_text(&g.prescription, &aliases, &forbidden_literals);
     }
     fs::write(
-        out_dir.join("guards.toml"),
+        staging_dir.join("guards.toml"),
         toml::to_string_pretty(&guards_cfg)?,
     )?;
     exported_files.push("guards.toml".to_string());
@@ -796,15 +830,15 @@ pub fn export_sanitized_role_pack(
         }
     }
     fs::write(
-        out_dir.join("exam.toml"),
+        staging_dir.join("exam.toml"),
         toml::to_string_pretty(&exam_cfg)?,
     )?;
     exported_files.push("exam.toml".to_string());
 
     // 6. Mandatory post-export leak self-audit (fail-closed)
-    let mut audit_findings = audit_sanitized_export_dir(out_dir, &forbidden_literals)?;
+    let mut audit_findings = audit_sanitized_export_dir(&staging_dir, &forbidden_literals)?;
     if !aliases.is_empty() {
-        audit_findings.extend(audit_alias_keys_in_dir(out_dir, &aliases)?);
+        audit_findings.extend(audit_alias_keys_in_dir(&staging_dir, &aliases)?);
     }
     if !audit_findings.is_empty() {
         bail!(
@@ -815,7 +849,36 @@ pub fn export_sanitized_role_pack(
     }
 
     // 7. Mandatory structural loadability self-check
-    RolePackBundle::load_from_dir(out_dir).context("去敏导出包结构自检失败")?;
+    RolePackBundle::load_from_dir(&staging_dir).context("去敏导出包结构自检失败")?;
+
+    // 8. Atomically commit staging_dir -> out_dir (backup existing when replacing)
+    if out_dir.exists() {
+        let backup_dir = parent_dir.join(format!(".{dir_name}.backup-{}", Uuid::new_v4().simple()));
+        fs::rename(out_dir, &backup_dir).with_context(|| {
+            format!("备份已有导出目录失败: {} -> {}", out_dir.display(), backup_dir.display())
+        })?;
+        if let Err(rename_err) = fs::rename(&staging_dir, out_dir) {
+            if let Err(restore_err) = fs::rename(&backup_dir, out_dir) {
+                eprintln!(
+                    "[role_pack_export] restore backup dir failed ({} -> {}): {restore_err}",
+                    backup_dir.display(),
+                    out_dir.display()
+                );
+            }
+            return Err(rename_err).with_context(|| {
+                format!("原子提交导出目录失败: {} -> {}", staging_dir.display(), out_dir.display())
+            });
+        }
+        staging_guard.active = false;
+        if let Err(e) = fs::remove_dir_all(&backup_dir) {
+            eprintln!("[role_pack_export] cleanup backup dir failed ({}): {e}", backup_dir.display());
+        }
+    } else {
+        fs::rename(&staging_dir, out_dir).with_context(|| {
+            format!("原子提交导出目录失败: {} -> {}", staging_dir.display(), out_dir.display())
+        })?;
+        staging_guard.active = false;
+    }
 
     Ok(RoleExportReport {
         role_id: role_cfg.role.id,

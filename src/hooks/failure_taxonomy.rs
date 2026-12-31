@@ -161,6 +161,11 @@ pub fn classify_failure(
             "l2_supervised",
             "l3_forbidden",
             "auth token",
+            "operation not permitted",
+            "not permitted",
+            "token expired",
+            "invalid credentials",
+            "unauthenticated",
         ],
     ) {
         return FailureClass::PermissionPolicy;
@@ -209,6 +214,18 @@ pub fn classify_failure(
             "optimistic lock",
             "stale version",
             "file exists",
+            "lock file",
+            "lockfile",
+            "deadlock",
+            "serialization failure",
+            "merge conflict",
+            "cannot acquire",
+            "already locked",
+            "in use by another",
+            "etxtbsy",
+            "file locked",
+            "duplicate key",
+            "unique constraint",
         ],
     ) {
         return FailureClass::ResourceConflict;
@@ -245,6 +262,24 @@ pub fn classify_failure(
             "multiple occurrences",
             "overlapping",
             "old_string not found",
+            "json parse",
+            "unexpected token",
+            "eof while parsing",
+            "missing arg",
+            "missing argument",
+            "invalid flag",
+            "unknown flag",
+            "bad argument",
+            "malformed",
+            "invalid utf-8",
+            "invalid utf8",
+            "invalid path",
+            "must be absolute",
+            "wrong number of arguments",
+            "too many arguments",
+            "too few arguments",
+            "requires a value",
+            "invalid value",
         ],
     ) {
         return FailureClass::SchemaArgMismatch;
@@ -278,6 +313,18 @@ pub fn classify_failure(
             "version mismatch",
             "path not found",
             "file not found",
+            "no space left",
+            "disk full",
+            "enospc",
+            "out of memory",
+            "oom killer",
+            "cannot open shared",
+            "shared library",
+            "cargo.toml",
+            "package.json",
+            "virtual environment",
+            "not set",
+            "missing env",
         ],
     ) {
         return FailureClass::EnvContract;
@@ -317,6 +364,31 @@ pub fn classify_failure(
             "failures:",
             "code_hygiene",
             "quality-gate",
+            "cargo test",
+            "cargo check",
+            "cargo build",
+            "rustc",
+            "pytest",
+            "assertionerror",
+            "unittest",
+            "jest",
+            "vitest",
+            "tsc",
+            "error ts",
+            "npm err!",
+            "npm error",
+            "eslint",
+            "flake8",
+            "mypy",
+            "go test",
+            "traceback",
+            "exit code",
+            "exited with code",
+            "exit status",
+            "non-zero exit",
+            "failed with status",
+            "command failed",
+            "nonzero",
         ],
     ) {
         return FailureClass::VerificationFail;
@@ -354,6 +426,22 @@ pub fn classify_failure(
             "ssl error",
             "io error",
             "upstream_rpc_error",
+            "deadline exceeded",
+            "socket hang up",
+            "network error",
+            "fetch failed",
+            "could not resolve",
+            "name or service not known",
+            "service unavailable",
+            "gateway timeout",
+            "bad gateway",
+            "ssl handshake",
+            "connection closed",
+            "stream reset",
+            "ehostunreach",
+            "enetunreach",
+            "eai_again",
+            "too many requests",
         ],
     ) {
         return FailureClass::TransientIoNet;
@@ -578,5 +666,37 @@ mod tests {
         ] {
             assert_eq!(classify_failure("run_command", None, msg), FailureClass::EnvContract, "msg={msg}");
         }
+    }
+
+    #[test]
+    fn wave6_dev_ops_non_other_rate_over_90_pct() {
+        let samples = [
+            ("run_command", "cargo test --lib exited with code 101"),
+            ("run_command", "rustc failed to compile crate"),
+            ("run_command", "pytest tests/test_api.py AssertionError"),
+            ("run_command", "tsc --noEmit error TS2322"),
+            ("run_command", "npm ERR! missing script build"),
+            ("run_command", "command failed with exit status 1"),
+            ("run_command", "request deadline exceeded"),
+            ("run_command", "connection refused on 127.0.0.1:5432"),
+            ("run_command", "could not resolve host: api.example.com"),
+            ("run_command", "too many requests (HTTP 429)"),
+            ("run_command", "operation not permitted"),
+            ("run_command", "no space left on device"),
+            ("run_command", "environment variable API_KEY not set"),
+            ("run_command", "lockfile already locked by another process"),
+            ("run_command", "merge conflict in src/lib.rs"),
+            ("run_command", "duplicate key value violates unique constraint"),
+            ("edit_file", "json parse error: unexpected token"),
+            ("edit_file", "missing argument --config"),
+            ("edit_file", "path must be absolute"),
+            ("run_command", "totally opaque custom sentinel xyz123"),
+        ];
+        let classified = samples
+            .iter()
+            .filter(|(tool, msg)| classify_failure(tool, None, msg) != FailureClass::Other)
+            .count();
+        let pct = classified as f64 / samples.len() as f64;
+        assert!(pct >= 0.90, "expected >= 90% non-other, got {:.1}% ({classified}/{})", pct * 100.0, samples.len());
     }
 }

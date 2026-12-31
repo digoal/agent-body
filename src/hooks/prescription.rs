@@ -679,6 +679,135 @@ pub fn handle_bridge_aopcc_success(
     true
 }
 
+const AOPCC_PENDING_STATE_SUBDIR: &str = "aopcc_pending_state";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PrescriptionPendingState {
+    sid: String,
+    failure_code: String,
+    tool_name: String,
+    tool_family: String,
+    marked_at_epoch: i64,
+}
+
+fn pending_state_path(cfg: &crate::config::Config, sid: &str, tool_family: &str) -> PathBuf {
+    let clean = |s: &str| -> String {
+        let out: String = s
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(48)
+            .collect();
+        if out.is_empty() {
+            "default".to_string()
+        } else {
+            out
+        }
+    };
+    cfg.effective_temp_dir()
+        .join(AOPCC_PENDING_STATE_SUBDIR)
+        .join(format!("{}__{}.json", clean(sid), clean(tool_family)))
+}
+
+/// 在 `cfg.effective_temp_dir()/aopcc_pending_state/` 原子写入待决恢复状态（TTL 180s）
+pub fn mark_prescription_pending(
+    cfg: &crate::config::Config,
+    sid: &str,
+    failure_code: &str,
+    tool_name: &str,
+) {
+    let sid_trim = sid.trim();
+    if sid_trim.is_empty() {
+        return;
+    }
+    let family = normalize_aopcc_tool_family(tool_name);
+    let path = pending_state_path(cfg, sid_trim, &family);
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if let Err(e) = fs::create_dir_all(parent) {
+        eprintln!("[Prescription][WARN] 创建 aopcc_pending_state 目录失败 ({:?}): {}", parent, e);
+        return;
+    }
+    let state = PrescriptionPendingState {
+        sid: sid_trim.to_string(),
+        failure_code: failure_code.trim().to_string(),
+        tool_name: tool_name.trim().to_string(),
+        tool_family: family,
+        marked_at_epoch: chrono::Utc::now().timestamp(),
+    };
+    let Ok(json) = serde_json::to_string(&state) else {
+        return;
+    };
+    let tmp_path = path.with_extension(format!("tmp.{}", std::process::id()));
+    if let Err(e) = fs::write(&tmp_path, json) {
+        eprintln!("[Prescription][WARN] 写入 aopcc_pending_state 临时文件失败 ({:?}): {}", tmp_path, e);
+        return;
+    }
+    if let Err(e) = fs::rename(&tmp_path, &path) {
+        eprintln!("[Prescription][WARN] 原子替换 aopcc_pending_state 失败 ({:?}): {}", path, e);
+        if tmp_path.exists() {
+            if let Err(re) = fs::remove_file(&tmp_path) {
+                eprintln!("[Prescription][WARN] 清理临时文件失败 ({:?}): {}", tmp_path, re);
+            }
+        }
+    }
+}
+
+/// 同工具族在 180s TTL 内成功时，清理待决文件并发出零 Token `recovered` 遥测
+pub fn resolve_pending_prescription_on_success(
+    cfg: &crate::config::Config,
+    sid: &str,
+    tool_name: &str,
+) {
+    let sid_trim = sid.trim();
+    if sid_trim.is_empty() {
+        return;
+    }
+    let family = normalize_aopcc_tool_family(tool_name);
+    let path = pending_state_path(cfg, sid_trim, &family);
+    if !path.exists() {
+        return;
+    }
+    let raw = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[Prescription][WARN] 读取 aopcc_pending_state 失败 ({:?}): {}", path, e);
+            return;
+        }
+    };
+    if let Err(e) = fs::remove_file(&path) {
+        eprintln!("[Prescription][WARN] 删除 aopcc_pending_state 失败 ({:?}): {}", path, e);
+    }
+    let Ok(state) = serde_json::from_str::<PrescriptionPendingState>(&raw) else {
+        return;
+    };
+    let now_ts = chrono::Utc::now().timestamp();
+    if now_ts < state.marked_at_epoch || (now_ts - state.marked_at_epoch) > AOPCC_PENDING_TTL_SECS {
+        return;
+    }
+    let detail = format!(
+        "sid={};code={};tool={}",
+        short_sid(sid_trim),
+        state.failure_code,
+        tool_name.trim()
+    );
+    crate::hooks::telemetry_sink::record_feature_event_best_effort(
+        "aopcc_recovery",
+        "hooks",
+        tool_name,
+        "next_hop_recovery",
+        "recovered",
+        &detail,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -889,5 +1018,24 @@ mod tests {
             AopccPendingAction::EmitNew
         );
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_mark_and_resolve_pending_prescription_atomic_state() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let mut cfg = crate::config::Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+
+        mark_prescription_pending(&cfg, "sid-rx-1", "TIMEOUT", "run_command");
+        let path = pending_state_path(&cfg, "sid-rx-1", "run_command");
+        assert!(path.exists(), "pending state file must be created");
+
+        // Different tool family should not remove run_command pending file
+        resolve_pending_prescription_on_success(&cfg, "sid-rx-1", "edit_file");
+        assert!(path.exists());
+
+        // Same tool family removes pending file cleanly
+        resolve_pending_prescription_on_success(&cfg, "sid-rx-1", "bash");
+        assert!(!path.exists(), "pending state file must be removed on recovery");
     }
 }

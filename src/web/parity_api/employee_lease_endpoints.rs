@@ -166,3 +166,63 @@ pub fn handle_role_revoke_blueprint(
         Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
+
+pub fn handle_employee_card_get(
+    req: &HttpRequest,
+    storage: &Storage,
+    auth_token: &Option<String>,
+    emp_id: &str,
+) -> HttpResponse {
+    if let Some(resp) = check_auth(req, auth_token) {
+        return resp;
+    }
+    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    match crate::body::employee_shift::build_employee_agent_card(&cfg, storage, emp_id) {
+        Ok(card) => WebResponse::success(json!(card)),
+        Err(e) => WebResponse::error(StatusCode::NOT_FOUND, &e.to_string()),
+    }
+}
+
+pub fn handle_employee_shift_dispatch(
+    req: &HttpRequest,
+    storage: &Storage,
+    auth_token: &Option<String>,
+    emp_id: &str,
+) -> HttpResponse {
+    if let Some(resp) = check_auth(req, auth_token) {
+        return resp;
+    }
+    let body: crate::body::employee_shift::ShiftDispatchRequest = match req.json() {
+        Ok(v) => v,
+        Err(e) => {
+            return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}"));
+        }
+    };
+    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    match crate::body::employee_shift::dispatch_employee_shift(&cfg, storage, emp_id, &body) {
+        Ok(res) => WebResponse::success(json!(res)),
+        Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+pub fn handle_employee_shift_complete(
+    req: &HttpRequest,
+    storage: &Storage,
+    auth_token: &Option<String>,
+    emp_id: &str,
+) -> HttpResponse {
+    if let Some(resp) = check_auth(req, auth_token) {
+        return resp;
+    }
+    let body: crate::body::employee_shift::ShiftCompleteRequest = match req.json() {
+        Ok(v) => v,
+        Err(e) => {
+            return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}"));
+        }
+    };
+    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    match crate::body::employee_shift::complete_employee_shift(&cfg, storage, emp_id, &body) {
+        Ok(res) => WebResponse::success(json!(res)),
+        Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}

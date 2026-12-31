@@ -436,7 +436,7 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
-        #[arg(long, default_value_t = false, help = "输出 24 项反纸上谈兵特征记分卡与慢漂移告警")]
+        #[arg(long, default_value_t = false, help = "输出 26 项反纸上谈兵特征记分卡与慢漂移告警")]
         features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -699,6 +699,8 @@ pub(crate) enum BodyCommands {
     ApprovalPending(crate::cli_wave5_args::ApprovalPendingArgs),
     #[command(name = "approval-decide", about = "裁决一条 HITL 审批请求 (L2_SUPERVISED)")]
     ApprovalDecide(crate::cli_wave5_args::ApprovalDecideArgs),
+    #[command(name = "approval-dispatch", about = "向飞书/钉钉/Slack 派发待审批卡片 (RFC 38 Wave 2)")]
+    ApprovalDispatch(crate::cli_wave5_args::ApprovalDispatchArgs),
     #[command(name = "saga-list", about = "列出已登记的现实动作 Saga 生命周期记录")]
     SagaList(crate::cli_wave5_args::SagaListArgs),
     #[command(name = "saga-compensate", about = "按 LIFO 逆序执行 Saga 补偿 (L2_SUPERVISED)")]
@@ -849,6 +851,14 @@ pub(crate) enum AuditCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(name = "siem-export", about = "导出 siem_outbox 为 JSONL/OTLP-JSON 或推送 webhook")]
+    SiemExport {
+        #[arg(long, default_value = "jsonl", help = "格式: jsonl | otlp-json")] format: String,
+        #[arg(long, help = "写入指定文件路径")] output: Option<String>,
+        #[arg(long, help = "推送至 HTTP/HTTPS webhook URL")] webhook_url: Option<String>,
+        #[arg(long, default_value_t = 0, help = "记录上限（0=全量）")] limit: usize,
+        #[arg(long, default_value_t = 15, help = "webhook 超时秒数")] timeout_secs: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -961,8 +971,6 @@ pub(crate) enum DemoCommands {
     #[command(about = "一键清理 demo:* 沙盒隔离锁与等待队列")]
     Reset,
 }
-
-
 #[derive(Subcommand)]
 pub(crate) enum PlatformCommands {
     #[command(about = "显示当前平台探针名称与 OS")]
@@ -972,7 +980,6 @@ pub(crate) enum PlatformCommands {
     #[command(about = "用当前平台探针枚举自动化服务/计划任务")]
     Services,
 }
-
 #[derive(Subcommand)]
 pub(crate) enum McpCatalogCommands {
     #[command(about = "扫描宿主机客户端 (Hermes/AGY/Claude/Cursor) MCP 配置并脱敏入库")]

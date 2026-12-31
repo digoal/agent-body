@@ -783,6 +783,116 @@ pub struct MeshConfig {
     /// 允许 transfer_send 读取本地源文件的根目录白名单（为空时默认仅允许当前工作目录与 ~/.agent-body）
     #[serde(default)]
     pub transfer_allowed_roots: Vec<String>,
+
+    /// 多节点高可用控制面租约配置 (RFC 38 Wave 3)
+    #[serde(default)]
+    pub ha: HaConfig,
+}
+
+/// 多节点 HA 控制面租约配置 (RFC 38 Wave 3)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HaConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_ha_cluster_id")]
+    pub cluster_id: String,
+    #[serde(default = "default_ha_lease_ttl_secs")]
+    pub lease_ttl_secs: u64,
+    #[serde(default = "default_ha_heartbeat_interval_secs")]
+    pub heartbeat_interval_secs: u64,
+    #[serde(default = "default_ha_standby_write_policy")]
+    pub standby_write_policy: String,
+    #[serde(default)]
+    pub shared_lease_file: String,
+    #[serde(default)]
+    pub advertise_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OidcConfig {
+    #[serde(default)]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub issuer: String,
+
+    #[serde(default)]
+    pub audience: String,
+
+    #[serde(default)]
+    pub jwks_uri: String,
+
+    #[serde(default)]
+    pub hs256_secret_env: String,
+
+    #[serde(default)]
+    pub introspection_endpoint: String,
+
+    #[serde(default)]
+    pub userinfo_endpoint: String,
+
+    #[serde(default)]
+    pub client_id: String,
+
+    #[serde(default)]
+    pub client_secret_env: String,
+
+    #[serde(default = "default_oidc_role_claim")]
+    pub role_claim: String,
+
+    #[serde(default)]
+    pub admin_groups: Vec<String>,
+
+    #[serde(default)]
+    pub approver_groups: Vec<String>,
+
+    #[serde(default)]
+    pub operator_groups: Vec<String>,
+
+    #[serde(default = "default_oidc_cache_ttl_secs")]
+    pub cache_ttl_secs: u64,
+
+    #[serde(default = "default_oidc_clock_skew_secs")]
+    pub clock_skew_secs: u64,
+
+    #[serde(default = "default_oidc_allow_static_token_fallback")]
+    pub allow_static_token_fallback: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImGatewayConfig {
+    #[serde(default)]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub feishu_webhook_url: String,
+
+    #[serde(default)]
+    pub feishu_secret_env: String,
+
+    #[serde(default)]
+    pub dingtalk_webhook_url: String,
+
+    #[serde(default)]
+    pub dingtalk_secret_env: String,
+
+    #[serde(default)]
+    pub slack_webhook_url: String,
+
+    #[serde(default)]
+    pub slack_signing_secret_env: String,
+
+    #[serde(default)]
+    pub callback_base_url: String,
+
+    #[serde(default = "default_im_gateway_max_skew_secs")]
+    pub max_skew_secs: u64,
+
+    #[serde(default = "default_im_gateway_dispatch_timeout_ms")]
+    pub dispatch_timeout_ms: u64,
+
+    #[serde(default)]
+    pub approver_allowlist: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -798,6 +908,12 @@ pub struct WebConfig {
 
     #[serde(default)]
     pub auth_token: Option<String>,
+
+    #[serde(default)]
+    pub oidc: OidcConfig,
+
+    #[serde(default)]
+    pub im_gateway: ImGatewayConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

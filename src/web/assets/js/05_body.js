@@ -1178,12 +1178,21 @@ async function loadBodyGovernanceEvidence() {
   const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
 
   const cards = Array.isArray(scorecard?.feature_scorecards) ? scorecard.feature_scorecards : [];
+  const totalFeatures = Number(scorecard?.total_features ?? cards.length);
+  const verdictCounts = scorecard?.verdict_counts || {};
+  const activeFeatures = Number(
+    scorecard?.active_features ?? cards.filter((c) => (c.verdict || "") !== "uninstrumented").length
+  );
+  const activationRate = totalFeatures > 0
+    ? Number(scorecard?.activation_rate ?? (activeFeatures / totalFeatures))
+    : 0;
   setText("body-scorecard-badge", `${cards.length} 项`);
-  setHtml("body-scorecard-box", cards.length
-    ? cards.slice(0, 6).map((c) => `
-      <div class="list-item"><div class="item-top"><strong class="mono">${esc(c.feature_id || c.id || "")}</strong><span class="badge">${esc(c.verdict || c.status || "ok")}</span></div></div>
-    `).join("")
-    : '<div class="empty">暂无记分卡数据</div>');
+  setText("body-scorecard-rate", `激活率 ${(activationRate * 100).toFixed(1)}% (${activeFeatures}/${totalFeatures})`);
+  setText(
+    "body-scorecard-summary",
+    `proven ${verdictCounts.proven ?? 0} · neutral ${verdictCounts.neutral ?? 0} · insufficient_data ${verdictCounts.insufficient_data ?? 0} · uninstrumented ${verdictCounts.uninstrumented ?? 0} · vaporware ${verdictCounts.vaporware ?? 0} · harmful ${verdictCounts.harmful ?? 0}`
+  );
+  renderBodyScorecardInteractive(cards);
 
   const rcList = Array.isArray(receipts?.receipts) ? receipts.receipts : [];
   setText("body-receipts-badge", `${receipts?.count ?? rcList.length}`);
@@ -1227,5 +1236,102 @@ async function loadBodyGovernanceEvidence() {
     `).join("")
     : '<div class="empty">暂无委托契约</div>');
   setText("body-gov-evidence-badge", `记分卡 ${cards.length} · 收据 ${rcList.length} · 幂等 ${idList.length}`);
+}
+
+let _bodyScorecardCache = [];
+let _bodyScorecardFilter = "all";
+
+function _scorecardActionBadgeClass(action) {
+  if (action === "keep") return "badge-ok";
+  if (action === "tune" || action === "wire") return "badge-warn";
+  if (action === "demote_or_retire") return "badge-err";
+  return "";
+}
+
+function _scorecardVerdictBadgeClass(verdict) {
+  if (verdict === "proven") return "badge-ok";
+  if (verdict === "harmful" || verdict === "vaporware") return "badge-err";
+  if (verdict === "insufficient_data" || verdict === "neutral") return "badge-warn";
+  return "";
+}
+
+function renderBodyScorecardInteractive(cards) {
+  if (Array.isArray(cards)) {
+    _bodyScorecardCache = cards;
+  }
+  const list = _bodyScorecardCache;
+  const filtersEl = document.getElementById("body-scorecard-filters");
+  const box = document.getElementById("body-scorecard-box");
+  if (!box) return;
+
+  const isActionNeeded = (c) => {
+    const act = String(c.recommended_action || "");
+    return Boolean(act && act !== "keep");
+  };
+
+  const countBy = (key) => {
+    if (key === "all") return list.length;
+    if (key === "action_needed") return list.filter(isActionNeeded).length;
+    return list.filter((c) => String(c.verdict || "") === key).length;
+  };
+
+  const filterDefs = [
+    ["all", "全部"],
+    ["proven", "proven"],
+    ["neutral", "neutral"],
+    ["insufficient_data", "insufficient_data"],
+    ["uninstrumented", "uninstrumented"],
+    ["vaporware", "vaporware"],
+    ["harmful", "harmful"],
+    ["action_needed", "待动作"],
+  ];
+
+  if (filtersEl) {
+    filtersEl.innerHTML = filterDefs.map(([key, label]) => {
+      const active = _bodyScorecardFilter === key;
+      const cls = active ? "btn btn-xs" : "btn btn-ghost btn-xs";
+      return `<button type="button" class="${cls}" data-sc-filter="${esc(key)}">${esc(label)} (${countBy(key)})</button>`;
+    }).join("");
+    filtersEl.querySelectorAll("button[data-sc-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        _bodyScorecardFilter = btn.getAttribute("data-sc-filter") || "all";
+        renderBodyScorecardInteractive();
+      });
+    });
+  }
+
+  const filtered = list.filter((c) => {
+    if (_bodyScorecardFilter === "all") return true;
+    if (_bodyScorecardFilter === "action_needed") return isActionNeeded(c);
+    return String(c.verdict || "") === _bodyScorecardFilter;
+  });
+
+  if (!filtered.length) {
+    box.innerHTML = '<div class="empty">当前筛选下无记分卡条目</div>';
+    return;
+  }
+
+  box.innerHTML = filtered.map((c) => {
+    const fid = String(c.feature_id || c.id || "");
+    const verdict = String(c.verdict || c.status || "uninstrumented");
+    const action = String(c.recommended_action || "wire");
+    const sample = Number(c.sample_size ?? 0);
+    const minSample = Number(c.min_sample_size ?? 0);
+    const events = Number(c.telemetry_events ?? 0);
+    return `
+      <div class="list-item" data-feature-id="${esc(fid)}" style="padding:6px 8px;">
+        <div class="item-top" style="gap:6px;flex-wrap:wrap;">
+          <div>
+            <strong class="mono">${esc(fid)}</strong>
+            <span class="muted-text mono" style="font-size:11px;margin-left:6px;">ev=${events} · n=${sample}/${minSample}</span>
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+            <span class="badge ${_scorecardVerdictBadgeClass(verdict)}">${esc(verdict)}</span>
+            <span class="badge ${_scorecardActionBadgeClass(action)}" title="recommended_action">${esc(action)}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
 }
 

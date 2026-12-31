@@ -23,6 +23,7 @@ pub mod employee_report;
 pub mod employee_review;
 pub mod employee_review_calibration;
 pub mod employee_shadow;
+pub mod employee_shift;
 pub mod envelope;
 pub mod ifc_vault;
 #[cfg(feature = "kernel-runtime")]

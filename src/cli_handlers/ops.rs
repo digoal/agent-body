@@ -68,7 +68,11 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
-                let web_server = agent_body::web::WebServer::from_storage(web_config, storage.clone());
+                let ha = agent_body::mesh::ha::build_ha_coordinator(&cfg.mesh, storage.provider().clone());
+                let web_server = agent_body::web::WebServer::from_storage(web_config, storage.clone())
+                    .with_oidc(cfg.web.oidc.clone())
+                    .with_im_gateway(cfg.web.im_gateway.clone())
+                    .with_ha(ha);
                 web_server.run().await
             })?;
         }
@@ -801,6 +805,16 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                 MeshCommands::TransferReject { transfer_id } => {
                     let ok = agent_body::mesh::transfer::reject_transfer(storage.provider().as_ref(), &transfer_id)?;
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({"transfer_id": transfer_id, "rejected": ok}))?);
+                }
+                MeshCommands::HaStatus => {
+                    let ha = agent_body::mesh::ha::build_ha_coordinator(&cfg.mesh, storage.provider().clone());
+                    let snap = ha.tick_election()?;
+                    println!("{}", serde_json::to_string_pretty(&snap)?);
+                }
+                MeshCommands::HaStepDown => {
+                    let ha = agent_body::mesh::ha::build_ha_coordinator(&cfg.mesh, storage.provider().clone());
+                    let snap = ha.step_down()?;
+                    println!("{}", serde_json::to_string_pretty(&snap)?);
                 }
             }
         }

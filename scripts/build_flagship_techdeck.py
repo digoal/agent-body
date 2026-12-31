@@ -56,6 +56,7 @@ from deck_engine import (
     vis_wave3_anti_vaporware_scorecard,
     vis_wave4_enterprise_loop,
 )
+from deck_visuals import vis_digital_employee_enterprise_closure
 
 from evolution_manifest import extract_manifest
 
@@ -66,6 +67,8 @@ BENCH_VER = _MANIFEST["bench_spec_version"]
 MOD_CNT = _COUNTS["modules"]
 TOOL_CNT = _COUNTS["mcp_tools"]
 ACTION_CNT = _COUNTS["body_state_actions"]
+DEV_ACTION_CNT = _COUNTS["dev_body_state_actions"]
+FEAT_CNT = _COUNTS["feature_catalog"]
 CLI_CNT = _COUNTS["cli_commands"]
 SPI_CNT = _COUNTS["spi_methods"]
 TABLE_CNT = _COUNTS["tables"]
@@ -81,6 +84,7 @@ TEST_CNT = _COUNTS["verified_tests"]
 
 ROOT = Path(__file__).resolve().parent.parent
 PRES_DIR = ROOT / "presentation"
+SUITE_CNT = len(list((ROOT / "tests").glob("*.rs")))
 
 
 def build_tech_deck() -> None:
@@ -101,10 +105,10 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (38 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (39 页)",
             ),
             "script": (
-                "各位技术同行好，这份 38 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                "各位技术同行好，这份 39 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
                 f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、{ACTION_CNT} 个 `body_state` 原生治理 action（含 Wave 2 写前微快照 Undo / `preflight_edit` 复合编辑前哨 / CaMeL 会话污点动态提级）、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
@@ -1066,19 +1070,19 @@ def build_tech_deck() -> None:
         # 25.12 Wave 3 反纸上谈兵与防跑飞三护栏
         {
             "eyebrow": f"25.12 · v{APP_VER} · WAVE 3 · ANTI-VAPORWARE & GUARDRAILS",
-            "title": "Wave 3–5 工程闭环：防跑飞护栏 × 22 特征反虚胖记分卡",
+            "title": f"Wave 3–5 工程闭环：防跑飞护栏 × {FEAT_CNT} 特征反虚胖记分卡",
             "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 门禁</b>",
             "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
             "anim_caps": [
-                "Step 1/4：FEATURE_CATALOG 登记 22 项核心特征（含 #19–#22 时序/冻结窗/Saga/委派），复用既有流零新表采集",
+                f"Step 1/4：FEATURE_CATALOG 登记 {FEAT_CNT} 项核心特征（持续覆盖时序/冻结窗/Saga/委派与 Wave 6 反射闭环），复用既有流零新表采集",
                 "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决与慢漂移降级",
                 "Step 3/4：独立模块 loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
-                f"Step 4/4：CLI/MCP(dev=68 / ops/full={ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
+                f"Step 4/4：CLI/MCP(dev={DEV_ACTION_CNT} / ops/full={ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
             ],
             "next": "下一页深入 Wave 4/5 企业级工作流原语、RFC 27–30 与 Emitter-Evaluator Parity 校准。",
             "script": (
                 "Wave 3–5 的工程主线不是堆功能，而是解决数字员工长期运行里最致命的「静默空转、半接通断链、无护栏跑飞」三件事：\n"
-                "1) `src/feedback/feature_scorecard{,_wave4,_wave5}.rs` 定义 Rule #16 与 22 项 `FEATURE_CATALOG`（#19 `temporal_policy_guard` / #20 `change_window_guard` / #21 `saga_lifecycle` / #22 `delegation_contract`），严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
+                f"1) `src/feedback/feature_scorecard*.rs` 定义 Rule #16 与 {FEAT_CNT} 项 `FEATURE_CATALOG`，严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
                 "2) 运行期护栏模块化落地：`src/hooks/loop_breaker.rs`、`src/hooks/verify_gate.rs`、`src/hooks/budget_guard.rs` 叠加 `undo_checkpoint` v2 与 `session_taint` v2，并在 RFC 30 补齐 `aopcc_recovery` / `budget_guard` / `failure_taxonomy` 止血校准与 RFC 2104 `hmac_sha256` 会话回执。\n"
                 "3) 多端保持 `core` 档位冻结（10 工具 / 7 action / 3,589 B），RFC 28 四领域工具扩充后每项仍 `<= 4,014 B`，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死特征与非测试发射端覆盖率。"
             ),
@@ -1095,11 +1099,32 @@ def build_tech_deck() -> None:
                 "Step 3/4：src/body/work_receipt.rs 生成 SHA-256 防篡改工单回执并支持离线验真",
                 "Step 4/4：src/hooks/failure_taxonomy.rs + feature_scorecard_wave4.rs 补齐 4 埋点与 6 项评分校准",
             ],
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": "下一页把 RFC 27–37 串联成完整的企业级 AI Agent 数字员工闭环架构图。",
             "script": (
                 "Wave 4（RFC 26）严格在 0 新表、0 新 SPI、0 新顶层 MCP/CLI 工具的约束下，新增 5 个高内聚模块：`src/hooks/idempotency_guard.rs`、`src/hooks/failure_taxonomy.rs`、`src/body/work_receipt.rs`、`src/feedback/feature_scorecard_wave4.rs`、`src/cli_wave4_args.rs`：\n"
                 "1) 幂等守卫拦截重复高风险副作用调用；2) 参数绑定审批防「批 A 执 B」；3) 防篡改工单回执支持 `--verify` 与 `GET /api/v1/body/receipts?verify=<id>` 离线验真；4) O(1) 失败分类汇总入 `failure_taxonomy_summary`；\n"
                 "5) 同时修复 4 条缺失发射端（`shell_guard`/`aopcc_recovery`/`procedural_playbook`/`task_claim`）、校准 6 项 Wave 3 评分口径，并收敛 `read_ledger_cross.rs` 不再误截断新会话中小文件（`<500L && <32KB`）或显式有界切片读取（`<=400L`）。"
+            ),
+        },
+        # 25.14 企业级 AI Agent 数字员工闭环（RFC 27–37）
+        {
+            "eyebrow": f"25.14 · v{APP_VER} · RFC 27–37 · DIGITAL EMPLOYEE CLOSURE",
+            "title": "企业级 AI Agent 数字员工闭环：基因包 × 反射总线 × 班次验签 × 进化罗盘",
+            "lead": f"0 新表 / 0 新 SPI / 0 新顶层工具 · <b>{FEAT_CNT} 特征记分卡 · {SUITE_CNT} 套集成测试 / {TEST_CNT} 用例</b>",
+            "svg": vis_digital_employee_enterprise_closure(animated=True),
+            "anim_caps": [
+                "Step 1/4：RFC 27 gene_pack.rs 零编译四槽位 + RFC 31 role_pack/exam pass^k 准入 + RFC 32 DEID 身份与权限谱系",
+                "Step 2/4：RFC 33 Shadow 毕业与自治租约 + RFC 34 employee_okr_kpi.rs (OKR/360) + RFC 35 workforce_hr_adapter",
+                "Step 3/4：RFC 37 src/hooks/reflex_bus.rs 零 Token 热路径反射 + body emp {card,shift-dispatch,shift-complete} + SessionStart 自动验签",
+                f"Step 4/4：RFC 36 零 Token 遥测 Issue 飞轮 + EvolutionAction ({FEAT_CNT} 项特征) 防纸上谈兵罗盘回流迭代",
+            ],
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "把 RFC 27 到 RFC 37 全部摊开在一张图上，能很清楚地看到一条克制但完整的企业级数字员工工程主线——全程零新增 SQLite 表、零新增 SPI、零新增顶层 MCP/CLI 工具：\n"
+                "第一列解决装配与入职：RFC 27 在 `src/ecosystem/gene_pack.rs` 与 `gene_pack_tx.rs` 里把领域能力收拢为零编译四槽位；RFC 31 用 `role_pack.rs` / `role_pack_exam.rs` 跑 `pass^k` 考卷准入；RFC 32 赋予统一的 `DEID` 身份与归属谱系。\n"
+                "第二列解决治理、考核与企业外接：RFC 33 走 Shadow 影子毕业到自治租约的渐进放权；RFC 34 在 `src/body/employee_okr_kpi.rs` 落地 OKR / 360 绩效复盘；RFC 35 通过 `ext_workforce_hr_adapter` 在核心契约之外对接企业既有 HR 与排班系统。\n"
+                "第三列是 Wave 6（RFC 37）的关键合龙：在 `src/hooks/reflex_bus.rs` 激活零 Token 热路径反射总线（`build_compact_role_pack_header` 直连 `bridge_lifecycle.rs`），补齐 A2A-Lite 名片与班次交接 `body emp card` / `shift-dispatch` / `shift-complete`，并在 `SessionStart` 自动对交接回执验签，堵死跨班次断链。\n"
+                f"第四列防止系统越演进越虚胖：RFC 36 把零 Token 遥测汇入 Issue 飞轮，叠加 `src/feedback/feature_scorecard.rs` 里的 `EvolutionAction` 与 {FEAT_CNT} 项特征罗盘，把真实运行数据反向喂给考卷、护栏和租约阈值。R1~R7 加固同步闭合 `shell_guard` 绕过、HTTP 班次交接 200、原子导出与角色晋升门禁、冷启动防虚胖、6 项数字员工 MCP 动作与 `audit siem-export`。当前 {SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例全线护航。"
             ),
         },
         # 25 终局与专题系列入口
@@ -1119,7 +1144,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 38 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 39 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

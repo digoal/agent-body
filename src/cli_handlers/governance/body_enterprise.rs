@@ -64,6 +64,27 @@ pub(super) fn try_handle_body_enterprise(
             print_value(&serde_json::to_value(req)?, args.json, "approval decided")?;
             Ok(None)
         }
+        BodyCommands::ApprovalDispatch(args) => {
+            let channel = ext_workforce_hr_adapter::im_gateway::GatewayChannel::parse(&args.channel)?;
+            let summary = agent_body::web::im_gateway::build_approval_card_summary(
+                storage.provider().as_ref(),
+                &cfg.web.im_gateway,
+                channel,
+                &args.approval_id,
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let rt = tokio::runtime::Runtime::new()?;
+            let res = rt
+                .block_on(agent_body::web::im_gateway::dispatch_approval_to_channel(
+                    &cfg.web.im_gateway,
+                    channel,
+                    &summary,
+                    args.webhook_url.as_deref(),
+                ))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            print_value(&res, args.json, "approval dispatched")?;
+            Ok(None)
+        }
         BodyCommands::SagaList(args) => {
             let sagas = list_sagas(storage, args.session_id.as_deref());
             let val = serde_json::json!({ "count": sagas.len(), "sagas": sagas });

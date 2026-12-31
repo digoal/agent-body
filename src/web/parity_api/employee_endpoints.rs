@@ -825,6 +825,21 @@ pub fn try_route_body_employees(
         (Method::Get, Some("delegation-rollup"), None) => Some(
             super::employee_lease_endpoints::handle_delegation_rollup(req, storage, &emp_id),
         ),
+        (Method::Get, Some("card"), None) => Some(
+            super::employee_lease_endpoints::handle_employee_card_get(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Post, Some("shift"), Some("dispatch")) => Some(
+            super::employee_lease_endpoints::handle_employee_shift_dispatch(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
+        (Method::Post, Some("shift"), Some("complete")) => Some(
+            super::employee_lease_endpoints::handle_employee_shift_complete(
+                req, storage, auth_token, &emp_id,
+            ),
+        ),
         (Method::Get, Some("reviews"), None) => Some(
             super::employee_review_endpoints::handle_reviews_list(req, storage, &emp_id),
         ),

@@ -61,6 +61,15 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_python_inline_script_error(args, err_lower, t0) {
         return Some(rx);
     }
+    if let Some(rx) = diagnose_python_module_not_found(args, err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_permission_denied(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_rust_env_or_import_error(err_lower, t0) {
+        return Some(rx);
+    }
     None
 }
 
@@ -555,6 +564,91 @@ fn diagnose_python_inline_script_error(
     })
 }
 
+fn diagnose_python_module_not_found(
+    args: &Value,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("modulenotfounderror: no module named")
+        || err_lower.contains("importerror: cannot import name"))
+    {
+        return None;
+    }
+    let cmd_lower = args
+        .get("CommandLine")
+        .or_else(|| args.get("command"))
+        .or_else(|| args.get("cmd"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if err_lower.contains("pytest")
+        || err_lower.contains("unittest")
+        || cmd_lower.contains("pytest")
+        || cmd_lower.contains("unittest")
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PYTHON_MODULE_NOT_FOUND".to_string(),
+        target: "python:module".to_string(),
+        root_cause: "Python 模块缺失或导入名称不匹配，可能使用了错误的解释器/虚拟环境".to_string(),
+        recovery_actions: vec![
+            "核对当前 Python/venv：`which python3` 与 `pip list`，必要时激活 venv 或安装缺失包".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_permission_denied(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !err_lower.contains("permission denied")
+        || err_lower.contains("publickey")
+        || err_lower.contains("could not read from remote repository")
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PERMISSION_DENIED".to_string(),
+        target: "fs:permission".to_string(),
+        root_cause: "文件或目录访问权限不足（Permission denied）".to_string(),
+        recovery_actions: vec![
+            "用 `ls -la` 检查目标权限与属主；若为脚本请执行 `chmod +x <path>` 后重试".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_rust_env_or_import_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("error[e0432]")
+        || err_lower.contains("error[e0433]")
+        || err_lower.contains("error[e0382]")
+        || err_lower.contains("failed to select a version for")
+        || err_lower.contains("no matching package named"))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "RUST_ENV_OR_IMPORT_ERROR".to_string(),
+        target: "rust:env_import".to_string(),
+        root_cause: "Rust 导入路径、依赖解析或所有权移动错误".to_string(),
+        recovery_actions: vec![
+            "E0432/E0433: 核对 `use` 路径与 feature；依赖错: 查 Cargo.toml/版本；E0382: 改用借用或 clone".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
 fn count_lines_fast(path: &Path) -> Option<usize> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
@@ -863,5 +957,53 @@ mod tests {
         assert!(run_ext("Command exited with code 101").is_none());
         assert!(run_ext("running 4 tests\ntest foo::bar ... FAILED").is_none());
         assert!(run_ext("error[E0308]: mismatched types\n  expected `u32`, found `&str`").is_none());
+    }
+
+    #[test]
+    fn test_r4_dev_error_prescriptions() {
+        let rx_py_mod = run_ext("ModuleNotFoundError: No module named 'yaml'")
+            .expect("PYTHON_MODULE_NOT_FOUND");
+        assert_eq!(rx_py_mod.failure_kind, "PYTHON_MODULE_NOT_FOUND");
+        assert!(rx_py_mod.recovery_actions.join(" ").len() < 300);
+
+        let rx_py_imp = run_ext("ImportError: cannot import name 'Foo' from 'bar'")
+            .expect("PYTHON_MODULE_NOT_FOUND import");
+        assert_eq!(rx_py_imp.failure_kind, "PYTHON_MODULE_NOT_FOUND");
+        assert!(rx_py_imp.recovery_actions.join(" ").len() < 300);
+
+        // pytest/unittest commands must be skipped for PYTHON_MODULE_NOT_FOUND.
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let err_mod = "ModuleNotFoundError: No module named 'missing_dep'";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "pytest -q"}),
+            &err_mod.to_lowercase(),
+            err_mod,
+            Instant::now(),
+        )
+        .is_none());
+
+        let rx_perm = run_ext("bash: ./deploy.sh: Permission denied")
+            .expect("PERMISSION_DENIED");
+        assert_eq!(rx_perm.failure_kind, "PERMISSION_DENIED");
+        assert!(rx_perm.recovery_actions.join(" ").len() < 300);
+
+        // SSH auth error must still route to GIT_SSH_AUTH_FAILED, not PERMISSION_DENIED.
+        let rx_ssh = run_ext("git@github.com: Permission denied (publickey).")
+            .expect("GIT_SSH_AUTH_FAILED");
+        assert_eq!(rx_ssh.failure_kind, "GIT_SSH_AUTH_FAILED");
+
+        for err in [
+            "error[E0432]: unresolved import `crate::foo`",
+            "error[E0433]: failed to resolve: use of undeclared crate or module `bar`",
+            "error[E0382]: borrow of moved value: `s`",
+            "error: failed to select a version for the requirement `serde = \"^99\"`",
+            "error: no matching package named `nonexistent_crate` found",
+        ] {
+            let rx_rs = run_ext(err).expect("RUST_ENV_OR_IMPORT_ERROR");
+            assert_eq!(rx_rs.failure_kind, "RUST_ENV_OR_IMPORT_ERROR");
+            assert!(rx_rs.recovery_actions.join(" ").len() < 300);
+        }
     }
 }

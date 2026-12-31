@@ -303,7 +303,9 @@ impl McpToolRegistry {
     }
 
     pub(super) fn handle_body_memory_search(&self, args: &Value) -> Result<String> {
-        let query = arg_str(args, "query").unwrap_or("");
+        let Some(query) = arg_str_trimmed(args, "query") else {
+            bail!("缺少必填参数 query");
+        };
         let limit = arg_usize(args, "limit", 10);
         let budget_tokens = arg_usize(args, "budget_tokens", 1200);
         let detail = crate::memory::MemoryDetailLevel::from_str_opt(arg_str(args, "detail_level"));

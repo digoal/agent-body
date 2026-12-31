@@ -283,7 +283,7 @@ fn closed_loop_telemetry_produces_non_uninstrumented_scorecard(
     }
 
     let report = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(report.feature_scorecards.len(), 24);
+    assert_eq!(report.feature_scorecards.len(), 26);
     let instrumented: Vec<_> = report
         .feature_scorecards
         .iter()

@@ -227,7 +227,7 @@ fn wave5_task_ttl_delegation_and_idempotency() {
 #[test]
 fn wave5_feature_catalog_22_and_evaluators() {
     let (_td, storage) = open_temp_storage();
-    assert_eq!(FEATURE_CATALOG.len(), 24);
+    assert_eq!(FEATURE_CATALOG.len(), 26);
     let ids: Vec<&str> = FEATURE_CATALOG.iter().map(|c| c.id).collect();
     for expected in [
         "temporal_policy_guard",
@@ -238,5 +238,5 @@ fn wave5_feature_catalog_22_and_evaluators() {
         assert!(ids.contains(&expected), "missing feature id: {expected}");
     }
     let report = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(report.feature_scorecards.len(), 24);
+    assert_eq!(report.feature_scorecards.len(), 26);
 }

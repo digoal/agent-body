@@ -35,16 +35,25 @@ agent-body body role init ./my-role-pack --role my-role --name "企业岗位数�
 # 3) 安全扫描 + 结构化切片入库（构建 assets 与 fact_nodes/fact_edges 属性图）
 agent-body body role ingest ./my-role-pack
 
-# 4) 在隔离的影子考场运行验收考试（零污染生产记忆；加 --record 写入生命周期流供 promote 校验）
+# 4) 在隔离的影子考场运行验收考试（零污染生产记忆；支持 pass^k 与 process_rubric 过程门禁；加 --record 写入生命周期流供 promote 校验）
 agent-body body role exam ./my-role-pack --mode shadow --record
 
 # 5) 凭审批工单晋升上岗（校验 pack_sha256 指纹与 exam 通过记录、可按需挂载到配置）
 agent-body body role promote ./my-role-pack --ticket FDE-2026-001 --approver "lead"
 
-# 6) 检视岗位列表、热切换激活角色、导出验收报告（json/markdown/html）
+# 6) 检视岗位列表、热切换激活角色、导出验收报告（json/markdown/html），必要时可策略耦合召回或蓝图批量熔断（body role revoke-blueprint，非 emp revoke-blueprint）
 agent-body body role list
 agent-body body role switch my-role --reason "班次切换"
 agent-body body role report my-role --format markdown --out ./acceptance.md
+agent-body body role recall my-role "<查询词>"
+agent-body body role revoke-blueprint my-role --reason "批量熔断止血"
+
+# 7) RFC 33 影子实习转正与 RFC 37 Wave 6 热激活 / A2A-Lite 名片与班次交接
+agent-body body emp shadow-status <DEID> --json
+agent-body body emp shadow-graduate <DEID> --actor "manager" --ticket HR-001
+agent-body body emp card <DEID> --json
+agent-body body emp shift-dispatch <DEID> --task-id T-001 --ticket OPS-101 --summary "慢查询巡检"
+agent-body body emp shift-complete <DEID> --task-id T-001 --fencing-token <TOKEN> --summary "已完成优化"
 ```
 
 ## 3. FDE 岗位交付台（WebUI Onboarding Studio）

@@ -11,8 +11,9 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use super::bridge_lifecycle::{extract_session_end_handoff_args, extract_stop_handoff_args};
 use super::bridge_lifecycle::{
-    handle_pre_invocation, handle_pre_tool_storage_unavailable, handle_session_end,
-    handle_session_start_storage_unavailable, handle_stop_with_config,
+    build_session_start_guard_prefix, handle_pre_invocation, handle_pre_tool_storage_unavailable,
+    handle_session_end_with_config, handle_session_start_storage_unavailable,
+    handle_stop_with_config,
 };
 use super::bridge_tool::{
     handle_post_tool_with_storage, handle_post_tool_with_storage_and_ledger,
@@ -205,7 +206,7 @@ pub fn handle_bridge_with_storage_for_client(
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
             crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);
-            handle_session_end(client, &payload)
+            handle_session_end_with_config(client, cfg, &payload)
         }
         "session_start" => handle_session_start(cfg, storage, &payload, client.as_str())?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
@@ -364,7 +365,7 @@ where
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
             crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);
-            handle_session_end(client, &payload)
+            handle_session_end_with_config(client, cfg, &payload)
         }
         "pre_tool" => {
             if let Some(fast) =
@@ -547,15 +548,22 @@ fn handle_session_start(
         .map(str::trim)
         .map(|v| v.eq_ignore_ascii_case("full"))
         .unwrap_or(false);
+    let guard_prefix = build_session_start_guard_prefix(storage, payload);
+
     if full_brief_enabled {
         let provider = cfg.build_memory_provider(storage.clone());
         let assembler = BriefAssembler::new(storage.clone(), Some(provider));
         let out = assembler.assemble(&BriefRequest::default())?;
         let truncated: String = out.markdown.chars().take(1200).collect();
+        let body = format!("[Agent Body 自动开工简报]\n{}", truncated);
+        let msg = match guard_prefix {
+            Some(p) => format!("{p}\n{body}"),
+            None => body,
+        };
         return Ok(json!({
             "injectSteps": [{
                 "systemMessage": {
-                    "systemMessage": format!("[Agent Body 自动开工简报]\n{}", truncated)
+                    "systemMessage": msg
                 }
             }]
         }));
@@ -570,10 +578,24 @@ fn handle_session_start(
             client_name,
         )
     {
+        let msg = match guard_prefix {
+            Some(p) => format!("{p}\n{system_message}"),
+            None => system_message,
+        };
         return Ok(json!({
             "injectSteps": [{
                 "systemMessage": {
-                    "systemMessage": system_message
+                    "systemMessage": msg
+                }
+            }]
+        }));
+    }
+
+    if let Some(p) = guard_prefix {
+        return Ok(json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": p
                 }
             }]
         }));

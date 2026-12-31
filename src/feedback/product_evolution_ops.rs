@@ -105,6 +105,8 @@ pub fn render_evolution_markdown(report: &ProductEvolutionReport) -> String {
     } else {
         "OK (0 tripped)".to_string()
     };
+    let total_claims = report.claims.len();
+    let evaluated_claims = total_claims.saturating_sub(report.claim_counts.insufficient_data);
     let mut lines = vec![
         format!("# 产品自我进化观测报告 · 终局罗盘 ({})", report.window),
         format!(
@@ -113,7 +115,8 @@ pub fn render_evolution_markdown(report: &ProductEvolutionReport) -> String {
             report.overall_verdict, gr_status
         ),
         format!(
-            "- **断言统计**: PASS={} | PARTIAL={} | MISS={} | NO_DATA={} | **决策队列**: {} | **开放信号**: {}",
+            "- **数据覆盖**: `{}/{}` | **断言统计**: PASS={} | PARTIAL={} | MISS={} | NO_DATA={} | **决策队列**: {} | **开放信号**: {}",
+            evaluated_claims, total_claims,
             report.claim_counts.pass, report.claim_counts.partial, report.claim_counts.miss,
             report.claim_counts.insufficient_data, report.decision_queue.len(), report.signals.len()
         ),

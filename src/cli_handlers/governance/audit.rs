@@ -383,6 +383,54 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     );
                 }
             }
+            AuditCommands::SiemExport {
+                format,
+                output,
+                webhook_url,
+                limit,
+                timeout_secs,
+            } => {
+                let payload = agent_body::audit::siem::export_outbox_records(
+                    storage.provider().as_ref(),
+                    &format,
+                    limit,
+                )?;
+                let mut delivered = false;
+                if let Some(out_path) = output {
+                    let target = std::path::PathBuf::from(&out_path);
+                    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&target, &payload)?;
+                    println!(
+                        "📦 SIEM 审计导出已写入 {} ({} 字节, format={})",
+                        target.display(),
+                        payload.len(),
+                        format
+                    );
+                    delivered = true;
+                }
+                if let Some(url) = webhook_url {
+                    let content_type = match format.trim().to_ascii_lowercase().as_str() {
+                        "otlp_json" | "otlp-json" => "application/json",
+                        _ => "application/x-ndjson",
+                    };
+                    let status = agent_body::audit::siem::push_webhook(
+                        &url,
+                        content_type,
+                        &payload,
+                        timeout_secs,
+                    )?;
+                    println!(
+                        "🚀 SIEM webhook 推送成功: HTTP {} ({}, format={})",
+                        status, url, format
+                    );
+                    delivered = true;
+                }
+                if !delivered && !payload.is_empty() {
+                    println!("{}", payload);
+                }
+            }
         }
 
     Ok(())

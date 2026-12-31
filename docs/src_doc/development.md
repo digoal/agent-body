@@ -49,7 +49,16 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 13 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate / workforce_hr_adapter)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 50 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器及 RFC 36 零 Token Issue 飞轮套件
+├── tests/                   # 59 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件及 RFC 38 企业连接器 v2.0 E2E
+│   ├── cluster_ha_failover_e2e.rs # RFC 38 Wave 3 多节点 HA 控制面原子 CAS 租约、单调 fencing_epoch、写转发/拒绝与故障切换 E2E
+│   ├── im_approval_gateway_e2e.rs # RFC 38 Wave 2 飞书/钉钉/Slack 双向 IM 审批卡片投递、回调验签与幂等回执 E2E
+│   ├── oidc_sso_auth_e2e.rs # RFC 38 Wave 1 外部 OIDC/SSO (EdDSA JWKS / HS256 / Introspection / UserInfo) 与加密级 SoD 绑定 E2E
+│   ├── cli_approval_and_guards_e2e.rs # 真实二进制 approval-decide SoD / budget_guard 累计阈值 / token_guard 触发黑盒 CLI E2E
+│   ├── mcp_digital_employee_e2e.rs # R5 6 项数字员工 MCP 动作端到端校验
+│   ├── shell_guard_adversarial_e2e.rs # R1 shell_guard 绕过闭合对抗回归
+│   ├── siem_export_e2e.rs # R7 audit siem-export JSONL/OTLP-JSON/Webhook 端到端回归
+│   ├── web_shift_and_metrics_e2e.rs # R2 HTTP 班次交接 200 与指标端到端回归
+│   ├── rfc37_wave6_reflex_and_shift_closure.rs # RFC 37 Wave 6 热路径反射总线、A2A-Lite 名片、班次交接 fencing_token 校验、回执自动验签与 26 项记分卡 EvolutionAction 回归
 │   ├── rfc36_zero_token_issue_flywheel.rs # RFC 36 零 Token Issue 候选扫描、跨机指纹 ab-fp:<12hex>、L1 白名单脱敏与单题草案 fail-closed 零泄漏 CLI 回归
 │   ├── workforce_hr_adapter_integration.rs # RFC 35 contrib/workforce_hr_adapter 校准规则模板投影、400 校验、Track-B FDW→OKR counter_metrics 落盘与 Mock 飞书 HMAC 零泄漏回归
 │   ├── webui_fde_workforce_first_class.rs # RFC 31/32 WebUI 一等公民对齐（overview KPI、Web 原生 FDE 建档/资产录入/考卷晋升与 fail-closed 拦截）
@@ -105,7 +114,10 @@ agent-body/
     ├── lib.rs / config/ / preflight/
     ├── storage/             # 66 核心 SPI + 13 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
     ├── audit/ / body/ / brief/ / changes/ / coordination/ / daemon/ / demo/
+    │   └── body/employee_shift.rs # RFC 37 A2A-Lite agent_card.v1 名片与班次交接闭环
     ├── ecosystem/ / env/ / fact/ / feedback/ / hooks/ / links/ / memory/
+    │   ├── feedback/feature_scorecard_wave6.rs # RFC 37 #25~#26 特征记分卡与 4 态 EvolutionAction 评估器
+    │   └── hooks/reflex_bus.rs # RFC 37 零 Token 热路径反射激活总线
     ├── mesh/ / placement/ / platform/ / scanner/ / session/ / tui/ / watcher/ / web/ / api/
 ```
 

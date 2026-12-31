@@ -15,6 +15,53 @@ fn escape_label(raw: &str) -> String {
         .replace('\n', "\\n")
 }
 
+/// 从 `hook_telemetry` 事件流零成本聚合 Wave 6 反射总线与交接班链路计数
+fn collect_wave6_telemetry_counts(
+    storage: &dyn StorageProvider,
+) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+    let mut reflex_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut shift_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let filter = crate::storage::EventQueryFilter {
+        stream: Some(crate::hooks::telemetry_sink::HOOK_TELEMETRY_STREAM.to_string()),
+        limit: 0,
+        ..Default::default()
+    };
+    let Ok(records) = storage.event_query(&filter) else {
+        return (reflex_counts, shift_counts);
+    };
+    for rec in records {
+        let kind = rec.payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        match kind {
+            "reflex_activation_bus" => {
+                let raw = rec
+                    .payload
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| rec.payload.get("action_kind").and_then(|v| v.as_str()))
+                    .unwrap_or("unknown");
+                let key = raw.trim().to_ascii_lowercase();
+                let slot = reflex_counts.entry(key).or_insert(0);
+                *slot = slot.saturating_add(1);
+            }
+            "shift_handover_chain" => {
+                let raw = rec
+                    .payload
+                    .get("action_kind")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| rec.payload.get("outcome").and_then(|v| v.as_str()))
+                    .unwrap_or("unknown");
+                let key = raw.trim().to_ascii_lowercase();
+                let slot = shift_counts.entry(key).or_insert(0);
+                *slot = slot.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+    (reflex_counts, shift_counts)
+}
+
 #[inline]
 fn append_line(out: &mut String, args: Arguments<'_>) {
     if out.write_fmt(args).is_err() {
@@ -99,10 +146,132 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
 
     append_line(&mut out, format_args!("# HELP agent_body_feature_verdict_count Feature scorecard counts by anti-vaporware verdict."));
     append_line(&mut out, format_args!("# TYPE agent_body_feature_verdict_count gauge"));
+    let mut total_features = 0usize;
+    let mut uninstrumented_features = 0usize;
     for verdict in crate::feedback::feature_scorecard::FeatureVerdict::ALL {
         let key = verdict.as_str();
         let count = evo.feature_verdicts.get(key).copied().unwrap_or(0);
+        total_features = total_features.saturating_add(count);
+        if key == "uninstrumented" {
+            uninstrumented_features = count;
+        }
         append_line(&mut out, format_args!("agent_body_feature_verdict_count{{verdict=\"{key}\"}} {count}"));
+    }
+
+    let active_features = total_features.saturating_sub(uninstrumented_features);
+    let activation_rate = if total_features == 0 {
+        0.0
+    } else {
+        active_features as f64 / total_features as f64
+    };
+    append_line(&mut out, format_args!("# HELP agent_body_feature_activation_rate Fraction of tracked feature scorecards with active telemetry (0-1)."));
+    append_line(&mut out, format_args!("# TYPE agent_body_feature_activation_rate gauge"));
+    append_line(&mut out, format_args!("agent_body_feature_activation_rate {activation_rate:.4}"));
+
+    let (reflex_counts, shift_counts) = collect_wave6_telemetry_counts(storage);
+    append_line(&mut out, format_args!("# HELP agent_body_reflex_bus_events_total Cumulative reflex activation bus telemetry events by decision."));
+    append_line(&mut out, format_args!("# TYPE agent_body_reflex_bus_events_total counter"));
+    if reflex_counts.is_empty() {
+        append_line(&mut out, format_args!("agent_body_reflex_bus_events_total{{decision=\"none\"}} 0"));
+    } else {
+        for (decision, count) in reflex_counts {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_reflex_bus_events_total{{decision=\"{}\"}} {count}",
+                    escape_label(&decision)
+                ),
+            );
+        }
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_employee_shifts_total Cumulative digital employee shift handover telemetry events by status."));
+    append_line(&mut out, format_args!("# TYPE agent_body_employee_shifts_total counter"));
+    if shift_counts.is_empty() {
+        append_line(&mut out, format_args!("agent_body_employee_shifts_total{{status=\"none\"}} 0"));
+    } else {
+        for (status, count) in shift_counts {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_employee_shifts_total{{status=\"{}\"}} {count}",
+                    escape_label(&status)
+                ),
+            );
+        }
+    }
+
+    let oidc_counts = crate::web::oidc::oidc_auth_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_oidc_auth_total Cumulative OIDC/SSO authentication and authorization outcomes."));
+    append_line(&mut out, format_args!("# TYPE agent_body_oidc_auth_total counter"));
+    if oidc_counts.is_empty() {
+        append_line(&mut out, format_args!("agent_body_oidc_auth_total{{method=\"none\",result=\"ok\"}} 0"));
+    } else {
+        for (method, result, count) in oidc_counts {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_oidc_auth_total{{method=\"{}\",result=\"{}\"}} {count}",
+                    escape_label(method),
+                    escape_label(result)
+                ),
+            );
+        }
+    }
+
+    let im_dispatch = crate::web::im_gateway::im_gateway_dispatch_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_im_gateway_dispatch_total Cumulative outbound IM approval card dispatch outcomes."));
+    append_line(&mut out, format_args!("# TYPE agent_body_im_gateway_dispatch_total counter"));
+    if im_dispatch.is_empty() {
+        append_line(&mut out, format_args!("agent_body_im_gateway_dispatch_total{{channel=\"feishu\",outcome=\"ok\"}} 0"));
+    } else {
+        for (ch, outcome, count) in im_dispatch {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_im_gateway_dispatch_total{{channel=\"{}\",outcome=\"{}\"}} {count}",
+                    escape_label(ch),
+                    escape_label(outcome)
+                ),
+            );
+        }
+    }
+
+    let im_cb = crate::web::im_gateway::im_callback_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_im_callback_total Cumulative inbound IM approval callback verification and decision outcomes."));
+    append_line(&mut out, format_args!("# TYPE agent_body_im_callback_total counter"));
+    if im_cb.is_empty() {
+        append_line(&mut out, format_args!("agent_body_im_callback_total{{channel=\"feishu\",result=\"approved\"}} 0"));
+    } else {
+        for (ch, result, count) in im_cb {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_im_callback_total{{channel=\"{}\",result=\"{}\"}} {count}",
+                    escape_label(ch),
+                    escape_label(result)
+                ),
+            );
+        }
+    }
+
+    let (ha_role_gauge, ha_epoch, ha_forwards) = crate::mesh::ha::ha_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_cluster_role Current HA cluster role gauge (0=follower, 1=leader, 2=standalone)."));
+    append_line(&mut out, format_args!("# TYPE agent_body_cluster_role gauge"));
+    append_line(&mut out, format_args!("agent_body_cluster_role {ha_role_gauge}"));
+    append_line(&mut out, format_args!("# HELP agent_body_cluster_fencing_epoch Current monotonic HA leader fencing epoch."));
+    append_line(&mut out, format_args!("# TYPE agent_body_cluster_fencing_epoch gauge"));
+    append_line(&mut out, format_args!("agent_body_cluster_fencing_epoch {ha_epoch}"));
+    append_line(&mut out, format_args!("# HELP agent_body_cluster_write_forward_total Cumulative standby write forwarding outcomes."));
+    append_line(&mut out, format_args!("# TYPE agent_body_cluster_write_forward_total counter"));
+    for (outcome, count) in ha_forwards {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_cluster_write_forward_total{{outcome=\"{}\"}} {count}",
+                escape_label(outcome)
+            ),
+        );
     }
 
     append_line(&mut out, format_args!("# HELP agent_body_evolution_slow_drift_alerts Number of active slow-drift alerts against recent v2_endgame snapshots."));
@@ -249,6 +418,11 @@ mod tests {
             );
         }
         assert!(txt.contains("agent_body_evolution_slow_drift_alerts "));
+        assert!(txt.contains("agent_body_feature_activation_rate "));
+        assert!(txt.contains("# TYPE agent_body_reflex_bus_events_total counter"));
+        assert!(txt.contains("agent_body_reflex_bus_events_total{"));
+        assert!(txt.contains("# TYPE agent_body_employee_shifts_total counter"));
+        assert!(txt.contains("agent_body_employee_shifts_total{"));
 
         for ev in WaitEventId::ALL {
             assert!(

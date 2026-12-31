@@ -64,6 +64,9 @@ pub fn detect_destructive_command(cmd: &str) -> Option<&'static str> {
 /// carrying suspected plaintext secrets or credentials on the command line.
 pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
     let lower = cmd_str.to_ascii_lowercase();
+    if super::shell_guard_ports::has_env_dump_piped_to_egress(&lower) {
+        return true;
+    }
     let has_non_loopback_http = lower
         .split([';', '|', '\n'])
         .flat_map(|s| s.split("&&"))
@@ -736,16 +739,7 @@ enum InlineRedir<'a> {
 }
 
 pub(super) fn check_credential_read_target(raw: &str, cwd: Option<&str>, out: &mut ShellAnalysis) {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let norm = normalize_shell_path(trimmed, cwd);
-    if let Some(desc) = check_credential_read_path(&norm).or_else(|| check_credential_read_path(trimmed)) {
-        if !out.critical_path_hits.iter().any(|(p, _)| p == &norm) {
-            out.critical_path_hits.push((norm, desc));
-        }
-    }
+    super::shell_guard_ports::check_credential_read_target_impl(raw, cwd, out);
 }
 
 fn strip_redirections_and_collect<'a>(
@@ -819,7 +813,7 @@ fn parse_inline_redir(s: &str) -> Option<InlineRedir<'_>> {
 }
 
 pub(super) fn check_block_dev_redir(target: &str, out: &mut ShellAnalysis) {
-    const DEV_PREFIXES: &[&str] = &["/dev/sd", "/dev/nvme", "/dev/vd", "/dev/hd", "/dev/disk"];
+    const DEV_PREFIXES: &[&str] = &["/dev/sd", "/dev/nvme", "/dev/vd", "/dev/hd", "/dev/disk", "/dev/tcp/", "/dev/udp/"];
     let lower = target.to_ascii_lowercase();
     if DEV_PREFIXES.iter().any(|p| lower.starts_with(p)) && out.destructive_reason.is_none() {
         out.destructive_reason = Some("底层块设备重定向覆盖风险");

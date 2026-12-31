@@ -1244,6 +1244,7 @@ mod tests {
             override_window_secs: 0,
             attribution_mode: super::super::feature_scorecard::AttributionMode::Observational,
             slow_drift: false,
+            recommended_action: None,
             rationale: "unit".to_string(),
         };
         cards.push(make("distill", FeatureVerdict::Harmful));

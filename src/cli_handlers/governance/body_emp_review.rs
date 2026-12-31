@@ -293,3 +293,106 @@ pub(super) fn handle_body_emp_review(action: EmpCommands, storage: &Storage) -> 
     }
     Ok(())
 }
+
+pub(super) fn handle_body_emp_shift(
+    action: EmpCommands,
+    cfg: &agent_body::config::Config,
+    storage: &Storage,
+) -> Result<()> {
+    use agent_body::body::employee_shift::{
+        build_employee_agent_card, complete_employee_shift, dispatch_employee_shift,
+        ShiftCompleteRequest, ShiftDispatchRequest,
+    };
+    match action {
+        EmpCommands::Card { id, json } => {
+            let card = build_employee_agent_card(cfg, storage, &id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&card)?);
+            } else {
+                println!(
+                    "🪪 {} ({}) | lifecycle={} autonomy={} role={} caps={}",
+                    card.deid,
+                    card.display_name,
+                    card.lifecycle,
+                    card.autonomy_level,
+                    card.role_id.as_deref().unwrap_or("-"),
+                    card.capabilities.join(",")
+                );
+            }
+        }
+        EmpCommands::ShiftDispatch {
+            id,
+            task_id,
+            ticket,
+            summary,
+            ttl_secs,
+            delegate_to,
+            allowed_tools,
+            allowed_paths,
+            json,
+        } => {
+            let res = dispatch_employee_shift(
+                cfg,
+                storage,
+                &id,
+                &ShiftDispatchRequest {
+                    task_id,
+                    ticket_ref: ticket,
+                    summary,
+                    ttl_secs,
+                    delegate_to,
+                    allowed_tools,
+                    allowed_paths,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "✅ 已派发值班任务: {} | deid={} task={} fencing_token={} tier={}",
+                    res.shift_id, res.deid, res.task_id, res.fencing_token, res.effective_tier
+                );
+            }
+        }
+        EmpCommands::ShiftComplete {
+            id,
+            task_id,
+            fencing_token,
+            session_id,
+            ticket,
+            files,
+            contract_id,
+            summary,
+            json,
+        } => {
+            let res = complete_employee_shift(
+                cfg,
+                storage,
+                &id,
+                &ShiftCompleteRequest {
+                    task_id,
+                    fencing_token,
+                    session_id,
+                    ticket_ref: ticket,
+                    modified_files: files,
+                    contract_id,
+                    summary,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "✅ 已完工交接: deid={} task={} token={} receipt={} valid={}",
+                    res.deid,
+                    res.task_id,
+                    res.fencing_token,
+                    res.receipt.receipt_id,
+                    res.verification.valid
+                );
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}

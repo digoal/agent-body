@@ -89,3 +89,21 @@ gantt
 1. **先规约、后代码**：每一个子模块实施前，必须先定义好数据 Schema 与接口契约；
 2. **零破坏、纯只读事实**：事实图谱模块严禁对宿主机产生任何副作用操作，保障绝对安全；
 3. **分层验证、可复现落地**：每个阶段均设立明确可测量的 DoD，并在宿主机上实操验证。
+
+---
+
+## 四、连接器边界与 v2.0 战略路线图（Honest Connector Boundary）
+
+为避免将“离线夹具 / 适配器模板”误读为“生产级企业 SaaS 直连”，明确划分当前边界与 RFC 38（Wave 1–4）落地现状：
+
+- **已落地（Current · 含 RFC 38）**：
+  - `agent-body audit siem-export`：从 `siem_outbox` 导出标准 **JSONL** / **OTLP-JSON**（`resourceLogs`/`scopeLogs`/`logRecords`），并支持 `--output` 落盘与 `--webhook-url`（HTTP/HTTPS POST，含 URL/CRLF 校验与超时控制）推送；
+  - 规范审计 `siem_outbox` 投影与 `audit verify` 校验闭环；
+  - 本地 WebUI / REST / SSE 控制面与 `emp card` + `shift handover` 本地协作流；
+  - **外部 OIDC / SSO 身份集成（RFC 38 Wave 1）**：支持 EdDSA JWKS / HS256 JWT、RFC 7662 Token Introspection、UserInfo 端点与加密级 SoD `decided_by` 绑定（`GET /api/v1/auth/whoami`）；
+  - **双向 IM 审批网关（RFC 38 Wave 2）**：基于 `contrib/workforce_hr_adapter` + `src/web/im_gateway.rs` 实现飞书 / 钉钉 / Slack 卡片投递、回调验签与幂等回执（`body approval-dispatch`、`POST /api/v1/connectors/im/dispatch`、`POST /api/v1/connectors/im/callback/{feishu|dingtalk|slack}`）；
+  - **多节点 HA 控制面（RFC 38 Wave 3）**：基于原子文件 CAS + `coordination_locks` 租约与单调 `fencing_epoch` 实现主备选举、写请求转发/拒绝、主动让位与就绪探针（`mesh ha-status`、`mesh ha-step-down`、`GET /healthz`、`GET /readyz?role=leader`、`GET /api/v1/cluster/status`、`POST /api/v1/cluster/step-down`）。
+- **诚实连接器边界（Honest Connector Boundary · Zero New Crates）**：
+  - **OIDC / JWKS 签名算法**：在 **0 新增外部 Cargo 依赖** 约束下，离线 JWKS 原生验签支持 EdDSA 与 HS256；对于 RS256 / ES256 令牌，需自动回退至在线 RFC 7662 Introspection 或 UserInfo 端点完成校验；
+  - **HA 租约后端验证面**：PostgreSQL / DuckDB / SQLite `coordination_locks` 适配器共享同一租约契约；仓内 E2E（`tests/cluster_ha_failover_e2e.rs`）基于 `shared_lease_file` 原子 CAS 模式完成故障切换实测；
+  - **生产 IM 回调接入**：仓内已验证协议载荷、HMAC 验签与端到端闭环（`tests/im_approval_gateway_e2e.rs`）；接入生产飞书 / 钉钉 / Slack 双向审批需部署方提供公网 HTTPS 回调域名与平台应用凭证。

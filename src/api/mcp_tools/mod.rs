@@ -8,6 +8,7 @@ mod body_state_handlers;
 mod core_handlers;
 mod infra_handlers;
 mod memory_gov_handlers;
+mod workforce_handlers;
 #[derive(Clone)]
 pub struct McpToolRegistry {
     storage: Storage,
@@ -82,6 +83,9 @@ impl McpToolRegistry {
                         "Missing required string parameter 'action' for tool '{}'",
                         name
                     );
+                }
+                None if args.as_object().map(|m| m.is_empty()).unwrap_or(true) => {
+                    bail!("缺少必填参数 action（tool='{}'）", name);
                 }
                 None => resolve_body_state_action(&args),
             };

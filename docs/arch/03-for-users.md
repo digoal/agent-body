@@ -88,7 +88,7 @@ agent-body close session-20261118-01 --clean-temp
 
 | 发行版 | Release 二进制 | 运行依赖 | 定位与快速自检 |
 |---|---|---|---|
-| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（47 MCP 默认 `core`［别名 `minimal`］10 工具 `3,589 B`、`dev=21` / `ops=23` / `full=47`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
+| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（47 MCP 默认 `core`［别名 `minimal`］10 工具 `3,589 B`、`dev=21` / `ops=23` / `full=47`、`mcp --gateway`、opt-in `shim`、Web 12 视图/16 工作台、`/metrics` + Benchmark v4.1） |
 | **政务云 AIOps 探针（冻结参考）** | `agent-body-probe` (`6.7 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | 服务器与政务云只读采集参考构建（`--manifest-path distributions/aiops-probe/Cargo.toml`） |
 | **DBA 专项哨兵（冻结参考）** | `agent-body-dba` (`6.4 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | PG / 达梦 / 金仓配置诊断参考构建（`--manifest-path distributions/dba-sentinel/Cargo.toml`） |
 | **纯微内核验证版（冻结参考）** | `agent-body-kernel-minimal` (`3.9 MB`) | **纯 Rust（0 `contrib`）** | 微内核目录表与 Hooks 最小验证参考构建（`--manifest-path distributions/kernel-minimal/Cargo.toml`） |
@@ -226,12 +226,12 @@ agent-body body receipt --verify <RECEIPT_ID>
 agent-body body idempotency-list --limit 20
 agent-body body approve --action lock_force_release --target port:8080 --payload-sha256 <SHA> --ticket-ref ticket-2026-042 --bound-agent worker-a --risk-summary "释放僵尸锁"
 
-# 7. 零 Token ROI 验收：查看 18 项核心特征记分卡、失败分类与慢漂移告警（MCP: body_state dev/full；Web: /api/v1/body/feature-scorecard）
+# 7. 零 Token ROI 验收：查看 26 项核心特征记分卡、失败分类与慢漂移告警（MCP: body_state dev/full；Web: /api/v1/body/feature-scorecard）
 agent-body body evolution --features
 ```
 
 > [!IMPORTANT]
-> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `3,589 B`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `work_receipt_*` / `idempotency_list` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（60 action）/ `ops`（81 action）/ `full`（81 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
+> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `3,589 B`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `work_receipt_*` / `idempotency_list` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（72 action）/ `ops`（95 action）/ `full`（95 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
 
 ---
 

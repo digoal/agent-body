@@ -873,7 +873,17 @@ impl McpToolRegistry {
                     "decision": decision,
                 }))
             }
-            _ => bail!("未知 body_state action: {}", action),
+            other => {
+                if let Some(res) = super::workforce_handlers::dispatch_workforce_action(
+                    &self.storage,
+                    other,
+                    args,
+                ) {
+                    res
+                } else {
+                    bail!("未知 body_state action: {}", other)
+                }
+            }
         }
     }
 }

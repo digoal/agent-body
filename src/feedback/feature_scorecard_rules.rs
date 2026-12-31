@@ -11,7 +11,8 @@ use chrono::DateTime;
 use serde_json::Value;
 
 use super::feature_scorecard::{
-    decide_feature_verdict_with_overhead, round4, FeatureScorecard, FEATURE_CATALOG,
+    decide_feature_verdict_with_overhead, recommend_evolution_action, round4, FeatureScorecard,
+    FEATURE_CATALOG,
 };
 use super::product_evolution::EvalInputs;
 use crate::hooks::prescription::InjectionRecord;
@@ -33,7 +34,7 @@ pub(super) struct RawScore {
     pub(super) rationale: String,
 }
 
-/// 评估 `FEATURE_CATALOG` 全部 24 个特征并返回确定性记分卡列表
+/// 评估 `FEATURE_CATALOG` 全部 26 个特征并返回确定性记分卡列表
 pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureScorecard> {
     FEATURE_CATALOG
         .iter()
@@ -63,6 +64,8 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 "delegation_contract" => super::feature_scorecard_wave5::eval_delegation_contract(inputs),
                 "fde_role_pack" => super::feature_scorecard_wave5::eval_fde_role_pack(inputs),
                 "digital_employee_ops" => super::feature_scorecard_wave5::eval_digital_employee_ops(inputs),
+                "reflex_activation_bus" => super::feature_scorecard_wave6::eval_reflex_activation_bus(inputs),
+                "shift_handover_chain" => super::feature_scorecard_wave6::eval_shift_handover_chain(inputs),
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
@@ -93,6 +96,18 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                     ));
                 }
             }
+            let avg_inj_tokens = if raw.trigger_count > 0 {
+                raw.injected_tokens as f64 / raw.trigger_count as f64
+            } else {
+                0.0
+            };
+            let recommended_action = Some(recommend_evolution_action(
+                verdict,
+                raw.sample_size,
+                contract.min_sample_size,
+                avg_inj_tokens,
+                contract.max_avg_injected_tokens as f64,
+            ));
             FeatureScorecard {
                 id: contract.id.to_string(),
                 owner_module: contract.owner_module.to_string(),
@@ -115,6 +130,7 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 override_window_secs: contract.override_window_secs,
                 attribution_mode: contract.attribution_mode,
                 slow_drift: false,
+                recommended_action,
                 rationale,
             }
         })
@@ -682,14 +698,17 @@ fn extract_sid_tag(rec: &KernelEventRecord) -> Option<String> {
 fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["budget_guard"]);
     if evs.is_empty() { return RawScore::default(); }
+    let first_telem_ts = evs.iter().filter_map(|r| parse_ts(&r.occurred_at)).min();
     let n = evs.len();
     let warns: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["warn"]) || outcome_in(r, &["warn"])).collect();
     let asks: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["ask"]) || outcome_in(r, &["exceeded", "overrun", "unconverged", "failed"])).collect();
     let converged_evs: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| outcome_in(r, &["converged", "within_budget", "ok", "paused", "pass"])).collect();
     let any_sid = evs.iter().any(|r| extract_sid_tag(r).is_some());
+    const LEGACY_BUCKET_SECS: i64 = 600;
+    let mut legacy_bucket_count = 0usize;
 
     let (ok, bad, denom, rationale_extra) = if any_sid {
-        // 按 sid= 作用域隔离，并对同一会话的重复 ask 折叠，防止单会话刷屏淹没分母
+        // 按 sid= 作用域隔离，并对同一会话的重复 ask 折叠；无 sid= 的 __legacy__ 事件按 10 分钟时间桶折叠
         let mut by_sid: BTreeMap<String, (Vec<i64>, Vec<i64>, usize)> = BTreeMap::new();
         for w in &warns {
             let key = extract_sid_tag(w).unwrap_or_else(|| "__legacy__".to_string());
@@ -711,33 +730,46 @@ fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
         let mut bad_s = 0usize;
         for (sid, (w_ts, a_ts, c_cnt)) in &by_sid {
             let is_legacy = sid == "__legacy__";
+            if is_legacy {
+                let warn_buckets: BTreeSet<i64> = w_ts.iter().map(|wt| wt.div_euclid(LEGACY_BUCKET_SECS)).collect();
+                let ask_buckets: BTreeSet<i64> = a_ts.iter().map(|at| at.div_euclid(LEGACY_BUCKET_SECS)).collect();
+                let all_buckets: BTreeSet<i64> = warn_buckets.union(&ask_buckets).copied().collect();
+                if all_buckets.is_empty() && *c_cnt > 0 {
+                    ok_s += 1;
+                    legacy_bucket_count += 1;
+                } else {
+                    let bad_b = ask_buckets.len();
+                    bad_s += bad_b;
+                    ok_s += all_buckets.len().saturating_sub(bad_b);
+                    legacy_bucket_count += all_buckets.len();
+                }
+                continue;
+            }
             if !w_ts.is_empty() {
-                if !a_ts.is_empty() && !is_legacy {
+                if !a_ts.is_empty() {
                     // 带 sid= 的会话：同会话内发生 ask 即计 1 次升级（折叠重复 ask），未升级计收敛
                     bad_s += 1;
-                } else if !a_ts.is_empty() {
-                    let escalated = w_ts
-                        .iter()
-                        .filter(|wt| a_ts.iter().any(|at| *at >= **wt && (*at - **wt) <= NEXT_HOP_WINDOW_SECS))
-                        .count();
-                    ok_s += w_ts.len().saturating_sub(escalated);
-                    bad_s += escalated + a_ts.len().saturating_sub(escalated);
                 } else {
                     ok_s += 1;
                 }
             } else if !a_ts.is_empty() {
                 // 仅 ask 无 warn：带 sid= 折叠为 1 个超限会话；若有显式收敛事件，计收敛但保留超限审计
-                if *c_cnt > 0 && !is_legacy {
+                if *c_cnt > 0 {
                     ok_s += 1;
                 } else {
-                    bad_s += if is_legacy { a_ts.len() } else { 1 };
+                    bad_s += 1;
                 }
             } else if *c_cnt > 0 {
                 ok_s += 1;
             }
         }
         let d = ok_s + bad_s;
-        (ok_s, bad_s, d, format!(" sid_scoped={}", by_sid.len()))
+        (
+            ok_s,
+            bad_s,
+            d,
+            format!(" sid_scoped={} legacy_buckets={legacy_bucket_count}", by_sid.len()),
+        )
     } else if !converged_evs.is_empty() {
         let explicit_ok = converged_evs.len();
         let d = explicit_ok + asks.len();
@@ -766,7 +798,7 @@ fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
         primary_value: ratio(ok, denom),
         counter_value: ratio(bad, denom),
         saved_tokens: sum_saved_tokens(&evs),
-        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["budget_guard"]),
+        injected_tokens: injected_tokens_for_since(&inputs.injections, &evs, &["budget_guard"], first_telem_ts),
         rationale: format!(
             "warns={}, asks={}, converged={}/{}, escalated_or_overrun={}/{}{}",
             warns.len(), asks.len(), ok, denom, bad, denom, rationale_extra
@@ -779,6 +811,7 @@ fn eval_loop_breaker(inputs: &EvalInputs) -> RawScore {
     if evs.is_empty() {
         return RawScore::default();
     }
+    let first_telem_ts = evs.iter().filter_map(|r| parse_ts(&r.occurred_at)).min();
     let telemetry_events = evs.len();
     let triggers: Vec<&&KernelEventRecord> = evs
         .iter()
@@ -798,7 +831,7 @@ fn eval_loop_breaker(inputs: &EvalInputs) -> RawScore {
             primary_value: None,
             counter_value: None,
             saved_tokens: sum_saved_tokens(&evs),
-            injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["loop_breaker"]),
+            injected_tokens: injected_tokens_for_since(&inputs.injections, &evs, &["loop_breaker"], first_telem_ts),
             rationale: format!("triggers=0, resets_excluded={}", resets_excluded),
         };
     }
@@ -822,7 +855,7 @@ fn eval_loop_breaker(inputs: &EvalInputs) -> RawScore {
         primary_value: ratio(switched, n),
         counter_value: ratio(overrides, n),
         saved_tokens: sum_saved_tokens(&evs),
-        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["loop_breaker"]),
+        injected_tokens: injected_tokens_for_since(&inputs.injections, &evs, &["loop_breaker"], first_telem_ts),
         rationale: format!(
             "switched={}/{}, forced_rerun_60s={}/{}, resets_excluded={}",
             switched, n, overrides, n, resets_excluded
@@ -1082,7 +1115,7 @@ mod tests {
     fn test_evaluate_all_18_uninstrumented_when_empty() {
         let inputs = empty_inputs();
         let cards = evaluate_feature_scorecards(&inputs);
-        assert_eq!(cards.len(), 24);
+        assert_eq!(cards.len(), 26);
         assert!(cards.iter().all(|c| c.verdict == super::super::feature_scorecard::FeatureVerdict::Uninstrumented));
     }
 

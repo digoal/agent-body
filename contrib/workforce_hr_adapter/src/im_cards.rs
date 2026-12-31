@@ -114,7 +114,7 @@ pub fn verify_dingtalk_signature(timestamp_ms: i64, secret: &str, sign: &str) ->
     )
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

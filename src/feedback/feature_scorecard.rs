@@ -63,6 +63,83 @@ impl AttributionMode {
     }
 }
 
+/// 特征演进建议动作（基于裁决、样本量与注入开销的确定性建议）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvolutionAction {
+    Keep,
+    Tune,
+    Wire,
+    DemoteOrRetire,
+}
+
+impl EvolutionAction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Keep => "keep",
+            Self::Tune => "tune",
+            Self::Wire => "wire",
+            Self::DemoteOrRetire => "demote_or_retire",
+        }
+    }
+}
+
+/// 根据裁决、样本充足度及注入开销给出确定性演进建议动作
+pub fn recommend_evolution_action(
+    verdict: FeatureVerdict,
+    sample_count: usize,
+    n_min: usize,
+    avg_inj_tokens: f64,
+    max_avg_inj: f64,
+) -> EvolutionAction {
+    let over_budget = max_avg_inj > 0.0 && avg_inj_tokens > max_avg_inj + 1e-9;
+    match verdict {
+        FeatureVerdict::Proven => EvolutionAction::Keep,
+        FeatureVerdict::Uninstrumented | FeatureVerdict::InsufficientData => EvolutionAction::Wire,
+        FeatureVerdict::Harmful => {
+            if over_budget {
+                EvolutionAction::Tune
+            } else {
+                EvolutionAction::DemoteOrRetire
+            }
+        }
+        FeatureVerdict::Vaporware => {
+            if sample_count < n_min {
+                EvolutionAction::Wire
+            } else {
+                EvolutionAction::DemoteOrRetire
+            }
+        }
+        FeatureVerdict::Neutral => {
+            if sample_count < n_min {
+                EvolutionAction::Wire
+            } else {
+                EvolutionAction::Tune
+            }
+        }
+    }
+}
+
+/// 统计已产生遥测的特征数（`verdict != Uninstrumented && telemetry_events > 0`）
+pub fn count_active_features(cards: &[FeatureScorecard]) -> usize {
+    cards
+        .iter()
+        .filter(|c| c.verdict != FeatureVerdict::Uninstrumented && c.telemetry_events > 0)
+        .count()
+}
+
+/// 返回 `(active_count, total_count, activation_pct)`
+pub fn feature_activation_rate(cards: &[FeatureScorecard]) -> (usize, usize, f64) {
+    let total = cards.len();
+    let active = count_active_features(cards);
+    let pct = if total > 0 {
+        (active as f64 / total as f64) * 100.0
+    } else {
+        0.0
+    };
+    (active, total, pct)
+}
+
 /// 单个特征的可观测性 KPI 契约（Rule #16）
 #[derive(Debug, Clone, Copy)]
 pub struct FeatureKpiContract {
@@ -474,6 +551,38 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
             "hook_telemetry(kind=digital_employee_ops)",
         ],
     },
+    FeatureKpiContract {
+        id: "reflex_activation_bus",
+        owner_module: "hooks/reflex_bus",
+        primary_kpi: "零开销放行/精准阻断告警闭环率>=90%",
+        counter_metric: "降级/误伤或超额注入率<=10%",
+        min_sample_size: 20,
+        baseline: 0.70,
+        target: 0.90,
+        counter_redline: 0.10,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 80,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["hook_telemetry(kind=reflex_activation_bus)"],
+    },
+    FeatureKpiContract {
+        id: "shift_handover_chain",
+        owner_module: "body/employee_shift",
+        primary_kpi: "交接班卡派发/完结与回执自动核验通过率>=90%",
+        counter_metric: "过期交接拒收/回执篡改率<=10%",
+        min_sample_size: 10,
+        baseline: 0.70,
+        target: 0.90,
+        counter_redline: 0.10,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 0,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["hook_telemetry(kind=shift_handover_chain)"],
+    },
 ];
 
 /// 单个特征的评估记分卡
@@ -501,6 +610,8 @@ pub struct FeatureScorecard {
     pub attribution_mode: AttributionMode,
     #[serde(default)]
     pub slow_drift: bool,
+    #[serde(default)]
+    pub recommended_action: Option<EvolutionAction>,
     pub rationale: String,
 }
 
@@ -756,10 +867,14 @@ pub fn render_feature_scorecards_markdown(
     alerts: &[SlowDriftAlert],
 ) -> String {
     let counts = FeatureVerdictCounts::from_scorecards(cards);
+    let (active, total, pct) = feature_activation_rate(cards);
     let mut lines = vec![
         "## 反纸上谈兵特征记分卡 (Anti-Vaporware Scorecard)".to_string(),
         format!(
-            "- **裁决汇总**: proven={} | neutral={} | vaporware={} | harmful={} | insufficient_data={} | uninstrumented={} | slow_drift_alerts={}",
+            "- **激活率**: {}/{} ({:.1}%) | **裁决汇总**: proven={} | neutral={} | vaporware={} | harmful={} | insufficient_data={} | uninstrumented={} | slow_drift_alerts={}",
+            active,
+            total,
+            pct,
             counts.proven,
             counts.neutral,
             counts.vaporware,
@@ -768,8 +883,8 @@ pub fn render_feature_scorecards_markdown(
             counts.uninstrumented,
             alerts.len()
         ),
-        "| 特征 | 裁决 | 样本/n_min | 主指标 (基线/目标) | 反指标 (红线) | 净Token | 归因口径 | 慢漂移 |".to_string(),
-        "| --- | --- | ---: | --- | --- | ---: | --- | --- |".to_string(),
+        "| 特征 | 裁决 | 演进建议 | 样本/n_min | 主指标 (基线/目标) | 反指标 (红线) | 净Token | 归因口径 | 慢漂移 |".to_string(),
+        "| --- | --- | --- | ---: | --- | --- | ---: | --- | --- |".to_string(),
     ];
     for c in cards {
         let p_str = c
@@ -781,10 +896,15 @@ pub fn render_feature_scorecards_markdown(
             .map(|v| format!("{:.1}%", v * 100.0))
             .unwrap_or_else(|| "-".to_string());
         let drift = if c.slow_drift { "DRIFT" } else { "-" };
+        let action_str = c
+            .recommended_action
+            .map(|a| a.as_str())
+            .unwrap_or("-");
         lines.push(format!(
-            "| `{}` | `{}` | {}/{} | {} ({:.0}%/{:.0}%) | {} (<={:.0}%) | {:+} | `{}` | `{}` |",
+            "| `{}` | `{}` | `{}` | {}/{} | {} ({:.0}%/{:.0}%) | {} (<={:.0}%) | {:+} | `{}` | `{}` |",
             c.id,
             c.verdict.as_str(),
+            action_str,
             c.sample_size,
             c.min_sample_size,
             p_str,
@@ -836,6 +956,7 @@ mod tests {
             override_window_secs: c.override_window_secs,
             attribution_mode: c.attribution_mode,
             slow_drift: false,
+            recommended_action: None,
             rationale: "unit".to_string(),
         }
     }
@@ -867,8 +988,10 @@ mod tests {
             "delegation_contract",
             "fde_role_pack",
             "digital_employee_ops",
+            "reflex_activation_bus",
+            "shift_handover_chain",
         ];
-        assert_eq!(FEATURE_CATALOG.len(), 24);
+        assert_eq!(FEATURE_CATALOG.len(), 26);
         let mut seen = BTreeSet::new();
         for (c, exp_id) in FEATURE_CATALOG.iter().zip(expected.iter()) {
             assert_eq!(c.id, *exp_id);
@@ -1030,5 +1153,53 @@ mod tests {
         assert!(no_alerts.is_empty());
         assert!(!healthy_cards[0].slow_drift);
         assert_eq!(healthy_cards[0].verdict, FeatureVerdict::Proven);
+    }
+
+    #[test]
+    fn test_recommend_evolution_action_and_activation_rate() {
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Proven, 30, 20, 10.0, 80.0),
+            EvolutionAction::Keep
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Uninstrumented, 0, 10, 0.0, 0.0),
+            EvolutionAction::Wire
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::InsufficientData, 5, 10, 0.0, 0.0),
+            EvolutionAction::Wire
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Harmful, 30, 20, 150.0, 80.0),
+            EvolutionAction::Tune
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Harmful, 30, 20, 10.0, 80.0),
+            EvolutionAction::DemoteOrRetire
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Neutral, 30, 20, 20.0, 80.0),
+            EvolutionAction::Tune
+        );
+        assert_eq!(
+            recommend_evolution_action(FeatureVerdict::Vaporware, 30, 20, 0.0, 0.0),
+            EvolutionAction::DemoteOrRetire
+        );
+
+        let mut c1 = mk_card("reflex_activation_bus", FeatureVerdict::Proven, Some(0.95));
+        c1.recommended_action = Some(EvolutionAction::Keep);
+        let mut c2 = mk_card("shift_handover_chain", FeatureVerdict::Uninstrumented, None);
+        c2.telemetry_events = 0;
+        c2.recommended_action = Some(EvolutionAction::Wire);
+        let (active, total, pct) = feature_activation_rate(&[c1.clone(), c2.clone()]);
+        assert_eq!(active, 1);
+        assert_eq!(total, 2);
+        assert!((pct - 50.0).abs() < 1e-6);
+
+        let md = render_feature_scorecards_markdown(&[c1, c2], &[]);
+        assert!(md.contains("**激活率**: 1/2 (50.0%)"));
+        assert!(md.contains("演进建议"));
+        assert!(md.contains("`keep`"));
+        assert!(md.contains("`wire`"));
     }
 }

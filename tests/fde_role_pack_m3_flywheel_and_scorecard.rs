@@ -241,14 +241,14 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
 
 #[test]
 fn m3_feature_catalog_registers_fde_role_pack_with_honest_verdicts() {
-    assert_eq!(FEATURE_CATALOG.len(), 24);
+    assert_eq!(FEATURE_CATALOG.len(), 26);
     assert!(FEATURE_CATALOG.iter().any(|c| c.id == "fde_role_pack"));
 
     let tmp = temp_dir("fde-m3-scorecard");
     let storage = open_temp_storage(&tmp);
     // 初始空数据 -> Uninstrumented
     let r0 = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(r0.feature_scorecards.len(), 24);
+    assert_eq!(r0.feature_scorecards.len(), 26);
     let card0 = r0
         .feature_scorecards
         .iter()
@@ -643,6 +643,64 @@ fn m3_cli_export_with_alias_map_and_ingest_roundtrip() {
     );
     let ingest_json: Value = serde_json::from_slice(&out_ingest.stdout).expect("parse ingest json");
     assert_eq!(ingest_json["ingested_assets"], 7);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn r3_export_sanitized_is_atomic_on_secret_leak_no_output_residue() {
+    let tmp = temp_dir("fde-r3-atomic-export");
+    let pack_dir = tmp.join("pack-leak");
+    let out_dir = tmp.join("exported-atomic");
+    seed_custom_customer_pack(&pack_dir, "atomic-leak-role");
+
+    // Inject a raw secret into guards.toml `pattern` (kept verbatim by Step 4)
+    // so Step 6 fail-closed self-audit (`has_secret_leak`) rejects the export.
+    let guards_toml_path = pack_dir.join("guards.toml");
+    let mut guards_raw = fs::read_to_string(&guards_toml_path).expect("read guards.toml");
+    guards_raw.push_str(
+        r#"
+[[domain_guards]]
+id = "deny_leaked_key"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = "sk-1234567890abcdefghijklmnop"
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "test atomic export rejection"
+prescription = "never embed raw secrets"
+"#,
+    );
+    fs::write(&guards_toml_path, guards_raw).expect("write leaked guards.toml");
+
+    let res = export_sanitized_role_pack(
+        &pack_dir,
+        &out_dir,
+        &RoleExportOptions {
+            sanitize: true,
+            force: false,
+            alias_map: Default::default(),
+        },
+    );
+    assert!(res.is_err(), "expected export with raw secret to fail");
+    assert!(
+        !out_dir.exists(),
+        "out_dir MUST NOT exist after failed atomic export: {}",
+        out_dir.display()
+    );
+
+    // Ensure no sibling .staging-* residue remains
+    let staging_leftovers: Vec<_> = fs::read_dir(&tmp)
+        .expect("read tmp")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.contains(".staging-"))
+        .collect();
+    assert!(
+        staging_leftovers.is_empty(),
+        "staging dir leftovers found: {staging_leftovers:?}"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

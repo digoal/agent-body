@@ -122,34 +122,46 @@ fn is_write_tool(tool_name: &str) -> bool {
     )
 }
 
+const MAX_DECISION_REASON_BYTES: usize = 179;
+
 fn build_cmd_decision(fp: &str, preview: &str, count: u32, threshold: u32) -> LoopBreakerDecision {
-    let preview = preview.trim();
+    let preview = truncate_utf8_bytes(preview.trim(), 40);
+    let reason = truncate_utf8_bytes(
+        &format!(
+            "{LOOP_BREAKER_PREFIX} `{preview}` 连败 {count}/{threshold}，停止重复，先换策略/参数。"
+        ),
+        MAX_DECISION_REASON_BYTES,
+    );
     LoopBreakerDecision {
         decision: "ask".to_string(),
         kind: LoopBreakerKind::CommandFailureLoop,
         count,
         threshold,
         fingerprint: fp.to_string(),
-        reason: format!(
-            "{LOOP_BREAKER_PREFIX} 命令 `{preview}` 已连续失败 {count} 次（阈值 {threshold}），疑似陷入重试死循环；请先分析根因、更换方案或人工确认继续。"
-        ),
+        reason,
     }
 }
 
 fn build_file_decision(norm_path: &str, count: u32, threshold: u32, osc_label: Option<&str>) -> LoopBreakerDecision {
+    let path_short = truncate_utf8_bytes(norm_path.trim(), 48);
     let detail = match osc_label {
-        Some(pair) => format!("在 {pair} 之间往返震荡（{count} 次无通过验证）"),
-        None => format!("短窗内已连续编辑 {count} 次且未通过验证"),
+        Some(pair) => {
+            let pair_short = truncate_utf8_bytes(pair.trim(), 48);
+            format!("往返震荡 {pair_short} ({count}/{threshold})")
+        }
+        None => format!("重复编辑 ({count}/{threshold})"),
     };
+    let reason = truncate_utf8_bytes(
+        &format!("{LOOP_BREAKER_PREFIX} `{path_short}` {detail}，停止重复，切换策略或先验证。"),
+        MAX_DECISION_REASON_BYTES,
+    );
     LoopBreakerDecision {
         decision: "ask".to_string(),
         kind: LoopBreakerKind::FileEditOscillation,
         count,
         threshold,
         fingerprint: sha256_hex(norm_path).chars().take(16).collect(),
-        reason: format!(
-            "{LOOP_BREAKER_PREFIX} 文件 `{norm_path}` {detail}（阈值 {threshold}）；请先跑测试/检查定位问题或人工确认继续。"
-        ),
+        reason,
     }
 }
 
@@ -412,5 +424,19 @@ mod tests {
             record_file_edit(&cfg, &lb, "s7", "src/lib.rs").is_some(),
             "4th edit to src/lib.rs must still trip loop breaker"
         );
+    }
+
+    #[test]
+    fn decision_reasons_stay_under_180_bytes() {
+        let long_cmd = "cargo test --workspace --all-targets --nocapture ".repeat(6);
+        let cmd_d = build_cmd_decision("fp1234", &long_cmd, 3, 3);
+        assert!(cmd_d.reason.len() < 180, "cmd reason too long: {} B", cmd_d.reason.len());
+        assert!(cmd_d.reason.starts_with(LOOP_BREAKER_PREFIX));
+
+        let long_path = format!("src/{}/very_long_file_name.rs", "nested_dir/".repeat(12));
+        let file_d = build_file_decision(&long_path, 4, 4, Some("`a.rs` ↔ `b.rs`"));
+        assert!(file_d.reason.len() < 180, "file reason too long: {} B", file_d.reason.len());
+        assert!(file_d.reason.starts_with(LOOP_BREAKER_PREFIX));
+        assert!(file_d.reason.contains("往返震荡"));
     }
 }

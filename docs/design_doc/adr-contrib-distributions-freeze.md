@@ -49,6 +49,6 @@
 在 R6-2 / T4 裁决之后，主干按明确生产消费者新增了 **2 个活跃工作区扩展**：
 
 - `contrib/mem_seekdb`（OceanBase SeekDB 双时态混合检索适配）
-- `contrib/workforce_hr_adapter`（RFC 35 企业 HR / OKR 只读适配器）
+- `contrib/workforce_hr_adapter`（RFC 35 企业 HR / OKR 只读适配器的 **SDK 参考模板与离线 fixture**；其中的 `im_cards.rs` 同样仅提供离线卡片模板与签名验真示例，核心契约零绑定且不含在线 SaaS 连接器）
 
 截至当前 `main` 基线，`contrib/` 共计 **13 个扩展**（**4 个活跃工作区成员**：`mem_pg_tx`、`mem_seekdb`、`graph_relate`、`workforce_hr_adapter`；**9 个 Maintenance-Only 冻结扩展**），以及 **3 款冻结精简发行版**（`distributions/`）。

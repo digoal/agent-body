@@ -16,6 +16,7 @@ pub mod feature_scorecard;
 pub mod feature_scorecard_rules;
 pub mod feature_scorecard_wave4;
 pub mod feature_scorecard_wave5;
+pub mod feature_scorecard_wave6;
 pub mod gene_pack_scorecard;
 pub mod issue_flywheel;
 pub mod probes;

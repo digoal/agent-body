@@ -1068,9 +1068,17 @@
               </div>
               <div id="body-gov-evidence-summary" class="muted-text" style="margin-top:4px;font-size:12px;">聚合展示功能记分卡、工作收据、幂等去重、Saga 事务、变更冻结窗口与跨 Agent 委托契约。</div>
               <div class="two-col-grid mt-8" style="gap:10px;">
-                <div class="card" style="padding:10px;">
-                  <div class="item-top"><strong>📊 功能记分卡</strong><span id="body-scorecard-badge" class="badge">0</span></div>
-                  <div id="body-scorecard-box" class="mt-8"><div class="empty">加载中...</div></div>
+                <div class="card" style="padding:10px;grid-column:1 / -1;">
+                  <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+                    <strong>📊 功能记分卡 (26 项全量)</strong>
+                    <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
+                      <span id="body-scorecard-rate" class="badge">激活率 -</span>
+                      <span id="body-scorecard-badge" class="badge">0</span>
+                    </div>
+                  </div>
+                  <div id="body-scorecard-summary" class="muted-text" style="font-size:11px;margin-top:4px;"></div>
+                  <div id="body-scorecard-filters" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;"></div>
+                  <div id="body-scorecard-box" class="mt-8" style="max-height:360px;overflow-y:auto;"><div class="empty">加载中...</div></div>
                 </div>
                 <div class="card" style="padding:10px;">
                   <div class="item-top"><strong>🧾 工作收据 (Receipts)</strong><span id="body-receipts-badge" class="badge">0</span></div>

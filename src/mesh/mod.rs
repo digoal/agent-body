@@ -11,6 +11,7 @@
 pub mod auth;
 pub mod dialogue;
 pub mod federation;
+pub mod ha;
 pub mod http_leases;
 pub mod protocol;
 pub mod security;

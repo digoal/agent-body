@@ -97,7 +97,7 @@
 | **3. 反虚胖 / 诚实度量文化** | 普遍只展示最佳跑分，很少公开“什么场景不该用我” | `FEATURE_CATALOG` 6 态裁决（敢标 `Vaporware` / `Harmful`）；公开披露 `Track 1 +1.11%` 与 `Track 3 uncached -19.29%` 差距 | 赢得架构师与一线工程师的最高稀缺品——**工程信任** |
 | **4. 递弱代偿与极简可组合性** | 动辄做“大一统平台”，试图重写编排、沙箱、密钥库、OLTP | 明确划出 5 条“不替代”边界，通过 `secret_ref` / `Gateway` / `FDW` 借势既有基础设施 | 嵌入企业存量 IT 栈的阻力最低，上线周期从月级降到天级 |
 | **5. FDE × HR 组织语言落地力** | 只说开发者黑话（Embedding / Chunker / Node），难与业务和老板对齐 | **RFC 31 岗位包**（一键入职 + `--alias-map` 去敏导出）× **RFC 32 数字员工 DEID / OKR / KPI / 周报** | 同时打动一线工程师、FDE 交付团队与企业管理层 |
-| **6. O(1) 一等公民纪律与自进化** | 功能膨胀后文档/CLI/MCP/测试快速漂移，`>1000L` 大泥球横行 | `16` 类一等公民交叉审计、`make quality-gate` 7/7 门禁、`0` 个 `>1000L` 文件、`0` `unwrap`/`expect`、`1574` 项测试 | 长期高速演进不烂尾，新贡献者与 AI Agent 协作接手成本极低 |
+| **6. O(1) 一等公民纪律与自进化** | 功能膨胀后文档/CLI/MCP/测试快速漂移，`>1000L` 大泥球横行 | `16` 类一等公民交叉审计、`make quality-gate` 7/7 门禁、`0` 个 `>1000L` 文件、`0` `unwrap`/`expect`、`1604` 项测试 | 长期高速演进不烂尾，新贡献者与 AI Agent 协作接手成本极低 |
 | **7. Apache-2.0 与渐进隐私主权** | 部分强竞品采用 AGPL-3.0 带来企业合规顾虑，或默认上传云端 | **Apache-2.0** 零传染；默认纯本地 SQLite 零上传，随需求渐进升级到 PG `FORCE RLS` / SIEM | 轻松过政企、金融、制造等高合规行业的法务与安全关 |
 
 其中有四条软优势，特别值得拿出来深挖一下：
@@ -119,15 +119,18 @@
 
 我们在 [05-strategic-moat-and-vendor-incentives.md](../idea_doc/05-strategic-moat-and-vendor-incentives.md) 里把能力按商业激励切成三象限：单端自动 Compact 属于**象限 A**（固定订阅厂商有极强动力内化，我们借势不内卷）；跨厂商热切换、第三方防浪费审计与离线脱敏属于**象限 B**（损害卖 Token 厂商利益，天然需要中立第三方）；跨进程并发锁、宿主机漂移感知与环外 Fail-Closed 门禁属于**象限 C**（单一概率模型存在物理硬限）。
 
-更难得的是把这种诚实写进了代码：**`FEATURE_CATALOG`（24 项特征记分卡）** 会用零额外 Token 自动把没证据、没收益的功能判成 `InsufficientData` 或 `Vaporware`；`SovereignLedger` 会如实区分 `os_pretool_hook`、`enforced_via_shim` 和 `soft_rules_only`，绝不把提示词规约吹成内核硬拦截；连 `Track 1` 冷启动一次性问答 `+1.11%` 略亏一点，也清清楚楚写在 README 首页提醒大家别装错了场景。短期看似乎少吹了点牛，长期看，这种克制恰恰是赢得架构师深度信任的最快路径。
+更难得的是把这种诚实写进了代码：**`FEATURE_CATALOG`（26 项特征记分卡）** 会用零额外 Token 自动把没证据、没收益的功能判成 `InsufficientData` 或 `Vaporware`，并映射为 4 态可执行动作 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）与激活率指标；`SovereignLedger` 会如实区分 `os_pretool_hook`、`enforced_via_shim` 和 `soft_rules_only`，绝不把提示词规约吹成内核硬拦截；连 `Track 1` 冷启动一次性问答 `+1.11%` 略亏一点，也清清楚楚写在 README 首页提醒大家别装错了场景。短期看似乎少吹了点牛，长期看，这种克制恰恰是赢得架构师深度信任的最快路径。
 
 ### 软优势三：同时听懂“工程师语言”和“企业管理语言”
 
-开源基础设施常死在最后一公里：工程师觉得很酷，但交付团队（FDE）不知道怎么按客户行业快速复制，老板不知道怎么把 Agent 纳入组织绩效。`agent-body` 通过 RFC 31（FDE 岗位包控制面：角色定义、手册/Schema/API 入库、缺口飞轮、脱敏复用）和 RFC 32（数字员工 DEID 唯一身份、日报/周报、OKR/KPI、舰队看板与 HITL 提案），把**底层技术原语翻译成了企业听得懂的“入职、上岗、交接、考核、追责”**。
+开源基础设施常死在最后一公里：工程师觉得很酷，但交付团队（FDE）不知道怎么按客户行业快速复制，老板不知道怎么把 Agent 纳入组织绩效。`agent-body` 通过 RFC 27/31–37 把**底层技术原语翻译成了企业业务流程与数字员工的完整闭环**：
+- **入职与考评（RFC 27 / 31 / 33）**：零编译基因包与 FDE 岗位包、`pass^k` / `process_rubric` 考卷、影子实习转正与可撤销自治租约；
+- **上岗与交接（RFC 37）**：脱敏 A2A-Lite 能力名片（`body emp card`）、带 `fencing_token` 互斥与回执自动验签的班次交接（`shift-dispatch` / `shift-complete`），以及零额外 Token 的热路径反射激活总线（`reflex_bus`，串行校验租约、冻结窗、时序策略、角色包红线与幂等守卫）；
+- **考核与组织对接（RFC 32 / 34 / 35 / 36）**：DEID 唯一身份、目标导向 OKR 信心指数、360° 证据锚定考评与校准、`contrib/workforce_hr_adapter` 企业 HR/IM 适配器，以及零 Token 硬摩擦 Issue 飞轮。
 
 ### 软优势四：把“工程自律”做成自动化门禁
 
-很多项目写着写着就失控了。`agent-body` 把 16 类一等公民（源码、CLI、MCP、Web、测试、规格书、手册、Release、长文、SVG、演说等）纳入 `make evolution-check` 和 `make citizen-audit` 的机器校验，叠加 `0` 个 `>1000L` 生产文件、`0` 处 `unwrap`/`expect`、Playwright 真实 Chromium 视觉验真以及 **1574 项工作区自动化测试基线**。对开源贡献者和重度使用 AI 协作迭代的团队来说，这意味着**改得动、敢升级、不烂尾**。
+很多项目写着写着就失控了。`agent-body` 把 16 类一等公民（源码、CLI、MCP、Web、测试、规格书、手册、Release、长文、SVG、演说等）纳入 `make evolution-check` 和 `make citizen-audit` 的机器校验，叠加 `0` 个 `>1000L` 生产文件、`0` 处 `unwrap`/`expect`、Playwright 真实 Chromium 视觉验真以及 **1604 项工作区自动化测试基线**。对开源贡献者和重度使用 AI 协作迭代的团队来说，这意味着**改得动、敢升级、不烂尾**。
 
 ---
 
@@ -170,7 +173,7 @@
   - [热门开源竞品横向对标与 Benchmark 规格书](../design_doc/12-competitor-benchmark-spec.md)
   - [68 组配对真机 A/B 实测汇总 (`v1.2.0-ga-summary.md`)](../eval/v1.2.0-ga-summary.md) · [`agy` `core` 跨会话 A/B 实测](../eval/agy-core-ab-2026-12-25.md) · [`Track 3 uncached` 差距公开复盘](../eval/track3-uncached-gap-analysis.md)
   - [8 篇全栈扩展功能最佳实践与 32 张 SVG 图解](../best_practices/README.md)（覆盖 SeekDB / PG 18 `FORCE RLS` / Relate 图谱 / 轨 B FDW 沙盒 / 零信任 Hook 链 / IndexAM & RRF / 探针可观测与精简发行版 / 零编译基因包与 FDE 岗位包）
-  - [RFC 27 基因包](../design_doc/27-reality-action-algebra-and-gene-packs-spec.md) · [RFC 30 企业执行治理](../design_doc/30-digital-employee-wave5-enterprise-execution-spec.md) · [RFC 31 FDE 岗位包控制面](../design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md) · [RFC 32 数字员工 DEID 与绩效运维](../design_doc/32-digital-employee-identity-and-performance-ops-spec.md)
+  - [RFC 27 基因包](../design_doc/27-reality-action-algebra-and-gene-packs-spec.md) · [RFC 30 企业执行治理](../design_doc/30-digital-employee-wave5-enterprise-execution-spec.md) · [RFC 31 FDE 岗位包控制面](../design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md) · [RFC 32 数字员工 DEID 与绩效运维](../design_doc/32-digital-employee-identity-and-performance-ops-spec.md) · [RFC 37 Wave 6 热路径反射与班次交接](../design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md)
 - **外部开源项目官方仓库（用于核验主语言、定位与开源协议）**：
   - Mem0: [`https://github.com/mem0ai/mem0`](https://github.com/mem0ai/mem0)（Python / TS · Apache-2.0）
   - Letta: [`https://github.com/letta-ai/letta`](https://github.com/letta-ai/letta)（Python / TS · Apache-2.0）

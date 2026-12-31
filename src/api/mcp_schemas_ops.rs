@@ -619,6 +619,8 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("evict_threshold", serde_json::json!({ "type": "number", "default": 0.35, "description": "memory_govern 淘汰/归档品质阈值" })),
             ("decay_days", serde_json::json!({ "type": "number", "default": 30, "description": "memory_govern 冷置衰减触发天数" })),
             ("max_evict", serde_json::json!({ "type": "integer", "default": 20, "description": "memory_govern 单次最大归档/淘汰条数上限" })),
+            ("employee_id", serde_json::json!({ "type": "string", "description": "数字员工 DEID 或 UID（emp_card/shift_dispatch/shift_complete）" })),
+            ("shift_id", serde_json::json!({ "type": "string", "description": "数字员工值班班次 ID（可选引用）" })),
         ] {
             props.entry(k.to_string()).or_insert(v);
         }

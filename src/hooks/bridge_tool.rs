@@ -80,80 +80,46 @@ fn is_shell_tool(lower: &str) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn check_mutating_reflex_decision(
+    cfg: &Config,
+    storage: &Storage,
+    payload: &Value,
+    sid: &str,
+    lower: &str,
+    args: &Value,
+    cwd: Option<&str>,
+    client: &str,
+) -> Option<Value> {
+    use crate::hooks::reflex_bus::{check_mutating_reflex_for_bridge, ReflexDecision};
+    match check_mutating_reflex_for_bridge(cfg, storage, sid, lower, args, cwd, client) {
+        ReflexDecision::Allow => None,
+        ReflexDecision::Warn(msg) => { append_rx_cache(payload, &msg); None }
+        ReflexDecision::Block { reason, .. } => Some(decision_deny(reason)),
+    }
+}
+
 fn check_budget_guard(cfg: &Config, _payload: &Value, sid: &str) -> Option<Value> {
-    let bg_cfg = cfg.runtime.budget_guard_config();
-    let d = crate::hooks::budget_guard::check_budget(cfg, &bg_cfg, sid);
+    let d = crate::hooks::budget_guard::check_budget(cfg, &cfg.runtime.budget_guard_config(), sid);
     match d.level {
         crate::hooks::budget_guard::BudgetLevel::Ask => d.message.map(decision_ask),
-        // Warn 统一由 PostToolUse 按节流节奏写入 rx_cache，避免 PRE+POST 双重刷屏
-        crate::hooks::budget_guard::BudgetLevel::Warn
-        | crate::hooks::budget_guard::BudgetLevel::Ok => None,
+        _ => None, // Warn 统一由 PostToolUse 节流写入 rx_cache
     }
 }
 
-fn record_guardrails_post_success(
-    cfg: &Config,
-    payload: &Value,
-    sid: &str,
-    mapped_lower: &str,
-    args: &Value,
-) {
-    let lb_cfg = cfg.runtime.loop_breaker_config();
-    let vg_mode = cfg.runtime.verify_gate_mode_parsed();
-    if is_write_tool(mapped_lower) {
-        let fpath = extract_tool_file_path(args);
-        if !fpath.is_empty() {
-            if let Some(d) = crate::hooks::loop_breaker::record_file_edit(cfg, &lb_cfg, sid, fpath)
-            {
-                append_rx_cache(payload, &d.reason);
-            }
-            crate::hooks::verify_gate::record_code_edit(cfg, vg_mode, sid, fpath);
-        }
-    } else if is_shell_tool(mapped_lower) {
-        let cmd = extract_cmd_line(args);
-        if !cmd.trim().is_empty() {
-            let is_v = crate::hooks::verify_gate::is_verification_command(cmd);
-            crate::hooks::loop_breaker::record_command_outcome(cfg, &lb_cfg, sid, cmd, true, is_v);
-            crate::hooks::verify_gate::record_command_result(cfg, vg_mode, sid, cmd, true);
-        }
-    }
-    let bg_cfg = cfg.runtime.budget_guard_config();
-    let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, true);
-    if bd.level == crate::hooks::budget_guard::BudgetLevel::Warn && bd.should_notify {
-        if let Some(ref msg) = bd.message {
-            append_rx_cache(payload, msg);
-        }
-    }
+fn record_guardrails_post_success(cfg: &Config, payload: &Value, sid: &str, mapped_lower: &str, args: &Value) {
+    let hints = crate::hooks::reflex_bus::collect_guardrails_post_success_hints(
+        cfg, sid, mapped_lower, extract_tool_file_path(args), extract_cmd_line(args),
+        is_write_tool(mapped_lower), is_shell_tool(mapped_lower),
+    );
+    for msg in hints { append_rx_cache(payload, &msg); }
 }
 
-fn record_guardrails_post_failure(
-    cfg: &Config,
-    payload: &Value,
-    sid: &str,
-    mapped_lower: &str,
-    args: &Value,
-    err_text: &str,
-) {
-    crate::hooks::session_taint::record_failed_output_taint(cfg, sid, mapped_lower, err_text);
-    if is_shell_tool(mapped_lower) {
-        let cmd = extract_cmd_line(args);
-        if !cmd.trim().is_empty() {
-            let lb_cfg = cfg.runtime.loop_breaker_config();
-            let is_v = crate::hooks::verify_gate::is_verification_command(cmd);
-            if let Some(d) = crate::hooks::loop_breaker::record_command_outcome(
-                cfg, &lb_cfg, sid, cmd, false, is_v,
-            ) {
-                append_rx_cache(payload, &d.reason);
-            }
-        }
-    }
-    let bg_cfg = cfg.runtime.budget_guard_config();
-    let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, false);
-    if bd.level == crate::hooks::budget_guard::BudgetLevel::Warn && bd.should_notify {
-        if let Some(ref msg) = bd.message {
-            append_rx_cache(payload, msg);
-        }
-    }
+fn record_guardrails_post_failure(cfg: &Config, payload: &Value, sid: &str, mapped_lower: &str, args: &Value, err_text: &str) {
+    let hints = crate::hooks::reflex_bus::collect_guardrails_post_failure_hints(
+        cfg, sid, mapped_lower, extract_cmd_line(args), is_shell_tool(mapped_lower), err_text,
+    );
+    for msg in hints { append_rx_cache(payload, &msg); }
 }
 
 fn deny_non_object_args() -> Value {
@@ -467,6 +433,10 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             ) {
                 return Some(decision_ask(esc.reason));
             }
+            // Reflex Bus：若启用了冻结窗口/时序策略/数字员工绑定/角色包红线，交由带 storage 的慢路径校验
+            if crate::hooks::reflex_bus::has_active_mutating_policy(cfg, cwd) {
+                return None;
+            }
             let lb_cfg = cfg.runtime.loop_breaker_config();
             if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
                 cfg,
@@ -723,6 +693,11 @@ pub(super) fn handle_pre_tool_with_storage(
         ) {
             return decision_ask(esc.reason);
         }
+        if let Some(d) = check_mutating_reflex_decision(
+            cfg, storage, payload, eff_session, &lower, &args, cwd, caller_agent.unwrap_or("hook"),
+        ) {
+            return d;
+        }
         let lb_cfg = cfg.runtime.loop_breaker_config();
         if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
             cfg,
@@ -763,6 +738,11 @@ pub(super) fn handle_pre_tool_with_storage(
             cmd,
         ) {
             return decision_ask(esc.reason);
+        }
+        if let Some(d) = check_mutating_reflex_decision(
+            cfg, storage, payload, eff_session, &lower, &args, cwd, caller_agent.unwrap_or("hook"),
+        ) {
+            return d;
         }
         let lb_cfg = cfg.runtime.loop_breaker_config();
         if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
@@ -948,6 +928,12 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
                 tname,
                 mode_str,
                 &rx,
+            );
+            crate::hooks::prescription::mark_prescription_pending(
+                cfg,
+                conv_id,
+                &rx.failure_kind,
+                &mapped_lower,
             );
         } else {
             let engine = AgentHookEngine::new(storage.clone());

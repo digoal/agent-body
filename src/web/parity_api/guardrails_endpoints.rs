@@ -63,7 +63,7 @@ pub fn handle_body_tasks(storage: Arc<dyn StorageProvider>) -> HttpResponse {
     }
 }
 
-/// GET /api/v1/body/feature-scorecard?window=7d&history=10 —— 只读返回 14 项反纸上谈兵特征记分卡与慢漂移
+/// GET /api/v1/body/feature-scorecard?window=7d&history=10 —— 只读返回 26 项反纸上谈兵特征记分卡与慢漂移
 pub fn handle_body_feature_scorecard(
     req: &HttpRequest,
     storage: Arc<dyn StorageProvider>,
@@ -75,10 +75,21 @@ pub fn handle_body_feature_scorecard(
         .clamp(1, 100);
     let st = Storage::new(storage);
     let report = ProductEvolutionEngine::evaluate(&st, &window, history);
+    let verdict_counts = FeatureVerdictCounts::from_scorecards(&report.feature_scorecards);
+    let total_features = report.feature_scorecards.len();
+    let active_features = total_features.saturating_sub(verdict_counts.uninstrumented);
+    let activation_rate = if total_features == 0 {
+        0.0
+    } else {
+        active_features as f64 / total_features as f64
+    };
     WebResponse::success(json!({
         "window": report.window,
         "generated_at": report.generated_at,
-        "verdict_counts": FeatureVerdictCounts::from_scorecards(&report.feature_scorecards),
+        "total_features": total_features,
+        "active_features": active_features,
+        "activation_rate": activation_rate,
+        "verdict_counts": verdict_counts,
         "feature_scorecards": report.feature_scorecards,
         "failure_taxonomy_summary": report.failure_taxonomy_summary,
         "slow_drift_alerts": report.slow_drift_alerts,

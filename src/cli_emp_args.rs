@@ -430,4 +430,53 @@ pub(crate) enum EmpCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "生成数字员工 A2A-Lite agent_card.v1 能力名片（严格脱敏）")]
+    Card {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "派发数字员工值班任务（校验租约 + 申请 task_claim fencing_token）")]
+    ShiftDispatch {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "任务 ID")]
+        task_id: String,
+        #[arg(long, help = "关联工单号")]
+        ticket: Option<String>,
+        #[arg(long, default_value = "", help = "任务摘要")]
+        summary: String,
+        #[arg(long, help = "claim TTL（秒）")]
+        ttl_secs: Option<u64>,
+        #[arg(long, help = "可选委托下游 agent/DEID")]
+        delegate_to: Option<String>,
+        #[arg(long = "allow-tool", help = "委托允许的工具（可重复）")]
+        allowed_tools: Vec<String>,
+        #[arg(long = "allow-path", help = "委托允许的路径（可重复）")]
+        allowed_paths: Vec<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "完成数字员工值班任务（校验 fencing_token + 生成并验签 work_receipt）")]
+    ShiftComplete {
+        #[arg(help = "DEID / UID / 工牌 / 历史别名")]
+        id: String,
+        #[arg(long, help = "任务 ID")]
+        task_id: String,
+        #[arg(long, help = "派发时返回的 fencing_token")]
+        fencing_token: u64,
+        #[arg(long, help = "关联会话 ID")]
+        session_id: Option<String>,
+        #[arg(long, help = "关联工单号")]
+        ticket: Option<String>,
+        #[arg(long = "file", help = "修改的文件路径（可重复）")]
+        files: Vec<String>,
+        #[arg(long, help = "可选关联委托契约 ID")]
+        contract_id: Option<String>,
+        #[arg(long, default_value = "", help = "完工摘要")]
+        summary: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }

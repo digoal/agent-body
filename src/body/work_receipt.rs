@@ -638,6 +638,92 @@ pub fn list_work_receipts(storage: &Storage, limit: usize) -> Vec<WorkOrderRecei
     receipts
 }
 
+/// 自动校验最近一条工单回执（SessionStart 静默验真）。
+/// - 无回执或验真通过：返回 `None`（0 token）；
+/// - 检测到篡改/断链：返回 `< 80 B` 简洁告警，并记录 `shift_handover_chain` 遥测。
+pub fn auto_verify_latest_receipt_for_workspace(
+    storage: &Storage,
+    workspace_hint: Option<&str>,
+) -> Option<String> {
+    let latest = list_work_receipts(storage, 1).into_iter().next()?;
+    let ws = workspace_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default");
+    let verification = match verify_work_receipt(storage, &latest.receipt_id) {
+        Ok(v) => v,
+        Err(_) => {
+            let ev = HookTelemetryEvent {
+                kind: "shift_handover_chain".to_string(),
+                brain_client: "session_start".to_string(),
+                tool_name: "work_receipt".to_string(),
+                action_kind: "receipt_tamper".to_string(),
+                raw_bytes: 0,
+                out_bytes: 0,
+                saved_bytes: 0,
+                est_tokens_saved: 0,
+                exit_code: None,
+                outcome: "warn".to_string(),
+                detail: truncate_utf8_bytes(
+                    &format!("ws={ws};receipt={};reason=verify_err", latest.receipt_id),
+                    MAX_DETAIL_BYTES,
+                ),
+            };
+            record_hook_telemetry_with_storage_best_effort(storage, &ev);
+            return Some(truncate_utf8_bytes("[receipt tamper] verify error", 79));
+        }
+    };
+    if verification.valid {
+        let ev = HookTelemetryEvent {
+            kind: "shift_handover_chain".to_string(),
+            brain_client: "session_start".to_string(),
+            tool_name: "work_receipt".to_string(),
+            action_kind: "receipt_auto_verify".to_string(),
+            raw_bytes: 0,
+            out_bytes: 0,
+            saved_bytes: 0,
+            est_tokens_saved: 0,
+            exit_code: None,
+            outcome: "ok".to_string(),
+            detail: truncate_utf8_bytes(
+                &format!("ws={ws};receipt={};valid=true", latest.receipt_id),
+                MAX_DETAIL_BYTES,
+            ),
+        };
+        record_hook_telemetry_with_storage_best_effort(storage, &ev);
+        return None;
+    }
+    let warn = truncate_utf8_bytes(
+        &format!(
+            "[receipt tamper] {} {}",
+            truncate_utf8_bytes(&latest.receipt_id, 24),
+            truncate_utf8_bytes(&verification.reason, 28)
+        ),
+        79,
+    );
+    let ev = HookTelemetryEvent {
+        kind: "shift_handover_chain".to_string(),
+        brain_client: "session_start".to_string(),
+        tool_name: "work_receipt".to_string(),
+        action_kind: "receipt_tamper".to_string(),
+        raw_bytes: 0,
+        out_bytes: warn.len() as u64,
+        saved_bytes: 0,
+        est_tokens_saved: 0,
+        exit_code: None,
+        outcome: "warn".to_string(),
+        detail: truncate_utf8_bytes(
+            &format!(
+                "ws={ws};receipt={};reason={}",
+                latest.receipt_id, verification.reason
+            ),
+            MAX_DETAIL_BYTES,
+        ),
+    };
+    record_hook_telemetry_with_storage_best_effort(storage, &ev);
+    Some(warn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

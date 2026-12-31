@@ -122,7 +122,13 @@ def extract_manifest() -> dict:
     feature_catalog_count = 0
     if feature_catalog_path.exists():
         fc_txt = feature_catalog_path.read_text(encoding="utf-8")
-        feature_catalog_count = len(re.findall(r"\bFeatureContract\s*\{", fc_txt))
+        m_cat = re.search(
+            r"pub\s+const\s+FEATURE_CATALOG\s*:\s*&\[FeatureKpiContract\]\s*=\s*&\[(.*?)\];",
+            fc_txt,
+            flags=re.DOTALL,
+        )
+        cat_txt = m_cat.group(1) if m_cat else fc_txt
+        feature_catalog_count = len(re.findall(r"\bFeatureKpiContract\s*\{", cat_txt))
 
     dev_body_state_actions: list[str] = []
     if mcp_schemas_path.exists():

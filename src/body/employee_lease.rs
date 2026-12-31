@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::benchmark::provenance::sha256_hex;
 use crate::body::employee_identity::{
-    emit_employee_telemetry, list_employees, require_employee, transition_employee_lifecycle,
-    DigitalEmployeeProfile, EmployeeLifecycle,
+    emit_employee_telemetry, find_promoted_role_pack_sha, list_employees, require_employee,
+    transition_employee_lifecycle, DigitalEmployeeProfile, EmployeeLifecycle,
 };
 use crate::body::employee_okr_kpi::RiskItem;
 use crate::hooks::prescription::truncate_utf8_bytes;
@@ -375,6 +375,17 @@ pub fn grant_autonomy_lease(
         bail!("数字员工 {} 已下线 (retired)，禁止签发自治租约", profile.deid);
     }
     let tier = normalize_lease_tier(&input.tier)?;
+    if tier != "L0_OBSERVE" {
+        if let Some(role) = profile.current_role.as_ref() {
+            if find_promoted_role_pack_sha(storage, &role.role_id)?.is_none() {
+                bail!(
+                    "岗位包 '{}' 尚未通过 role promote 上岗验收，禁止签发 {} 租约（仅允许 L0_OBSERVE）",
+                    role.role_id,
+                    tier
+                );
+            }
+        }
+    }
     if tier == "L1_AUTONOMIC"
         && matches!(
             profile.lifecycle,

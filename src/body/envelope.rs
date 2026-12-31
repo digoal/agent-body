@@ -325,6 +325,8 @@ impl AutonomyEnvelope {
                 | "emp_shadow_graduate"
                 | "emp_lease_grant"
                 | "emp_lease_revoke"
+                | "emp_shift_dispatch"
+                | "emp_shift_complete"
                 | "emp_review_open"
                 | "emp_review_self"
                 | "emp_review_peer"

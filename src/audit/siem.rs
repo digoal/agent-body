@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use anyhow::{bail, Result};
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use agent_body_sdk::{ActionEnvelope, AuditEnvelope, CallerIdentity, EventQueryFilter, KernelEventRecord};
 
@@ -159,4 +162,193 @@ pub fn check(
         }
     }
     Ok((actual.len(), None))
+}
+
+fn otlp_attr(key: &str, value: &str) -> Value {
+    json!({
+        "key": key,
+        "value": { "stringValue": value }
+    })
+}
+
+fn rfc3339_to_unix_nanos(ts: &str) -> String {
+    DateTime::parse_from_rfc3339(ts)
+        .ok()
+        .and_then(|dt| dt.timestamp_nanos_opt())
+        .map(|ns| ns.max(0).to_string())
+        .unwrap_or_else(|| "0".to_string())
+}
+
+fn outcome_to_severity(outcome: &str) -> &'static str {
+    let lower = outcome.to_ascii_lowercase();
+    if lower.contains("fail")
+        || lower.contains("error")
+        || lower.contains("deny")
+        || lower.contains("denied")
+        || lower.contains("block")
+    {
+        "ERROR"
+    } else if lower.contains("warn") || lower.contains("partial") || lower.contains("retry") {
+        "WARN"
+    } else {
+        "INFO"
+    }
+}
+
+/// 将 `siem_outbox` 流中的规范审计记录导出为 JSONL 或 OpenTelemetry Logs JSON。
+pub fn export_outbox_records(
+    provider: &dyn StorageProvider,
+    format: &str,
+    limit: usize,
+) -> Result<String> {
+    let normalized = format.trim().to_ascii_lowercase();
+    let mut records = load(provider)?;
+    if limit > 0 && records.len() > limit {
+        records.truncate(limit);
+    }
+    match normalized.as_str() {
+        "jsonl" => {
+            let mut lines = Vec::with_capacity(records.len());
+            for payload in &records {
+                lines.push(serialized(payload)?);
+            }
+            Ok(lines.join("\n"))
+        }
+        "otlp_json" | "otlp-json" => {
+            let mut log_records = Vec::with_capacity(records.len());
+            for payload in &records {
+                let rec = &payload.audit_record;
+                let body_json = serialized(payload)?;
+                log_records.push(json!({
+                    "timeUnixNano": rfc3339_to_unix_nanos(&rec.created_at),
+                    "severityText": outcome_to_severity(&rec.outcome),
+                    "body": { "stringValue": body_json },
+                    "traceId": rec.trace_id,
+                    "attributes": [
+                        otlp_attr("event.id", &rec.event_id),
+                        otlp_attr("agent_body.domain", &rec.domain),
+                        otlp_attr("agent_body.category", &rec.category),
+                        otlp_attr("agent_body.action", &rec.action),
+                        otlp_attr("agent_body.outcome", &rec.outcome),
+                        otlp_attr("agent_body.actor_id", &rec.actor_id),
+                        otlp_attr("agent_body.target_id", &rec.target_id),
+                        otlp_attr("agent_body.evidence_sha256", &rec.evidence_sha256)
+                    ]
+                }));
+            }
+            let otlp_payload = json!({
+                "resourceLogs": [{
+                    "resource": {
+                        "attributes": [
+                            otlp_attr("service.name", "agent-body")
+                        ]
+                    },
+                    "scopeLogs": [{
+                        "scope": { "name": "agent-body.audit.siem" },
+                        "logRecords": log_records
+                    }]
+                }]
+            });
+            Ok(serde_json::to_string(&otlp_payload)?)
+        }
+        _ => bail!(
+            "不支持的 SIEM 导出格式: {}（可选: jsonl, otlp-json）",
+            format
+        ),
+    }
+}
+
+/// 严格校验 SIEM webhook URL，防止控制字符/CRLF 注入与非法主机/端口。
+pub fn validate_webhook_url(url: &str) -> Result<()> {
+    if url.is_empty() {
+        bail!("SIEM webhook URL 不能为空");
+    }
+    if url.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        bail!("SIEM webhook URL 包含非法控制字符或 CRLF");
+    }
+    let rest = if let Some(stripped) = url.strip_prefix("http://") {
+        stripped
+    } else if let Some(stripped) = url.strip_prefix("https://") {
+        stripped
+    } else {
+        bail!("SIEM webhook URL 仅支持 http:// 或 https:// 协议: {}", url);
+    };
+    let authority_end = rest
+        .find(['/', '?', '#'])
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() {
+        bail!("SIEM webhook URL 缺少主机名: {}", url);
+    }
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority);
+    if host_port.is_empty() {
+        bail!("SIEM webhook URL 主机名无效: {}", url);
+    }
+    let (host, port_opt) = if let Some(after_open) = host_port.strip_prefix('[') {
+        let Some((ipv6_host, tail)) = after_open.split_once(']') else {
+            bail!("SIEM webhook URL IPv6 主机名未闭合: {}", url);
+        };
+        if let Some(port_str) = tail.strip_prefix(':') {
+            (ipv6_host, Some(port_str))
+        } else if tail.is_empty() {
+            (ipv6_host, None)
+        } else {
+            bail!("SIEM webhook URL IPv6 端口语法无效: {}", url);
+        }
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        (h, Some(p))
+    } else {
+        (host_port, None)
+    };
+    if host.trim().is_empty() {
+        bail!("SIEM webhook URL 主机名不能为空: {}", url);
+    }
+    if let Some(port_str) = port_opt {
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| anyhow::anyhow!("SIEM webhook URL 端口无效: {}", port_str))?;
+        if port == 0 {
+            bail!("SIEM webhook URL 端口不能为 0");
+        }
+    }
+    Ok(())
+}
+
+/// 将导出的 SIEM 载荷通过 HTTP/HTTPS POST 推送至目标 webhook。
+pub fn push_webhook(
+    url: &str,
+    content_type: &str,
+    body: &str,
+    timeout_secs: u64,
+) -> Result<u16> {
+    validate_webhook_url(url)?;
+    if content_type.is_empty() || content_type.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        bail!("SIEM webhook Content-Type 非法");
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .build()
+        .map_err(|e| anyhow::anyhow!("初始化 SIEM HTTP 客户端失败: {}", e))?;
+    let resp = client
+        .post(url)
+        .header("Content-Type", content_type)
+        .body(body.to_owned())
+        .send()
+        .map_err(|e| anyhow::anyhow!("推送 SIEM webhook 失败 ({}): {}", url, e))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let snippet = resp
+            .text()
+            .map(|t| t.chars().take(200).collect::<String>())
+            .unwrap_or_default();
+        bail!(
+            "SIEM webhook 返回非 2xx 状态码: HTTP {} ({})",
+            status,
+            snippet
+        );
+    }
+    Ok(status)
 }

@@ -219,6 +219,43 @@ port = 8765
 # 设置环境变量 AGENT_BODY_LOG_FORMAT=json 可切换守护进程与 Web 关键事件为单行 JSONL 日志
 # auth_token = "agent-body-admin-secret"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# 6.1 外部 OIDC / SSO 身份认证与 RBAC/SoD 绑定 (RFC 38 Wave 1)
+# ─────────────────────────────────────────────────────────────────────────────
+[web.oidc]
+enabled = false
+issuer = ""
+audience = ""
+jwks_uri = ""
+hs256_secret_env = ""
+introspection_endpoint = ""
+userinfo_endpoint = ""
+client_id = ""
+client_secret_env = ""
+role_claim = "groups"
+admin_groups = []
+approver_groups = []
+operator_groups = []
+cache_ttl_secs = 60
+clock_skew_secs = 30
+allow_static_token_fallback = true
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6.2 IM 双向审批网关（飞书 / 钉钉 / Slack，RFC 38 Wave 2）
+# ─────────────────────────────────────────────────────────────────────────────
+[web.im_gateway]
+enabled = false
+feishu_webhook_url = ""
+feishu_secret_env = ""
+dingtalk_webhook_url = ""
+dingtalk_secret_env = ""
+slack_webhook_url = ""
+slack_signing_secret_env = ""
+callback_base_url = ""
+max_skew_secs = 300
+dispatch_timeout_ms = 5000
+approver_allowlist = []
+
 # ==============================================================================
 # 7. HOOK 事件总线与外部扩展规则 (Hooks Engine - Phase 14)
 # ==============================================================================
@@ -315,6 +352,23 @@ transfer_allowed_roots = []
 # "node-gpu-02" = "peer-specific-secret"
 # [mesh.peer_scopes]
 # "node-gpu-02" = ["read:facts", "write:locks", "exchange:dialogue", "transfer:artifact"]
+
+# 多节点 HA 控制面租约配置 (RFC 38 Wave 3)
+[mesh.ha]
+# 是否启用多节点 HA 租约选举（默认 false，单机 Standalone 模式）
+enabled = false
+# 集群标识（同一集群的节点必须一致）
+cluster_id = "default"
+# Leader 租约 TTL（秒）
+lease_ttl_secs = 10
+# 心跳续租 / 选主间隔（秒）
+heartbeat_interval_secs = 2
+# 备节点写请求策略: "forward" (透明转发至 Leader) | "reject" (返回 503)
+standby_write_policy = "forward"
+# 原子文件 CAS 共享租约路径（为空时回退至 Storage coordination_locks 租约表）
+shared_lease_file = ""
+# 本节点对外通告地址（供 Follower 转发写请求，如 "http://127.0.0.1:8765"）
+advertise_url = ""
 
 # ==============================================================================
 # 11. 资产语义元数据 Ollama 自动标注配置 (Phase 23 - ISSUE #8)

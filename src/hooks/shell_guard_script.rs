@@ -266,6 +266,8 @@ fn analyze_python_code(
         out,
         seen_targets,
     );
+    flag_inline_os_exec(code, &["os.system", "os.popen", "os.exec", "subprocess.", "pty.spawn", "socket.connect", "/dev/tcp/", "/dev/udp/"], out);
+    if code.contains("socket") && code.contains(".connect(") { flag_inline_os_exec(".connect(", &[".connect("], out); }
 }
 
 fn handle_path_method(
@@ -389,6 +391,7 @@ fn analyze_perl_code(
             }
         }
     }
+    flag_inline_os_exec(code, &["system(", "system ", "exec(", "exec ", "qx{", "qx/", "`", "/dev/tcp/", "/dev/udp/"], out);
 }
 
 fn analyze_ruby_code(
@@ -420,6 +423,16 @@ fn analyze_ruby_code(
         }
     }
     scan_nested_shell_calls(code, &[("system", false)], &str_vars, cwd, depth, out, seen_targets);
+    flag_inline_os_exec(code, &["system(", "system ", "exec(", "exec ", "qx{", "qx/", "`", "/dev/tcp/", "/dev/udp/"], out);
+}
+
+fn flag_inline_os_exec(code: &str, patterns: &[&str], out: &mut ShellAnalysis) {
+    if patterns.iter().any(|p| code.contains(p)) {
+        out.has_opaque_write = true;
+        if out.destructive_reason.is_none() {
+            out.destructive_reason = Some("内联解释器脚本调用 OS/Shell/Socket 执行原语，请改用独立脚本或人工审批");
+        }
+    }
 }
 
 fn analyze_awk_program(

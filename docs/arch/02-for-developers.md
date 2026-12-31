@@ -72,7 +72,7 @@ graph TD
 | `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | `McpConfigScanner`, `SkillCatalogScanner`, `ExternalContactsManager`, `ContextBudgetRouter` |
 | `src/hooks/` | HOOK 事件总线、自动同步、客户端生成（含 `token_optimizer.py`/`.ripgreprc`）、PreToolUse Token Guard 与碰壁秒级自愈 | `EventBus`, `AutoSyncEngine`, `ClientHookGenerator`, `TokenGuardEngine`, `OptimisticFailureDiagnoser` |
 | `src/session/` | 会话生命周期自动绑定与安全归档 | `SessionManager`, `SessionLifecycleManager` |
-| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 10 视图 / 14 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
+| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 12 视图 / 16 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
 | `src/preflight/` | 运行时依赖预检与降级保护 | `PreflightChecker`, `PreflightReport`, `CheckItem` |
 | `src/brief/` | 自适应情境上下文组装器与 AOPCC 乐观租约 | `BriefAssembler`, `BriefQuality`, `OptimisticLeaseEngine` |
 | `src/changes/` | 宿主变更历史与开工回溯摘要 | `ChangesEngine` |
@@ -103,10 +103,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 1. 快速语法与类型检查 (耗时约 2~4 秒)
 cargo check
 
-# 2. 运行全工作区 1114 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
+# 2. 运行全工作区 1604 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
 RUST_TEST_THREADS=1 cargo test --workspace
 
-# 2b. 单独校验微内核防腐边界、Playwright WebUI 10 视图 / 14 大工作台 + 老库迁移 E2E 与精简发行版（Maintenance-Only 冻结参考构建）
+# 2b. 单独校验微内核防腐边界、Playwright WebUI 12 视图 / 16 大工作台 + 老库迁移 E2E 与精简发行版（Maintenance-Only 冻结参考构建）
 make arch-check && make verify-webui && make check-extensions
 cargo build --locked --release --manifest-path distributions/kernel-minimal/Cargo.toml
 cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml
@@ -262,13 +262,14 @@ pub fn check_custom_feature() -> CheckItem {
 
 ## 五、活体治理新增 Schema 与三端对等布局
 
-在不新增顶层 MCP 工具数（维持 **43** 个）的前提下，活体治理九大特色、认识论实证更新与 `v1.3.0` 记忆血缘/品质治理通过 `body_state` **77 个 action**（`core=7` / `dev=56` / `ops=77` / `full=77`）、`src/web/parity_api/*` 模块化路由（含 `memory_governance_endpoints.rs` + `09_memory_governance.js`）与 SQLite 33 表增量演进完成落地：
+当前基线维持 **47** 个顶层 MCP 工具（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`），`body_state` Thin Facade 共 **95 个 action**（`core=7` / `dev=72` / `ops=95` / `full=95`，已按 RFC 28 拆分为 4 个高内聚领域工具并保留兼容转发），配合 `src/web/parity_api/*` 模块化路由与 SQLite 33 表增量演进完成落地：
 
 - **SQLite Schema 增量（当前 33 表，含下列 3 张活体治理增量表）**：
   - `asset_segments` 与全文虚拟表 `asset_segments_fts`：内容级切片与多模态语义元数据（支持纯 Rust `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` + 可选 Ollama L2）；
   - `agent_artifacts`：多 Agent 沉淀资产（`skill`/`mcp`/`script`/`verify_env`）统一注册表与 4D 碰撞防重状态；
   - `memories` 增量列：`demote_count`、`demote_reason`、`demoted_at`（通过 `schema_reconcile.rs` 对历史库无损补齐）。
 - **Web REST 模块化路由 (`src/web/parity_api/`)**：通过 `try_route_prefixed` 按域拆分为 `memory_endpoints.rs`（`demote`/`restore`/`conflicts`/`override`）、`fact_manual_endpoints.rs`（`facts/manual/asset`、`assets/segments`、`facts/nodes`、`facts/edges`）、`skill_vault_endpoints.rs`（`audit`/`vault/park`/`vault/restore`/`wake`/`unstage`）、`artifact_endpoints.rs`（`artifacts`/`collisions`/`check-create`/`promote`）、`session_resource_endpoints.rs`（`sessions/:id/{resources,reclaim}`）与 `anti_entropy_endpoints.rs`（直连 `Storage` 执行 6D 巡检与修复）。
-- **MCP `body_state` 77 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。
+- **MCP `body_state` 95 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。
+- **周边扩展与离线模板边界**：`contrib/workforce_hr_adapter` 与 `im_cards.rs` 作为企业 HR/IM 接入的 **SDK 参考模板与离线 fixture**（核心契约零绑定，不包含真实外部 SaaS 凭据或在线连接器）。
 - **`v1.3.0` M0–M4 新增核心模块与 CLI 瘦身**：`src/cli_subcommands/`（`ops.rs`/`data.rs`）与 `src/cli_handlers/`（`core.rs`/`ops.rs`）模块化拆分；M0 `src/storage/sqlite_provider/cold_export.rs` + `kernel/body-kernel/src/fault_injection.rs`；M1 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`；M2 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`；M3 `kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` + `kernel/body-kernel/src/conformance.rs`；M4 `src/coordination/{vqueue,task_claim}.rs` + `src/mesh/federation.rs` + `kernel/body-protocol/src/federation.rs` + `src/storage/state_branch.rs`。
 - **`v1.4.0` RFC 24 脑体神经总线新增模块**：B1 `src/hooks/bus/{mod,pipeline,types}.rs` + `src/hooks/connectors/{mod,native,native_render}.rs` + `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；B2 `src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`（`agent-body mcp --gateway`，`--gateway-profile minimal|full`；`minimal` 别名映射到 `core` 10 工具前置档位并将上游标为 `defer_loading`）；B3 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`（`agent-body shim install|status|uninstall` 与 `SovereignLedger` 3 级执行力分层）。

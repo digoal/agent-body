@@ -268,6 +268,47 @@ pub fn record_budget_converged(cfg: &Config, session_id: &str, reason: &str) -> 
     true
 }
 
+/// 当会话预算纪元曾触发 `Warn`/`Ask` 且正常收敛/收尾时，幂等发射一次零 Token `converged` 遥测并清理告警标记。
+pub fn record_session_convergence_if_warned(cfg: &Config, sid: &str) {
+    if sid.trim().is_empty() {
+        return;
+    }
+    let now = Utc::now().timestamp();
+    let Some(mut state) = load_state(cfg, sid, now) else {
+        return;
+    };
+    let had_alert = state.had_alert_in_epoch
+        || state.warned_tool_calls
+        || state.warned_failures
+        || state.last_warned_call > 0
+        || state.last_asked_call > 0
+        || state.ask_emits > 0;
+    if !had_alert {
+        return;
+    }
+    let detail = format!(
+        "sid={} calls={} reason=session_converged",
+        short_sid(sid),
+        state.tool_calls
+    );
+    state.had_alert_in_epoch = false;
+    state.warned_tool_calls = false;
+    state.warned_failures = false;
+    state.last_warned_call = 0;
+    state.last_asked_call = 0;
+    state.ask_emits = 0;
+    state.updated_at_epoch = now;
+    save_state(cfg, &state);
+    record_feature_event_best_effort(
+        "budget_guard",
+        &current_client_label(),
+        "budget_guard",
+        "budget_converged",
+        "converged",
+        &detail,
+    );
+}
+
 /// 清理指定会话的预算状态文件（若本纪元曾触发预警/熔断，则先行记录收敛遥测）。
 pub fn reset_budget_state(cfg: &Config, session_id: &str) -> bool {
     record_budget_converged(cfg, session_id, "reset");
@@ -379,5 +420,25 @@ mod tests {
         assert!(st.had_alert_in_epoch);
         assert!(reset_budget_state(&cfg, "b-cap-epoch-123456"));
         assert!(inspect_budget_state(&cfg, "b-cap-epoch-123456").is_none());
+    }
+
+    #[test]
+    fn record_session_convergence_if_warned_is_idempotent() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: true, max_tool_calls: 10, max_consecutive_failures: 8 };
+        for _ in 0..8 {
+            record_tool_outcome(&cfg, &bg, "b-conv-1", "read_file", true);
+        }
+        let before = inspect_budget_state(&cfg, "b-conv-1").expect("state before");
+        assert!(before.had_alert_in_epoch);
+        record_session_convergence_if_warned(&cfg, "b-conv-1");
+        let after = inspect_budget_state(&cfg, "b-conv-1").expect("state after");
+        assert!(!after.had_alert_in_epoch);
+        assert!(!after.warned_tool_calls);
+        assert_eq!(after.last_warned_call, 0);
+        assert_eq!(after.ask_emits, 0);
+        // Second call is a safe no-op
+        record_session_convergence_if_warned(&cfg, "b-conv-1");
     }
 }
