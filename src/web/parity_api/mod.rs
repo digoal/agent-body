@@ -47,6 +47,7 @@ pub mod fact_manual_endpoints;
 pub mod gov_body_endpoints;
 pub mod gov_body_perf_evolution_endpoints;
 pub mod guardrails_endpoints;
+pub mod issue_flywheel_endpoints;
 pub mod memory_endpoints;
 pub mod memory_governance_endpoints;
 pub mod memory_override_endpoints;
@@ -68,6 +69,7 @@ pub use fact_manual_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use gov_body_perf_evolution_endpoints::*;
 pub use guardrails_endpoints::*;
+pub use issue_flywheel_endpoints::*;
 pub use memory_endpoints::*;
 pub use memory_governance_endpoints::*;
 pub use memory_override_endpoints::*;
@@ -115,6 +117,9 @@ pub fn try_route_prefixed(
     }
     if path == "/api/v1/body/fde-plugins" || path.starts_with("/api/v1/body/fde-plugins/") {
         return try_route_fde_plugins(req, storage, auth_token);
+    }
+    if path.starts_with("/api/v1/body/issues/") {
+        return try_route_body_issues(req, storage, auth_token);
     }
     if path == "/api/v1/body/employees" || path.starts_with("/api/v1/body/employees/") {
         return try_route_body_employees(req, storage, auth_token);

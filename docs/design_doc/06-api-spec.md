@@ -684,6 +684,10 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | GET/POST | `/api/v1/body/employees/:id/self-retro` | RFC 40 拉取自省证据包 / 提交证据锚定自省（`emp_self_retro` / `emp_retro_commit`） |
 | GET/POST | `/api/v1/body/employees/:id/pip` | RFC 40 查看 PIP 达标验真 / 发起 PIP 计划 |
 | POST | `/api/v1/body/employees/:id/pip/close` | RFC 40 结案 PIP 计划 |
+| GET | `/api/v1/body/issues/candidates` | RFC 41 0-Token 扫描 8 类硬摩擦候选与 `self_observability` |
+| GET | `/api/v1/body/issues/draft` | RFC 41 单题脱敏 Issue 草案与 `<= 2 KiB` 隔离润色包（`llm_bundle=true`） |
+| POST | `/api/v1/body/issues/mark` | RFC 41 写入指纹冷却/静默/重置状态账本（`issue_flywheel_state`） |
+| POST | `/api/v1/body/issues/submit` | RFC 41 二次隐私 fail-closed 验毒 + `gh` 去重提单器（默认 `confirm=false` dry-run） |
 
 ### REST 错误格式
 

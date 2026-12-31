@@ -10,7 +10,9 @@
 //! - `emp_hr_funnel`    -> `build_hr_funnel_report`
 //! - `role_list`        -> `list_roles_projection`
 //! - `role_recall`      -> `recall_for_role`
-//! - `issue_candidates` -> `ProductEvolutionEngine::evaluate` (`recommended_action != "KEEP"`)
+//! - `issue_candidates` -> `IssueFlywheelEngine::collect_candidates` + `ProductEvolutionEngine::evaluate` (`action_counts` 兼容)
+//! - `issue_draft`      -> `IssueFlywheelEngine::build_draft` (含 `<=2KiB` 隔离润色包)
+//! - `issue_mark`       -> `record_issue_mark` (`kernel_event_log/issue_flywheel_state`)
 
 use std::collections::BTreeMap;
 
@@ -29,6 +31,10 @@ use crate::body::employee_shift::{
 use crate::config::Config;
 use crate::ecosystem::role_pack_ops::recall_for_role;
 use crate::ecosystem::role_pack_studio::list_roles_projection;
+use crate::feedback::issue_flywheel::{
+    record_issue_mark, IssueCandidatesOptions, IssueDraftOptions, IssueFlywheelEngine,
+    IssueLedgerEntry, IssueMarkStatus, PrivacyTier, DEFAULT_GITHUB_REPO, DEFAULT_ISSUE_COOLDOWN_DAYS,
+};
 use crate::feedback::product_evolution::ProductEvolutionEngine;
 use crate::storage::Storage;
 
@@ -61,6 +67,8 @@ pub(super) fn dispatch_workforce_action(
         "role_list" => handle_role_list(storage),
         "role_recall" => handle_role_recall(storage, args),
         "issue_candidates" => handle_issue_candidates(storage, args),
+        "issue_draft" => handle_issue_draft(storage, args),
+        "issue_mark" => handle_issue_mark(storage, args),
         _ => return None,
     };
     Some(res)
@@ -244,11 +252,34 @@ fn handle_role_recall(storage: &Storage, args: &Value) -> Result<String> {
 }
 
 fn handle_issue_candidates(storage: &Storage, args: &Value) -> Result<String> {
-    let window = arg_str_trimmed(args, "window").unwrap_or("7d");
-    let limit = arg_usize(args, "limit", 20).clamp(1, 200);
+    let window = arg_str_trimmed(args, "window").unwrap_or("14d");
+    let limit = arg_usize(args, "limit", 50).clamp(1, 200);
     let history = arg_usize(args, "history", 10).clamp(1, 100);
-    let report = ProductEvolutionEngine::evaluate(storage, window, history);
+    let min_count = arg_usize(args, "min_count", 1).max(1);
+    let tier = arg_str_trimmed(args, "tier")
+        .and_then(PrivacyTier::parse_str)
+        .unwrap_or(PrivacyTier::L1);
+    let category_filter = arg_str_trimmed(args, "category").map(str::to_string);
+    let repo = arg_str_trimmed(args, "repo")
+        .unwrap_or(DEFAULT_GITHUB_REPO)
+        .to_string();
+    let include_reported = arg_bool(args, "include_reported", false);
 
+    let cfg = Config::load_effective_or_default();
+    let flywheel = IssueFlywheelEngine::collect_candidates(
+        storage,
+        &cfg,
+        &IssueCandidatesOptions {
+            window: window.to_string(),
+            min_count,
+            tier,
+            category_filter,
+            repo,
+            include_reported,
+        },
+    )?;
+
+    let report = ProductEvolutionEngine::evaluate(storage, window, history);
     let mut action_counts: BTreeMap<String, usize> = BTreeMap::new();
     for item in &report.adoption.items {
         *action_counts
@@ -256,29 +287,84 @@ fn handle_issue_candidates(storage: &Storage, args: &Value) -> Result<String> {
             .or_insert(0) += 1;
     }
 
-    let candidates: Vec<_> = report
-        .adoption
-        .items
-        .iter()
-        .filter(|it| !it.recommended_action.eq_ignore_ascii_case("KEEP"))
-        .take(limit)
-        .cloned()
-        .collect();
-
-    let total_non_keep = report
-        .adoption
-        .items
-        .iter()
-        .filter(|it| !it.recommended_action.eq_ignore_ascii_case("KEEP"))
-        .count();
+    let total_candidates = flywheel.candidates.len();
+    let candidates: Vec<_> = flywheel.candidates.into_iter().take(limit).collect();
 
     pretty_json(&json!({
-        "window": report.window,
-        "generated_at": report.generated_at,
+        "schema_version": flywheel.schema_version,
+        "flywheel_version": flywheel.flywheel_version,
+        "window": flywheel.window,
+        "generated_at": flywheel.generated_at,
+        "min_count": flywheel.min_count,
+        "privacy_tier": flywheel.privacy_tier,
+        "zero_token_guarantee": flywheel.zero_token_guarantee,
+        "privacy_audit": flywheel.privacy_audit,
+        "suppressed_below_threshold": flywheel.suppressed_below_threshold,
+        "suppressed_cooldown_or_muted": flywheel.suppressed_cooldown_or_muted,
+        "self_observability": flywheel.self_observability,
         "action_counts": action_counts,
-        "total_candidates": total_non_keep,
+        "total_candidates": total_candidates,
         "candidates": candidates,
         "signals_count": report.signals.len(),
         "signals": report.signals.iter().take(limit).collect::<Vec<_>>(),
     }))
+}
+
+fn handle_issue_draft(storage: &Storage, args: &Value) -> Result<String> {
+    let window = arg_str_trimmed(args, "window").unwrap_or("14d").to_string();
+    let min_count = arg_usize(args, "min_count", 1).max(1);
+    let fingerprint = arg_str_any_trimmed(args, &["fingerprint", "target"]).map(str::to_string);
+    let repo = arg_str_trimmed(args, "repo")
+        .unwrap_or(DEFAULT_GITHUB_REPO)
+        .to_string();
+    let include_llm_bundle = arg_bool(args, "llm_bundle", true);
+    let include_reported = arg_bool(args, "include_reported", true);
+    let cfg = Config::load_effective_or_default();
+    let draft = IssueFlywheelEngine::build_draft(
+        storage,
+        &cfg,
+        &IssueDraftOptions {
+            window,
+            min_count,
+            fingerprint,
+            repo,
+            out_path: None,
+            include_llm_bundle,
+            include_reported,
+        },
+    )?;
+    pretty_json(&draft)
+}
+
+fn handle_issue_mark(storage: &Storage, args: &Value) -> Result<String> {
+    let Some(fingerprint) = arg_str_any_trimmed(args, &["fingerprint", "target"]) else {
+        bail!("action=issue_mark 缺少必填参数 fingerprint（或 target）");
+    };
+    let Some(raw_status) = arg_str_any_trimmed(args, &["decision", "status"]) else {
+        bail!("action=issue_mark 缺少必填参数 decision/status（reported | commented_plus_one | muted | reset）");
+    };
+    let status = IssueMarkStatus::parse_str(raw_status).ok_or_else(|| {
+        anyhow::anyhow!(
+            "非法状态 '{}': 仅支持 reported | commented_plus_one | muted | reset",
+            raw_status
+        )
+    })?;
+    let note = arg_str_any_trimmed(args, &["note", "reason", "content"]).unwrap_or("");
+    let issue_number = args.get("issue_number").and_then(|v| v.as_u64());
+    let issue_url = arg_str_trimmed(args, "issue_url").map(str::to_string);
+    let cooldown_days = args
+        .get("cooldown_days")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(DEFAULT_ISSUE_COOLDOWN_DAYS);
+    let entry = IssueLedgerEntry::new(
+        fingerprint,
+        status,
+        env!("CARGO_PKG_VERSION"),
+        issue_number,
+        issue_url,
+        note,
+        cooldown_days,
+    );
+    let saved = record_issue_mark(storage, entry)?;
+    pretty_json(&saved)
 }

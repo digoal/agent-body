@@ -6,7 +6,7 @@
 //! - 0 日常 LLM Token（采集、骨架化、跨机指纹归并、单题草案生成 100% 确定性）；
 //! - 外发前强制执行白名单脱敏 + `SecretRedactor` + 路径/私有 IP/邮箱/URL 掩码 + fail-closed 复检。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::runtime_ab::ShadowAbEngine;
 use crate::config::{home_dir, Config};
-use crate::feedback::feature_scorecard::FeatureVerdict;
+use crate::feedback::feature_scorecard::{EvolutionAction, FeatureVerdict};
 use crate::feedback::product_evolution::ProductEvolutionEngine;
 use crate::feedback::FeedbackEngine;
 use crate::hooks::telemetry_sink::{
@@ -26,7 +26,16 @@ use crate::storage::models::{AuditEventRecord, AuditQueryFilter};
 use crate::storage::Storage;
 
 pub const ISSUE_CANDIDATES_SCHEMA_VERSION: &str = "agent-body.issue-candidates.v1";
+pub const ISSUE_FLYWHEEL_VERSION: &str = "2.0";
 pub const DEFAULT_GITHUB_REPO: &str = "digoal/agent-body";
+
+fn default_report_state() -> String {
+    "new".to_string()
+}
+
+fn default_flywheel_version() -> String {
+    ISSUE_FLYWHEEL_VERSION.to_string()
+}
 const MAX_EVIDENCE_PER_CANDIDATE: usize = 3;
 const MAX_AUDIT_SCAN: usize = 5000;
 const MAX_TELEMETRY_SCAN: usize = 3000;
@@ -129,6 +138,12 @@ pub struct IssueCandidate {
     pub normalized_key: String,
     pub title_hint: String,
     pub occurrences: usize,
+    #[serde(default)]
+    pub denominator_calls: usize,
+    #[serde(default)]
+    pub friction_rate_bps: u32,
+    #[serde(default = "default_report_state")]
+    pub report_state: String,
     pub first_seen: String,
     pub last_seen: String,
     pub env_matrix: EnvironmentMatrix,
@@ -146,6 +161,7 @@ pub struct IssueCandidatesOptions {
     pub tier: PrivacyTier,
     pub category_filter: Option<String>,
     pub repo: String,
+    pub include_reported: bool,
 }
 
 impl Default for IssueCandidatesOptions {
@@ -156,14 +172,31 @@ impl Default for IssueCandidatesOptions {
             tier: PrivacyTier::L1,
             category_filter: None,
             repo: DEFAULT_GITHUB_REPO.to_string(),
+            include_reported: false,
         }
     }
+}
+
+/// 飞轮反“纸上谈兵”自观测摘要
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IssueFlywheelSelfObservability {
+    pub zero_token_guarantee: bool,
+    pub total_events_scanned: usize,
+    pub suppressed_cooldown_or_muted: usize,
+    pub outbound_privacy_blocks_total: u64,
+    pub post_upgrade_decayed_count: usize,
+    pub post_upgrade_prior_reported: usize,
+    pub post_upgrade_decay_rate: f64,
+    pub category_counts: BTreeMap<String, usize>,
+    pub candidates_with_replay_hint: usize,
 }
 
 /// 候选扫描报告
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IssueCandidatesReport {
     pub schema_version: String,
+    #[serde(default = "default_flywheel_version")]
+    pub flywheel_version: String,
     pub generated_at: String,
     pub window: String,
     pub min_count: usize,
@@ -172,6 +205,10 @@ pub struct IssueCandidatesReport {
     pub privacy_audit: IssuePrivacyAudit,
     pub candidates: Vec<IssueCandidate>,
     pub suppressed_below_threshold: usize,
+    #[serde(default)]
+    pub suppressed_cooldown_or_muted: usize,
+    #[serde(default)]
+    pub self_observability: IssueFlywheelSelfObservability,
 }
 
 /// 单题 Issue 草案选项
@@ -182,6 +219,8 @@ pub struct IssueDraftOptions {
     pub fingerprint: Option<String>,
     pub repo: String,
     pub out_path: Option<PathBuf>,
+    pub include_llm_bundle: bool,
+    pub include_reported: bool,
 }
 
 impl Default for IssueDraftOptions {
@@ -192,6 +231,8 @@ impl Default for IssueDraftOptions {
             fingerprint: None,
             repo: DEFAULT_GITHUB_REPO.to_string(),
             out_path: None,
+            include_llm_bundle: false,
+            include_reported: true,
         }
     }
 }
@@ -208,10 +249,31 @@ pub struct IssueDraftResult {
     pub gh_create_command: String,
     pub written_path: Option<String>,
     pub privacy_audit: IssuePrivacyAudit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_enrichment_bundle: Option<LlmEnrichmentBundle>,
 }
 
 mod privacy;
+pub mod signals_v2;
+pub mod state_ledger;
+pub mod submitter;
+
 pub use privacy::*;
+pub use signals_v2::{
+    collect_fde_gap_category_counts, collect_self_retro_regressed_categories,
+    crate_module_hints_for_component, matches_category_filter, parse_issue_friction_kind,
+    ComponentDenominators, CANONICAL_ISSUE_CATEGORIES,
+};
+pub use state_ledger::{
+    classify_candidate_report_state, compute_post_upgrade_decay, load_latest_issue_states,
+    parse_semver_tuple, record_issue_mark, DEFAULT_ISSUE_COOLDOWN_DAYS,
+    ISSUE_FLYWHEEL_STATE_STREAM, IssueLedgerEntry, IssueMarkStatus,
+};
+pub use submitter::{
+    lookup_existing_gh_issues, submit_or_preview_issue, validate_outbound_markdown,
+    GhIssueMatch, IssueSubmitOptions, IssueSubmitResult, LlmEnrichmentBundle,
+    OutboundValidationReport, LLM_ENRICHMENT_BUNDLE_SCHEMA_VERSION, MAX_LLM_BUNDLE_BYTES,
+};
 
 fn parse_window_since_iso(window: &str) -> String {
     let w = window.trim().to_ascii_lowercase();
@@ -238,9 +300,12 @@ fn labels_for_category(category: &str, severity: &str) -> Vec<String> {
     match category {
         "self_fault" => labels.push("bug".to_string()),
         "guard_fp" => labels.push("guard-calibration".to_string()),
+        "prescription_miss" => labels.push("prescription".to_string()),
         "waste_signal" => labels.push("efficiency".to_string()),
-        "dx_friction" => labels.push("dx".to_string()),
+        "dx_contract_ambiguity" | "dx_friction" => labels.push("dx".to_string()),
         "perf_regression" => labels.push("performance".to_string()),
+        "feature_harmful_or_dead" => labels.push("deprecation".to_string()),
+        "retro_recurring_friction" => labels.push("retrospective".to_string()),
         _ => labels.push("enhancement".to_string()),
     }
     labels.push(format!("priority:{}", severity.to_ascii_lowercase()));
@@ -384,7 +449,7 @@ impl IssueFlywheelEngine {
             {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
-                    "dx_friction", "P2", comp, &format!("dx:{comp}"),
+                    "dx_contract_ambiguity", "P2", comp, &format!("dx:{comp}"),
                     &format!("CLI/MCP 参数或契约摩擦: {comp}"),
                     &ev.created_at, client, &delta_str, None,
                 );
@@ -392,7 +457,7 @@ impl IssueFlywheelEngine {
             if cat == "hook_post_recovery" && outcome == "failed" {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
-                    "waste_signal", "P2", comp, &format!("aopcc_miss:{comp}"),
+                    "prescription_miss", "P1", comp, &format!("aopcc_miss:{comp}"),
                     &format!("AOPCC 自愈处方未转绿: {comp}"),
                     &ev.created_at, client, &delta_str,
                     Some("agent-body hooks replay-bench --path <harvest_jsonl>"),
@@ -458,14 +523,20 @@ impl IssueFlywheelEngine {
             }
         }
 
-        // 扫描 hook_telemetry 实时发射的摩擦事件
-        for st in load_recent_hook_telemetry_events(storage, None, Some(&since_iso), MAX_TELEMETRY_SCAN) {
+        // 扫描 hook_telemetry 实时发射的摩擦事件（同步计算分母基线）
+        let telemetry_events =
+            load_recent_hook_telemetry_events(storage, None, Some(&since_iso), MAX_TELEMETRY_SCAN);
+        let denoms = ComponentDenominators::from_window(&audits, &telemetry_events);
+        let total_events_scanned = audits.len() + telemetry_events.len();
+        for st in &telemetry_events {
             let ev = &st.event;
             let (cat, sev) = match ev.kind.as_str() {
                 "self_fault" => ("self_fault", "P0"),
                 "guard_fp" => ("guard_fp", "P1"),
                 "distill_reread" | "recall_waste" => ("waste_signal", "P1"),
-                "dx_friction" => ("dx_friction", "P2"),
+                "dx_friction" | "dx_contract_ambiguity" => ("dx_contract_ambiguity", "P2"),
+                "failure_taxonomy" if ev.action_kind == "other" => ("prescription_miss", "P2"),
+                "issue_friction" => parse_issue_friction_kind(&ev.detail, &ev.action_kind),
                 _ => continue,
             };
             let comp = if ev.tool_name.is_empty() { ev.action_kind.as_str() } else { ev.tool_name.as_str() };
@@ -477,9 +548,10 @@ impl IssueFlywheelEngine {
             );
         }
 
-        // 纳入 ProductEvolution 护栏 / 慢漂移 / Harmful 特性 / 能力空白
+        // 纳入 ProductEvolution 护栏 / 慢漂移 / Harmful|Vaporware|DemoteOrRetire 特性 / 能力空白
         let evo = ProductEvolutionEngine::evaluate(storage, window, 10);
-        let now_iso = Utc::now().to_rfc3339();
+        let now = Utc::now();
+        let now_iso = now.to_rfc3339();
         for g in &evo.guardrails {
             if g.tripped && (g.id.starts_with("G1") || g.id.starts_with("G2")) {
                 Self::record_signal(
@@ -502,8 +574,17 @@ impl IssueFlywheelEngine {
             if sc.verdict == FeatureVerdict::Harmful {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
-                    "perf_regression", "P0", &sc.id, &format!("harmful:{}", sc.id),
+                    "feature_harmful_or_dead", "P0", &sc.id, &format!("harmful:{}", sc.id),
                     &format!("特性记分卡判定 Harmful: {}", sc.id),
+                    &now_iso, "evolution", &sc.rationale, None,
+                );
+            } else if sc.verdict == FeatureVerdict::Vaporware
+                || sc.recommended_action == Some(EvolutionAction::DemoteOrRetire)
+            {
+                Self::record_signal(
+                    &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
+                    "feature_harmful_or_dead", "P1", &sc.id, &format!("dead_or_vapor:{}", sc.id),
+                    &format!("特性记分卡判定待淘汰/疑似空转: {}", sc.id),
                     &now_iso, "evolution", &sc.rationale, None,
                 );
             }
@@ -512,9 +593,31 @@ impl IssueFlywheelEngine {
             for _ in 0..cl.count.max(1) {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
-                    "capability_gap", "P2", &cl.action, &format!("gap:{}:{}", cl.action, cl.signature),
+                    "retro_recurring_friction", "P2", &cl.action, &format!("gap:{}:{}", cl.action, cl.signature),
                     &format!("高频缺失能力聚类: {}", cl.suggested_capability),
                     &now_iso, "evolution", &format!("action={} sig={}", cl.action, cl.signature), None,
+                );
+            }
+        }
+        // RFC 39: 仅聚合跨角色 FDE 缺口类别计数（零 query 文本、零客户 role_id）
+        for (gap_kind, gap_cnt) in collect_fde_gap_category_counts(storage, &since_iso) {
+            for _ in 0..gap_cnt {
+                Self::record_signal(
+                    &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
+                    "retro_recurring_friction", "P2", "fde_gap", &format!("fde_gap:{gap_kind}"),
+                    &format!("FDE 角色缺口重复命中: {gap_kind}"),
+                    &now_iso, "fde", &format!("kind={gap_kind}"), None,
+                );
+            }
+        }
+        // RFC 40: 仅聚合数字员工复盘未闭环/退化类别计数（零业务规则正文）
+        for (retro_cat, retro_cnt) in collect_self_retro_regressed_categories(storage, &since_iso) {
+            for _ in 0..retro_cnt {
+                Self::record_signal(
+                    &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
+                    "retro_recurring_friction", "P2", "self_retro", &format!("self_retro:{retro_cat}"),
+                    &format!("数字员工复盘重复/退化摩擦: {retro_cat}"),
+                    &now_iso, "self_retro", &format!("category={retro_cat}"), None,
                 );
             }
         }
@@ -540,19 +643,24 @@ impl IssueFlywheelEngine {
             for item in items.into_iter().filter(|i| !i.status.eq_ignore_ascii_case("closed") && !i.status.eq_ignore_ascii_case("resolved")) {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
-                    "capability_gap", "P2", "feedback", &format!("feedback:{}", item.id),
+                    "retro_recurring_friction", "P2", "feedback", &format!("feedback:{}", item.id),
                     &item.title,
                     &now_iso, "feedback", &item.summary, None,
                 );
             }
         }
 
+        let ledger_states = load_latest_issue_states(storage);
         let cat_filter = opts.category_filter.as_deref().map(|s| s.trim().to_ascii_lowercase());
         let mut candidates = Vec::new();
+        let mut active_fingerprints: BTreeSet<String> = BTreeSet::new();
+        let mut category_counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut suppressed = 0usize;
+        let mut suppressed_cooldown_or_muted = 0usize;
+        let mut candidates_with_replay_hint = 0usize;
         for (fp, b) in buckets {
             if let Some(ref f) = cat_filter {
-                if !f.is_empty() && b.category != *f {
+                if !matches_category_filter(f, &b.category) {
                     continue;
                 }
             }
@@ -561,6 +669,15 @@ impl IssueFlywheelEngine {
                 suppressed += 1;
                 continue;
             }
+            active_fingerprints.insert(fp.clone());
+            let report_state =
+                classify_candidate_report_state(ledger_states.get(&fp), version, &minor, now);
+            if !opts.include_reported && matches!(report_state, "reported_cooldown" | "muted") {
+                suppressed_cooldown_or_muted += 1;
+                continue;
+            }
+            let (denominator_calls, friction_rate_bps) =
+                denoms.denominator_for(&b.component, &b.category, b.occurrences);
             let env_matrix = EnvironmentMatrix {
                 agent_body_version: version.to_string(),
                 minor_version: minor.clone(),
@@ -574,6 +691,11 @@ impl IssueFlywheelEngine {
             let gh_dedup_command = format!(
                 "gh issue list -R {repo} --state all --search \"{fp}\" --json number,title,state,url"
             );
+            if b.replay_hint.is_some() {
+                candidates_with_replay_hint += 1;
+            }
+            *category_counts.entry(b.category.clone()).or_insert(0) += 1;
+            record_candidate_metric(&b.category, &b.severity, 1);
             candidates.push(IssueCandidate {
                 fingerprint: fp,
                 category: b.category,
@@ -582,6 +704,9 @@ impl IssueFlywheelEngine {
                 normalized_key: b.normalized_key,
                 title_hint: b.title_hint,
                 occurrences: b.occurrences,
+                denominator_calls,
+                friction_rate_bps,
+                report_state: report_state.to_string(),
                 first_seen: b.first_seen,
                 last_seen: b.last_seen,
                 env_matrix,
@@ -601,11 +726,27 @@ impl IssueFlywheelEngine {
         let report_json = serde_json::to_string(&candidates).unwrap_or_default();
         let verified_clean = verify_clean_for_outbound(&report_json, home.as_deref());
         if !verified_clean {
+            record_submission_metric("collect_candidates", "privacy_blocked");
             bail!("隐私 fail-closed 复检未通过：issue-candidates 存在疑似敏感残留，已阻断输出");
         }
 
+        let (decayed, prior_reported, decay_rate) =
+            compute_post_upgrade_decay(&ledger_states, &active_fingerprints, version);
+        let self_observability = IssueFlywheelSelfObservability {
+            zero_token_guarantee: true,
+            total_events_scanned,
+            suppressed_cooldown_or_muted,
+            outbound_privacy_blocks_total: outbound_privacy_block_count(),
+            post_upgrade_decayed_count: decayed,
+            post_upgrade_prior_reported: prior_reported,
+            post_upgrade_decay_rate: decay_rate,
+            category_counts,
+            candidates_with_replay_hint,
+        };
+
         Ok(IssueCandidatesReport {
             schema_version: ISSUE_CANDIDATES_SCHEMA_VERSION.to_string(),
+            flywheel_version: ISSUE_FLYWHEEL_VERSION.to_string(),
             generated_at: now_iso,
             window: window.to_string(),
             min_count,
@@ -614,6 +755,8 @@ impl IssueFlywheelEngine {
             privacy_audit: IssuePrivacyAudit::from_counts(counts, true),
             candidates,
             suppressed_below_threshold: suppressed,
+            suppressed_cooldown_or_muted,
+            self_observability,
         })
     }
 
@@ -638,6 +781,7 @@ impl IssueFlywheelEngine {
                 tier: PrivacyTier::L1,
                 category_filter: None,
                 repo: repo.to_string(),
+                include_reported: opts.include_reported,
             },
         )?;
         let candidate = match opts.fingerprint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -654,7 +798,12 @@ impl IssueFlywheelEngine {
                 .ok_or_else(|| anyhow::anyhow!("窗口 {} 内暂无可起草的 Issue 候选", report.window))?,
         };
 
-        let title = format!("[{}][{}] {}", candidate.severity, candidate.category, candidate.title_hint);
+        let base_title = format!("[{}][{}] {}", candidate.severity, candidate.category, candidate.title_hint);
+        let title = if candidate.report_state == "regression" {
+            format!("[Regression] {base_title}")
+        } else {
+            base_title
+        };
         let ev_lines = if candidate.skeleton_evidence.is_empty() {
             "- （L0/无额外证据行）".to_string()
         } else {
@@ -671,12 +820,15 @@ impl IssueFlywheelEngine {
             candidate.env_matrix.brain_clients.join(", ")
         };
         let issue_markdown = format!(
-            "## 概要\n\n- **指纹**: `{fp}`\n- **分类 / 严重度**: `{cat}` / `{sev}`\n- **组件**: `{comp}`\n- **频次**: `{occ}` 次（`{first}` ~ `{last}`）\n\n## 环境矩阵\n\n| 字段 | 值 |\n| --- | --- |\n| agent-body 版本 | `{ver}` (`minor={minor}`) |\n| OS / Arch | `{os} / {arch}` |\n| 存储后端 | `{storage}` |\n| MCP 档位 | `{profile}` |\n| 客户端渠道 | `{clients}` |\n\n## 脱敏证据骨架（L1 白名单）\n\n{ev}\n\n## 预期与验收\n\n- 预期：消除该类硬摩擦，不增加额外日常 Token 消耗。\n- 验证：{verify}\n\n<!-- {fp} -->\n",
+            "## 概要\n\n- **指纹**: `{fp}`\n- **分类 / 严重度**: `{cat}` / `{sev}`\n- **组件**: `{comp}`\n- **状态**: `{state}`\n- **频次 / 分母**: `{occ}` / `{denom}` 次（触发率 `{rate_pct:.2}%`，`{first}` ~ `{last}`）\n\n## 环境矩阵\n\n| 字段 | 值 |\n| --- | --- |\n| agent-body 版本 | `{ver}` (`minor={minor}`) |\n| OS / Arch | `{os} / {arch}` |\n| 存储后端 | `{storage}` |\n| MCP 档位 | `{profile}` |\n| 客户端渠道 | `{clients}` |\n\n## 脱敏证据骨架（L1 白名单）\n\n{ev}\n\n## 预期与验收\n\n- 预期：消除该类硬摩擦，不增加额外日常 Token 消耗。\n- 验证：{verify}\n\n<!-- {fp} -->\n",
             fp = candidate.fingerprint,
             cat = candidate.category,
             sev = candidate.severity,
             comp = candidate.component,
+            state = candidate.report_state,
             occ = candidate.occurrences,
+            denom = candidate.denominator_calls,
+            rate_pct = candidate.friction_rate_bps as f64 / 100.0,
             first = candidate.first_seen,
             last = candidate.last_seen,
             ver = candidate.env_matrix.agent_body_version,
@@ -705,8 +857,22 @@ impl IssueFlywheelEngine {
         if !verify_clean_for_outbound(&issue_markdown, home.as_deref())
             || !verify_clean_for_outbound(&dedup_comment_markdown, home.as_deref())
         {
+            record_submission_metric("build_draft", "privacy_blocked");
             bail!("隐私 fail-closed 复检未通过：issue-draft 存在疑似敏感残留，已阻断输出");
         }
+        let llm_enrichment_bundle = if opts.include_llm_bundle {
+            let bundle = LlmEnrichmentBundle::from_candidate(&candidate);
+            let bundle_json = serde_json::to_string(&bundle).unwrap_or_default();
+            if bundle_json.len() > MAX_LLM_BUNDLE_BYTES
+                || !verify_clean_for_outbound(&bundle_json, home.as_deref())
+            {
+                record_submission_metric("build_draft", "privacy_blocked");
+                bail!("隐私/体积 fail-closed 复检未通过：llm_enrichment_bundle 不合规，已阻断输出");
+            }
+            Some(bundle)
+        } else {
+            None
+        };
 
         let written_path = if let Some(ref out_path) = opts.out_path {
             if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -745,6 +911,7 @@ impl IssueFlywheelEngine {
             gh_create_command,
             written_path,
             privacy_audit: report.privacy_audit,
+            llm_enrichment_bundle,
         })
     }
 }
@@ -863,7 +1030,7 @@ mod tests {
         // 6. L0 隐私分级：零证据文本
         let rep_l0 = IssueFlywheelEngine::collect_candidates(&storage, &cfg, &IssueCandidatesOptions {
             window: "7d".into(), min_count: 2, tier: PrivacyTier::L0,
-            category_filter: None, repo: DEFAULT_GITHUB_REPO.into(),
+            category_filter: None, repo: DEFAULT_GITHUB_REPO.into(), include_reported: false,
         })?;
         assert!(rep_l0.zero_token_guarantee);
         assert!(rep_l0.privacy_audit.verified_clean);
@@ -871,7 +1038,7 @@ mod tests {
 
         let rep = IssueFlywheelEngine::collect_candidates(&storage, &cfg, &IssueCandidatesOptions {
             window: "7d".into(), min_count: 2, tier: PrivacyTier::L1,
-            category_filter: None, repo: DEFAULT_GITHUB_REPO.into(),
+            category_filter: None, repo: DEFAULT_GITHUB_REPO.into(), include_reported: false,
         })?;
         assert!(rep.suppressed_below_threshold >= 1);
         let cats: Vec<&str> = rep.candidates.iter().map(|c| c.category.as_str()).collect();
@@ -883,12 +1050,13 @@ mod tests {
 
         let draft = IssueFlywheelEngine::build_draft(&storage, &cfg, &IssueDraftOptions {
             window: "7d".into(), min_count: 2, fingerprint: Some(rep.candidates[0].fingerprint.clone()),
-            repo: DEFAULT_GITHUB_REPO.into(), out_path: None,
+            repo: DEFAULT_GITHUB_REPO.into(), out_path: None, include_llm_bundle: true, include_reported: true,
         })?;
         assert!(draft.issue_markdown.contains(&format!("<!-- {} -->", draft.fingerprint)));
         assert!(draft.dedup_comment_markdown.contains("+1 复现"));
         assert!(!draft.issue_markdown.contains("10.0.0.1"));
         assert!(!draft.issue_markdown.contains("alice@acme.com"));
+        assert!(draft.llm_enrichment_bundle.is_some());
 
         let err = IssueFlywheelEngine::build_draft(&storage, &cfg, &IssueDraftOptions {
             out_path: Some(PathBuf::from("/tmp/safe/../escape.md")), ..Default::default()

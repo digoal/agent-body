@@ -559,6 +559,11 @@ pub fn classify_mcp_action(
                     pick_non_empty_str(args, &["employee_id", "deid", "target"]),
                     false,
                 )),
+                "issue_mark" => Some((
+                    "issue_mark".to_string(),
+                    pick_non_empty_str(args, &["fingerprint", "target"]),
+                    false,
+                )),
                 "undo_list"
                 | "preflight_edit"
                 | "taint_status"
@@ -570,7 +575,8 @@ pub fn classify_mcp_action(
                 | "emp_hr_funnel"
                 | "role_list"
                 | "role_recall"
-                | "issue_candidates" => None,
+                | "issue_candidates"
+                | "issue_draft" => None,
                 other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args)
                     .or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args))
                     .or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args))

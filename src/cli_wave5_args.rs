@@ -109,3 +109,79 @@ pub(crate) struct ChangeWindowStatusArgs {
     #[arg(long, default_value_t = false)]
     pub json: bool,
 }
+
+#[derive(Args)]
+pub(crate) struct IssueCandidatesArgs {
+    #[arg(long, default_value = "14d")]
+    pub window: String,
+    #[arg(long, default_value_t = 3)]
+    pub min_count: usize,
+    #[arg(long, default_value = "l1", help = "外发隐私分级: l0 | l1 | l2")]
+    pub tier: String,
+    #[arg(long, help = "按分类过滤（8 类规范名或 legacy 别名 dx_friction/capability_gap）")]
+    pub category: Option<String>,
+    #[arg(long, default_value = "digoal/agent-body")]
+    pub repo: String,
+    #[arg(long, default_value_t = false, help = "包含本地冷却期/已静默候选")]
+    pub include_reported: bool,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct IssueDraftArgs {
+    #[arg(long, help = "指定指纹（如 ab-fp:1234567890ab）；省略时取最高优先级候选")]
+    pub fingerprint: Option<String>,
+    #[arg(long, default_value = "14d")]
+    pub window: String,
+    #[arg(long, default_value_t = 1)]
+    pub min_count: usize,
+    #[arg(long, default_value = "digoal/agent-body")]
+    pub repo: String,
+    #[arg(long, help = "可选落盘 Markdown 路径")]
+    pub out: Option<std::path::PathBuf>,
+    #[arg(long, default_value_t = false, help = "附带 <=2KiB 隔离式 LLM 润色输入包")]
+    pub llm_bundle: bool,
+    #[arg(long, default_value_t = false, help = "包含已提报或已静默候选")]
+    pub include_reported: bool,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct IssueMarkArgs {
+    #[arg(long, help = "目标跨机指纹（ab-fp:<12hex>）")]
+    pub fingerprint: String,
+    #[arg(long, help = "状态: reported | commented_plus_one | muted | reset")]
+    pub status: String,
+    #[arg(long, help = "关联 GitHub Issue 编号（可选）")]
+    pub issue_number: Option<u64>,
+    #[arg(long, help = "关联 GitHub Issue URL（可选，仅限 https://）")]
+    pub issue_url: Option<String>,
+    #[arg(long, default_value = "", help = "备注（写入前自动脱敏）")]
+    pub note: String,
+    #[arg(long, default_value_t = 14, help = "同版本冷却天数（1..365）")]
+    pub cooldown_days: i64,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct IssueSubmitArgs {
+    #[arg(long, help = "目标跨机指纹（ab-fp:<12hex>）")]
+    pub fingerprint: String,
+    #[arg(long, default_value = "14d")]
+    pub window: String,
+    #[arg(long, default_value = "digoal/agent-body")]
+    pub repo: String,
+    #[arg(long, help = "可选覆盖 Issue 标题")]
+    pub title: Option<String>,
+    #[arg(long, help = "可选待外发 Markdown 文件（含润色后稿件，将强制二次隐私验毒）")]
+    pub body_file: Option<std::path::PathBuf>,
+    #[arg(long, default_value_t = false, help = "显式预览模式（默认不传 --confirm 即为 dry-run）")]
+    pub dry_run: bool,
+    #[arg(long, default_value_t = false, help = "确认执行真实 gh 外发并写入本地冷却账本")]
+    pub confirm: bool,
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}

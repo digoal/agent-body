@@ -605,6 +605,19 @@ impl McpGatewayServer {
             .record_outcome_with_dry_run_support(inv, is_err && !is_schema_or_param_error, supports_dry_run);
         if is_err {
             crate::hooks::failure_taxonomy::record_classified_failure_with_storage(&self.storage, &inv.identity.client, &inv.target, Some(err_code), &err_reason);
+            let kind = if is_schema_or_param_error {
+                "dx_contract_ambiguity"
+            } else {
+                "self_fault"
+            };
+            crate::feedback::issue_flywheel::record_friction_signal_with_storage_best_effort(
+                &self.storage,
+                kind,
+                "mcp_gateway",
+                &inv.target,
+                err_stage,
+                &err_reason,
+            );
         }
         let verdict = is_err.then(|| BusVerdict::Deny {
             code: err_code.to_string(),

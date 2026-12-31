@@ -147,9 +147,11 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
-| **Agent 本体中枢** | `body_state` | 共 **99** 个 action（完整分组见下节；`core=7` / `dev=72` / `ops=99` / `full=99`） |
+| **Agent 本体中枢** | `body_state` | 共 **101** 个 action（完整分组见下节；`core=7` / `dev=74` / `ops=101` / `full=101`） |
 
-### 3.1 `body_state` 全量 99 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
+### 3.1 `body_state` 全量 101 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
+
+- **Issue 自进化飞轮 v2 (3)**：`issue_candidates`、`issue_draft`、`issue_mark`（经 `body_governance` 暴露；开放于 `dev`/`ops`/`full`）
 
 - **核心 / 稳态 / 接力 (8)**：`manifest`、`vitals`、`envelope`、`handoff_save`、`handoff_resume`、`heal`、`locks`、`peers`（`core` 档仅开放前 7 个）
 - **记忆治理 (12)**：`memory_trust_update`、`memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`

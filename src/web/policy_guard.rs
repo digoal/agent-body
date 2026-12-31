@@ -150,6 +150,22 @@ pub(crate) fn enforce_http_policy_with_policy(
                 ));
             }
         }
+        (Method::Post, "/api/v1/body/issues/mark") => {
+            actions.push(("issue_mark", pick_str(&["fingerprint", "target"])));
+        }
+        (Method::Post, "/api/v1/body/issues/submit") => {
+            let confirm = body_json
+                .as_ref()
+                .and_then(|v| v.get("confirm"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let act = if confirm {
+                "issue_submit_confirm"
+            } else {
+                "issue_submit_preview"
+            };
+            actions.push((act, pick_str(&["fingerprint", "target"])));
+        }
         (Method::Post, "/api/v1/body/heal") => {
             actions.push(("homeostasis_heal", pick_str(&["target", "path"])));
         }

@@ -104,6 +104,7 @@ gantt
   - **双向 IM 审批网关（RFC 38 Wave 2）**：基于 `contrib/workforce_hr_adapter` + `src/web/im_gateway.rs` 实现飞书 / 钉钉 / Slack 卡片投递、回调验签与幂等回执（`body approval-dispatch`、`POST /api/v1/connectors/im/dispatch`、`POST /api/v1/connectors/im/callback/{feishu|dingtalk|slack}`）；
   - **多节点 HA 控制面（RFC 38 Wave 3）**：基于原子文件 CAS + `coordination_locks` 租约与单调 `fencing_epoch` 实现主备选举、写请求转发/拒绝、主动让位与就绪探针（`mesh ha-status`、`mesh ha-step-down`、`GET /healthz`、`GET /readyz?role=leader`、`GET /api/v1/cluster/status`、`POST /api/v1/cluster/step-down`）；
   - **数字员工三视角闭环（RFC 40）**：面向 CEO（ROI 经济账、`team_goal_ref` 战略汇总、单脑集中度风险敞口）、HR（5 阶段人才漏斗、结构化 PIP 与 SoD 安全达标验真）与数字员工自己（零 Token 证据锚定自省、防幻觉校验、`body_brief` `<= 240 B` 承诺注入与下期履约核验），全栈对齐 CLI / MCP / REST / WebUI 三视角驾驶舱与 Prometheus 指标。
+  - **全栈零 Token Issue 自进化飞轮 v2（RFC 41）**：8 类硬摩擦分类与分母基线统计、CLI 参数骨架与 MCP 60s fail-then-succeed 键名差采集、本地 `issue_flywheel_state` 冷却/静默/跨版本 `[Regression]` 账本、`<= 2 KiB` 隔离式 LLM 润色包、二次 Rust 隐私 fail-closed 验毒与 `gh` 去重提单器（默认 dry-run），全栈对齐 CLI / MCP / REST / WebUI `#body-issue-flywheel-card` 与 Prometheus 计数器。
 - **诚实连接器边界（Honest Connector Boundary · Zero New Crates）**：
   - **OIDC / JWKS 签名算法**：在 **0 新增外部 Cargo 依赖** 约束下，离线 JWKS 原生验签支持 EdDSA 与 HS256；对于 RS256 / ES256 令牌，需自动回退至在线 RFC 7662 Introspection 或 UserInfo 端点完成校验；
   - **HA 租约后端验证面**：PostgreSQL / DuckDB / SQLite `coordination_locks` 适配器共享同一租约契约；仓内 E2E（`tests/cluster_ha_failover_e2e.rs`）基于 `shared_lease_file` 原子 CAS 模式完成故障切换实测；

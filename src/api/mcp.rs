@@ -32,6 +32,10 @@ pub struct JsonRpcError {
     pub data: Option<Value>,
 }
 
+type ParamFailureCache = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<String>)>>,
+>;
+
 #[derive(Clone)]
 pub struct McpServer {
     tools: McpToolRegistry,
@@ -40,6 +44,8 @@ pub struct McpServer {
     client_name: std::sync::Arc<std::sync::Mutex<String>>,
     /// 进程级 MCP 会话标识：用于同一工作区多会话并发时的协作锁隔离
     session_id: String,
+    /// RFC 41: 最近 60s 参数错误工具的键名快照（仅键名、<=64 条），用于检测 fail-then-succeed 契约歧义
+    recent_param_failures: ParamFailureCache,
 }
 
 impl McpServer {
@@ -72,6 +78,9 @@ impl McpServer {
             identity_cfg: crate::config::Config::load_effective_or_default().identity,
             client_name: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
             session_id,
+            recent_param_failures: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
         }
     }
 
@@ -235,8 +244,39 @@ impl McpServer {
                 let deprecated_action = (tool_name == "body_state"
                     && self.tools.profile() != crate::config::McpToolProfile::Core)
                     .then(|| crate::api::mcp_tools::resolve_body_state_action(&args).to_string());
+                let arg_keys =
+                    crate::feedback::issue_flywheel::extract_json_keys_skeleton(&args);
                 match self.tools.call_tool(tool_name, args) {
                     Ok(text) => {
+                        if let Ok(mut guard) = self.recent_param_failures.lock() {
+                            if let Some((failed_at, prev_keys)) = guard.remove(tool_name) {
+                                if failed_at.elapsed() <= std::time::Duration::from_secs(60) {
+                                    let added: Vec<&str> = arg_keys
+                                        .iter()
+                                        .filter(|k| !prev_keys.contains(*k))
+                                        .map(String::as_str)
+                                        .collect();
+                                    let removed: Vec<&str> = prev_keys
+                                        .iter()
+                                        .filter(|k| !arg_keys.contains(*k))
+                                        .map(String::as_str)
+                                        .collect();
+                                    let diff = format!(
+                                        "added_keys=[{}] removed_keys=[{}]",
+                                        added.join(","),
+                                        removed.join(",")
+                                    );
+                                    crate::feedback::issue_flywheel::record_friction_signal_with_storage_best_effort(
+                                        self.tools.storage(),
+                                        "dx_contract_ambiguity",
+                                        "mcp",
+                                        tool_name,
+                                        "mcp_fail_then_succeed_60s",
+                                        &diff,
+                                    );
+                                }
+                            }
+                        }
                         let mut result = serde_json::json!({
                             "content": [
                                 {
@@ -282,12 +322,34 @@ impl McpServer {
                             || lower.contains("invalid")
                             || lower.contains("unknown");
                         let (kind, action) = if is_dx {
-                            ("dx_friction", "mcp_param_error")
+                            if let Ok(mut guard) = self.recent_param_failures.lock() {
+                                let now = std::time::Instant::now();
+                                guard.retain(|_, (ts, _)| {
+                                    now.duration_since(*ts) <= std::time::Duration::from_secs(60)
+                                });
+                                if guard.len() >= 64 && !guard.contains_key(tool_name) {
+                                    if let Some(oldest_key) = guard
+                                        .iter()
+                                        .min_by_key(|(_, (ts, _))| *ts)
+                                        .map(|(k, _)| k.clone())
+                                    {
+                                        guard.remove(&oldest_key);
+                                    }
+                                }
+                                guard.insert(tool_name.to_string(), (now, arg_keys.clone()));
+                            }
+                            ("dx_contract_ambiguity", "mcp_param_error")
                         } else {
                             ("self_fault", "mcp_internal_error")
                         };
-                        crate::feedback::issue_flywheel::record_friction_signal_best_effort(
-                            kind, "mcp", tool_name, action, &msg,
+                        let keys_detail = format!("keys=[{}] {msg}", arg_keys.join(","));
+                        crate::feedback::issue_flywheel::record_friction_signal_with_storage_best_effort(
+                            self.tools.storage(),
+                            kind,
+                            "mcp",
+                            tool_name,
+                            action,
+                            &keys_detail,
                         );
                         let result = serde_json::json!({
                             "content": [

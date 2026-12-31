@@ -66,6 +66,8 @@ pub const BODY_GOVERNANCE_ACTIONS: &[&str] = &[
     "role_list",
     "role_recall",
     "issue_candidates",
+    "issue_draft",
+    "issue_mark",
     "emp_exec_summary",
     "emp_hr_funnel",
 ];

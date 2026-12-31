@@ -1,6 +1,8 @@
 //! RFC 36 隐私骨架化、跨机稳定指纹与外发 fail-closed 校验
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use super::PrivacyCounts;
 
@@ -8,8 +10,75 @@ use crate::benchmark::provenance::sha256_hex;
 use crate::config::home_dir;
 use crate::feedback::evolution_collector::mask_sensitive_paths;
 use crate::hooks::prescription::truncate_utf8_bytes;
-use crate::hooks::telemetry_sink::record_feature_event_best_effort;
+use crate::hooks::telemetry_sink::{
+    record_feature_event_best_effort, record_hook_telemetry_with_storage_best_effort,
+    HookTelemetryEvent,
+};
 use crate::scanner::metadata::SecretRedactor;
+use crate::storage::Storage;
+
+fn candidate_metrics_store() -> &'static Mutex<BTreeMap<(String, String), u64>> {
+    static STORE: OnceLock<Mutex<BTreeMap<(String, String), u64>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn submission_metrics_store() -> &'static Mutex<BTreeMap<(String, String), u64>> {
+    static STORE: OnceLock<Mutex<BTreeMap<(String, String), u64>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub fn record_candidate_metric(category: &str, severity: &str, count: u64) {
+    if count == 0 {
+        return;
+    }
+    if let Ok(mut guard) = candidate_metrics_store().lock() {
+        *guard
+            .entry((category.to_string(), severity.to_string()))
+            .or_insert(0) += count;
+    }
+}
+
+pub fn issue_candidates_metrics_snapshot() -> Vec<(String, String, u64)> {
+    candidate_metrics_store()
+        .lock()
+        .map(|g| {
+            g.iter()
+                .map(|((cat, sev), cnt)| (cat.clone(), sev.clone(), *cnt))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn record_submission_metric(action: &str, outcome: &str) {
+    if let Ok(mut guard) = submission_metrics_store().lock() {
+        *guard
+            .entry((action.to_string(), outcome.to_string()))
+            .or_insert(0) += 1;
+    }
+}
+
+pub fn issue_submissions_metrics_snapshot() -> Vec<(String, String, u64)> {
+    submission_metrics_store()
+        .lock()
+        .map(|g| {
+            g.iter()
+                .map(|((act, out), cnt)| (act.clone(), out.clone(), *cnt))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn outbound_privacy_block_count() -> u64 {
+    submission_metrics_store()
+        .lock()
+        .map(|g| {
+            g.iter()
+                .filter(|((_, out), _)| out == "privacy_blocked")
+                .map(|(_, cnt)| *cnt)
+                .sum()
+        })
+        .unwrap_or(0)
+}
 
 const MAX_EVIDENCE_BYTES: usize = 180;
 const MAX_NORMALIZED_KEY_CHARS: usize = 64;
@@ -273,7 +342,7 @@ fn mask_residual_abs_paths(input: &str) -> (String, usize) {
     (out, count)
 }
 
-fn skeletonize_text_unbounded(
+pub fn skeletonize_text_unbounded(
     raw: &str,
     home: Option<&Path>,
     workspaces: &[PathBuf],
@@ -351,5 +420,104 @@ pub fn record_friction_signal_best_effort(
         "observed",
         &skeleton,
     );
+}
+
+/// 热路径轻量 0-Token 摩擦发射器（直接写入调用方 `storage`，兼容隔离 E2E 库与多实例）
+pub fn record_friction_signal_with_storage_best_effort(
+    storage: &Storage,
+    friction_kind: &str,
+    brain_client: &str,
+    component: &str,
+    action_kind: &str,
+    raw_detail: &str,
+) {
+    let home = Some(home_dir());
+    let (skeleton, _) = skeletonize_text(raw_detail, home.as_deref(), &[]);
+    let detail = truncate_utf8_bytes(&format!("kind={friction_kind} {skeleton}"), 220);
+    let ev = HookTelemetryEvent {
+        kind: "issue_friction".to_string(),
+        brain_client: brain_client.to_string(),
+        tool_name: component.to_string(),
+        action_kind: action_kind.to_string(),
+        raw_bytes: 0,
+        out_bytes: 0,
+        saved_bytes: 0,
+        est_tokens_saved: 0,
+        exit_code: None,
+        outcome: "observed".to_string(),
+        detail,
+    };
+    record_hook_telemetry_with_storage_best_effort(storage, &ev);
+}
+
+/// 抽取 CLI 参数骨架（仅子命令词与 `--flag` 名，零参数值/路径泄漏）
+pub fn extract_cli_arg_skeleton(args: &[String]) -> String {
+    let start = match args.first().map(String::as_str) {
+        Some(a)
+            if a == "agent-body"
+                || a.contains('/')
+                || a.contains('\\')
+                || a.ends_with(".exe") =>
+        {
+            1
+        }
+        _ => 0,
+    };
+    let mut subcmds = Vec::new();
+    let mut flags = Vec::new();
+    let mut seen_flag = false;
+    for tok in args.iter().skip(start) {
+        if tok == "--" {
+            break;
+        }
+        if let Some(rest) = tok.strip_prefix("--") {
+            seen_flag = true;
+            let name = rest.split('=').next().unwrap_or(rest);
+            let flag_tok = format!("--{name}");
+            if !name.is_empty()
+                && name.len() <= 32
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && flags.len() < 8
+                && !flags.contains(&flag_tok)
+            {
+                flags.push(flag_tok);
+            }
+        } else if tok.starts_with('-') {
+            seen_flag = true;
+        } else if !seen_flag
+            && subcmds.len() < 2
+            && !tok.is_empty()
+            && tok.len() <= 24
+            && tok.as_bytes()[0].is_ascii_lowercase()
+            && tok.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+            && SecretRedactor::redact_preserving_newlines(tok) == *tok
+        {
+            subcmds.push(tok.clone());
+        }
+    }
+    let mut parts = subcmds;
+    parts.extend(flags);
+    if parts.is_empty() {
+        "cli_unknown".to_string()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// 抽取 JSON 参数顶层 Key 名骨架（绝不读取任何 Value）
+pub fn extract_json_keys_skeleton(val: &serde_json::Value) -> Vec<String> {
+    let Some(obj) = val.as_object() else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = obj
+        .keys()
+        .take(24)
+        .map(|k| truncate_utf8_bytes(k.trim(), 32).to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    keys.sort();
+    keys
 }
 

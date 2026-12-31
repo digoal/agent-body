@@ -300,71 +300,71 @@ pub(super) fn handle_body_telemetry(
                 println!("  - 复现命令: {}", res.replay_bench_command);
             }
         }
-        BodyCommands::IssueCandidates {
-            window,
-            min_count,
-            tier,
-            category,
-            repo,
-            json,
-        } => {
+        BodyCommands::IssueCandidates(args) => {
             use agent_body::config::Config;
             use agent_body::feedback::issue_flywheel::{
                 IssueCandidatesOptions, IssueFlywheelEngine, PrivacyTier,
             };
-            let parsed_tier = PrivacyTier::parse_str(&tier).ok_or_else(|| {
-                anyhow::anyhow!("无效的隐私分级 '{}': 仅支持 l0 | l1 | l2", tier)
+            let parsed_tier = PrivacyTier::parse_str(&args.tier).ok_or_else(|| {
+                anyhow::anyhow!("无效的隐私分级 '{}': 仅支持 l0 | l1 | l2", args.tier)
             })?;
             let cfg = Config::load_effective_or_default();
             let rep = IssueFlywheelEngine::collect_candidates(
                 storage,
                 &cfg,
                 &IssueCandidatesOptions {
-                    window,
-                    min_count,
+                    window: args.window,
+                    min_count: args.min_count,
                     tier: parsed_tier,
-                    category_filter: category,
-                    repo,
+                    category_filter: args.category,
+                    repo: args.repo,
+                    include_reported: args.include_reported,
                 },
             )?;
             let out_json = serde_json::to_string_pretty(&rep)?;
             super::body::record_cli_body_state(storage, &out_json, t0);
-            if json {
+            if args.json {
                 println!("{}", out_json);
             } else {
                 println!(
-                    "🛰️  0-Token Issue 候选扫描 (window={} | min_count={} | tier={} | 晋级={} | 抑制={})",
+                    "🛰️  0-Token Issue 候选扫描 v{} (window={} | min_count={} | tier={} | 晋级={} | 低频抑制={} | 冷却/静默抑制={})",
+                    rep.flywheel_version,
                     rep.window,
                     rep.min_count,
                     rep.privacy_tier,
                     rep.candidates.len(),
-                    rep.suppressed_below_threshold
+                    rep.suppressed_below_threshold,
+                    rep.suppressed_cooldown_or_muted
                 );
                 for c in &rep.candidates {
                     println!(
-                        "  - [{}][{}] {} ({}x) | {} | {}",
-                        c.severity, c.category, c.fingerprint, c.occurrences, c.component, c.title_hint
+                        "  - [{}][{}][{}] {} ({}/{} {:.2}%) | {} | {}",
+                        c.severity,
+                        c.category,
+                        c.report_state,
+                        c.fingerprint,
+                        c.occurrences,
+                        c.denominator_calls,
+                        c.friction_rate_bps as f64 / 100.0,
+                        c.component,
+                        c.title_hint
                     );
                 }
                 println!(
-                    "  - 隐私复检: verified_clean={} (secrets={}, paths={}, ips={}, emails={}, urls={})",
+                    "  - 隐私复检: verified_clean={} (secrets={}, paths={}, ips={}, emails={}, urls={}) | 升级衰减={}/{} ({:.1}%)",
                     rep.privacy_audit.verified_clean,
                     rep.privacy_audit.secret_redactions,
                     rep.privacy_audit.path_masks,
                     rep.privacy_audit.private_ip_masks,
                     rep.privacy_audit.email_masks,
-                    rep.privacy_audit.url_masks
+                    rep.privacy_audit.url_masks,
+                    rep.self_observability.post_upgrade_decayed_count,
+                    rep.self_observability.post_upgrade_prior_reported,
+                    rep.self_observability.post_upgrade_decay_rate * 100.0
                 );
             }
         }
-        BodyCommands::IssueDraft {
-            fingerprint,
-            window,
-            min_count,
-            repo,
-            out,
-            json,
-        } => {
+        BodyCommands::IssueDraft(args) => {
             use agent_body::config::Config;
             use agent_body::feedback::issue_flywheel::{IssueDraftOptions, IssueFlywheelEngine};
             let cfg = Config::load_effective_or_default();
@@ -372,16 +372,18 @@ pub(super) fn handle_body_telemetry(
                 storage,
                 &cfg,
                 &IssueDraftOptions {
-                    window,
-                    min_count,
-                    fingerprint,
-                    repo,
-                    out_path: out,
+                    window: args.window,
+                    min_count: args.min_count,
+                    fingerprint: args.fingerprint,
+                    repo: args.repo,
+                    out_path: args.out,
+                    include_llm_bundle: args.llm_bundle,
+                    include_reported: args.include_reported,
                 },
             )?;
             let out_json = serde_json::to_string_pretty(&draft)?;
             super::body::record_cli_body_state(storage, &out_json, t0);
-            if json {
+            if args.json {
                 println!("{}", out_json);
             } else {
                 println!("{}", draft.issue_markdown);
@@ -390,6 +392,71 @@ pub(super) fn handle_body_telemetry(
                 println!("--- 确认无重复后建单命令 ---\n{}", draft.gh_create_command);
                 if let Some(p) = draft.written_path {
                     println!("已落盘草案: {}", p);
+                }
+                if let Some(bundle) = draft.llm_enrichment_bundle {
+                    println!("--- 隔离式 LLM 润色输入包 ({} B) ---\n{}", serde_json::to_string(&bundle)?.len(), serde_json::to_string_pretty(&bundle)?);
+                }
+            }
+        }
+        BodyCommands::IssueMark(args) => {
+            use agent_body::feedback::issue_flywheel::{
+                record_issue_mark, IssueLedgerEntry, IssueMarkStatus,
+            };
+            let status = IssueMarkStatus::parse_str(&args.status).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "无效状态 '{}': 仅支持 reported | commented_plus_one | muted | reset",
+                    args.status
+                )
+            })?;
+            let entry = IssueLedgerEntry::new(
+                args.fingerprint,
+                status,
+                env!("CARGO_PKG_VERSION"),
+                args.issue_number,
+                args.issue_url,
+                &args.note,
+                args.cooldown_days,
+            );
+            let saved = record_issue_mark(storage, entry)?;
+            let out_json = serde_json::to_string_pretty(&saved)?;
+            super::body::record_cli_body_state(storage, &out_json, t0);
+            if args.json {
+                println!("{}", out_json);
+            } else {
+                println!(
+                    "已记录指纹账本: {} -> {} (ver={}, cooldown={}d)",
+                    saved.fingerprint, saved.status, saved.reported_version, saved.cooldown_days
+                );
+            }
+        }
+        BodyCommands::IssueSubmit(args) => {
+            use agent_body::config::Config;
+            use agent_body::feedback::issue_flywheel::{submit_or_preview_issue, IssueSubmitOptions};
+            let cfg = Config::load_effective_or_default();
+            let res = submit_or_preview_issue(
+                storage,
+                &cfg,
+                &IssueSubmitOptions {
+                    fingerprint: args.fingerprint,
+                    window: args.window,
+                    repo: args.repo,
+                    title: args.title,
+                    body_file: args.body_file,
+                    inline_markdown: None,
+                    confirm: args.confirm && !args.dry_run,
+                },
+            )?;
+            let out_json = serde_json::to_string_pretty(&res)?;
+            super::body::record_cli_body_state(storage, &out_json, t0);
+            if args.json {
+                println!("{}", out_json);
+            } else {
+                println!("{} [dedup_action={}]", res.message, res.dedup_action);
+                if !res.planned_gh_args.is_empty() {
+                    println!("计划命令: gh {}", res.planned_gh_args.join(" "));
+                }
+                if let Some(url) = res.submitted_url {
+                    println!("已提交: {}", url);
                 }
             }
         }

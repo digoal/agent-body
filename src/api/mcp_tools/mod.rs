@@ -43,6 +43,10 @@ impl McpToolRegistry {
         self.profile
     }
 
+    pub(crate) fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
     /// 列出所有按当前 Profile 暴露的 MCP 工具及其标准 JSON Schema
     pub fn list_tools(&self) -> Vec<Value> {
         crate::api::mcp_schemas::tool_schemas_for_profile(self.profile)

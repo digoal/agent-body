@@ -1017,6 +1017,43 @@
               <div id="body-evo-history-box" class="mt-8"></div>
             </div>
 
+            <div id="body-issue-flywheel-card" class="card mt-12">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <strong>🛰️ Issue 自进化飞轮 v2（0-Token 采集 · 跨机指纹去重 · 二次验毒外发）</strong>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <select id="body-issue-fw-window" class="input input-xs" style="width:82px;">
+                    <option value="24h">24h</option>
+                    <option value="7d">7d</option>
+                    <option value="14d" selected>14d</option>
+                    <option value="30d">30d</option>
+                  </select>
+                  <select id="body-issue-fw-min" class="input input-xs" style="width:86px;" title="非 P0 最小频次阈值">
+                    <option value="1" selected>min≥1</option>
+                    <option value="2">min≥2</option>
+                    <option value="3">min≥3</option>
+                  </select>
+                  <select id="body-issue-fw-category" class="input input-xs" style="width:152px;">
+                    <option value="">全部分类 (8类)</option>
+                    <option value="self_fault">self_fault</option>
+                    <option value="guard_fp">guard_fp</option>
+                    <option value="prescription_miss">prescription_miss</option>
+                    <option value="waste_signal">waste_signal</option>
+                    <option value="dx_contract_ambiguity">dx_contract_ambiguity</option>
+                    <option value="perf_regression">perf_regression</option>
+                    <option value="feature_harmful_or_dead">feature_harmful_or_dead</option>
+                    <option value="retro_recurring_friction">retro_recurring_friction</option>
+                  </select>
+                  <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);">
+                    <input id="body-issue-fw-include-reported" type="checkbox" /> 含已提报/静默
+                  </label>
+                  <button id="btn-issue-fw-refresh" class="btn btn-ghost btn-xs">🔄 刷新候选</button>
+                </div>
+              </div>
+              <div id="body-issue-fw-summary" class="mt-8" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+              <div id="body-issue-fw-list" class="mt-8"><div class="empty">正在扫描 8 类零 Token 硬摩擦候选...</div></div>
+              <div id="body-issue-fw-preview" class="mt-8" style="display:none;"></div>
+            </div>
+
             <div class="panel-grid-2 mt-12">
               <div class="card">
                 <div class="item-top"><strong>🫀 六大生理器官自省 (BodyManifest)</strong><span class="badge">零子进程索引</span></div>

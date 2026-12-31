@@ -1042,6 +1042,93 @@ def run_browser_checks(
         page.click('button.wf-tab-btn[data-wf-tab="kpi"]')
         print("  ✅ [17/17] RFC 40 三视角驾驶舱（CEO 经济账 / HR 人才漏斗与 PIP / 数字员工证据化自省 Tab）正常")
 
+        # [18/18] RFC 41 Issue 自进化飞轮 v2 面板与 4 端点契约验证
+        page.click("button.nav-btn[data-view='body']")
+        page.wait_for_selector("#view-body.active", state="visible", timeout=10000)
+        page.wait_for_selector("#body-issue-flywheel-card", state="visible", timeout=10000)
+        fw_res = page.evaluate(
+            """async () => {
+                const cands = await apiGet('/api/v1/body/issues/candidates?window=14d&min_count=1&tier=l1');
+                const fp = 'ab-fp:e2e123456789';
+                const mk = await apiPost('/api/v1/body/issues/mark', {
+                    fingerprint: fp,
+                    status: 'muted',
+                    note: 'e2e-mute'
+                });
+                const rst = await apiPost('/api/v1/body/issues/mark', {
+                    fingerprint: fp,
+                    status: 'reset',
+                    note: 'e2e-reset'
+                });
+                const dryOk = await apiPost('/api/v1/body/issues/submit', {
+                    fingerprint: fp,
+                    markdown: '## Summary\\n\\nClean preview.\\n\\n<!-- ' + fp + ' -->\\n',
+                    confirm: false
+                });
+                let draftOk = true;
+                if (cands && Array.isArray(cands.candidates) && cands.candidates.length > 0) {
+                    const dr = await apiGet('/api/v1/body/issues/draft?window=14d&fingerprint=' + encodeURIComponent(cands.candidates[0].fingerprint) + '&llm_bundle=true');
+                    draftOk = Boolean(dr && dr.issue_markdown && dr.llm_enrichment_bundle);
+                }
+                if (typeof loadIssueFlywheelCandidates === 'function') {
+                    await loadIssueFlywheelCandidates();
+                }
+                return {
+                    ok: Boolean(
+                        cands && cands.flywheel_version === '2.0'
+                        && cands.zero_token_guarantee === true
+                        && cands.self_observability
+                        && mk && mk.status === 'muted'
+                        && rst && rst.status === 'reset'
+                        && dryOk && dryOk.dry_run === true && dryOk.outbound_validation && dryOk.outbound_validation.verified_clean === true
+                        && draftOk
+                    ),
+                    candCount: cands && cands.candidates ? cands.candidates.length : -1
+                };
+            }"""
+        )
+        # Validate fail-closed HTTP 400 rejection out-of-band so browser http_errors stays strict.
+        tainted_blocked = False
+        parsed_url = urllib.parse.urlsplit(base_url)
+        direct_base = f"{parsed_url.scheme}://127.0.0.1:{parsed_url.port}"
+        req_obj = urllib.request.Request(
+            f"{direct_base}/api/v1/body/issues/submit",
+            data=json.dumps({
+                "fingerprint": "ab-fp:e2e123456789",
+                "markdown": "leak 192.168.10.20 ops@secret.corp\n<!-- ab-fp:e2e123456789 -->\n",
+                "confirm": False,
+            }).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {auth_token}",
+            },
+            method="POST",
+        )
+        tainted_detail = "unexpected-none"
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req_obj, timeout=10) as r:
+                tainted_detail = f"http={r.status}"
+                tainted_blocked = r.status >= 400
+        except urllib.error.HTTPError as he:
+            body_txt = he.read().decode("utf-8", errors="replace")
+            tainted_detail = f"http={he.code} body={body_txt[:240]}"
+            tainted_blocked = he.code == 400 and ("fail-closed" in body_txt or "隐私" in body_txt)
+        except Exception as exc:
+            tainted_detail = f"exc={exc!r}"
+        if not tainted_blocked:
+            errors.append(
+                f"RFC 41 /api/v1/body/issues/submit 未能 fail-closed 拦截含敏感残留的 Markdown ({tainted_detail})"
+            )
+        if not fw_res.get("ok"):
+            errors.append(f"RFC 41 Issue Flywheel v2 REST API 契约异常: {fw_res}")
+        fw_h_overflow = page.evaluate(
+            "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+        )
+        if fw_h_overflow["sw"] > fw_h_overflow["cw"] + 2:
+            errors.append(f"#view-body Issue Flywheel v2 面板存在水平溢出: {fw_h_overflow}")
+        print("  ✅ [18/18] RFC 41 Issue 自进化飞轮 v2 面板与 4 端点契约（含二次验毒 fail-closed）正常")
+
         browser.close()
 
     if console_errors:

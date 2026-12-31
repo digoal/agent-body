@@ -334,6 +334,8 @@ impl AutonomyEnvelope {
                 | "emp_shift_dispatch"
                 | "emp_shift_complete"
                 | "emp_retro_commit"
+                | "issue_mark"
+                | "issue_submit_preview"
                 | "emp_review_open"
                 | "emp_review_self"
                 | "emp_review_peer"

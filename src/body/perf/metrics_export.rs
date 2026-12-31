@@ -440,6 +440,34 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
         );
     }
 
+    let issue_cands = crate::feedback::issue_flywheel::issue_candidates_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_issue_candidates_total Cumulative issue flywheel candidates emitted by category and severity."));
+    append_line(&mut out, format_args!("# TYPE agent_body_issue_candidates_total counter"));
+    for (category, severity, count) in issue_cands {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_issue_candidates_total{{category=\"{}\",severity=\"{}\"}} {count}",
+                escape_label(&category),
+                escape_label(&severity)
+            ),
+        );
+    }
+
+    let issue_subs = crate::feedback::issue_flywheel::issue_submissions_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_issue_submissions_total Cumulative issue flywheel submission/validation actions."));
+    append_line(&mut out, format_args!("# TYPE agent_body_issue_submissions_total counter"));
+    for (action, outcome, count) in issue_subs {
+        append_line(
+            &mut out,
+            format_args!(
+                "agent_body_issue_submissions_total{{action=\"{}\",outcome=\"{}\"}} {count}",
+                escape_label(&action),
+                escape_label(&outcome)
+            ),
+        );
+    }
+
     append_line(&mut out, format_args!("# HELP agent_body_evolution_slow_drift_alerts Number of active slow-drift alerts against recent v2_endgame snapshots."));
     append_line(&mut out, format_args!("# TYPE agent_body_evolution_slow_drift_alerts gauge"));
     append_line(&mut out, format_args!("agent_body_evolution_slow_drift_alerts {}", evo.slow_drift_alerts));

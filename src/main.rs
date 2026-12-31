@@ -31,7 +31,26 @@ fn main() -> Result<()> {
         std::process::exit(exit_code);
     }
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            if !matches!(
+                e.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) {
+                let raw_args: Vec<String> = std::env::args().skip(1).collect();
+                let skel = agent_body::feedback::issue_flywheel::extract_cli_arg_skeleton(&raw_args);
+                agent_body::feedback::issue_flywheel::record_friction_signal_best_effort(
+                    "dx_contract_ambiguity",
+                    "cli",
+                    "cli_parse",
+                    "cli_arg_error",
+                    &skel,
+                );
+            }
+            e.exit();
+        }
+    };
     if let Some(cfg_path) = cli.config.as_deref() {
         agent_body::config::set_process_config_path(Some(cfg_path));
     }
