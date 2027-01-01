@@ -25,14 +25,11 @@ def extract_manifest() -> dict:
     modules = re.findall(r"^pub\s+mod\s+([a-zA-Z0-9_]+);", lib_rs, flags=re.MULTILINE)
 
     mcp_schemas_path = ROOT / "src/api/mcp_schemas.rs"
-    mcp_schemas_domains_path = ROOT / "src/api/mcp_schemas_domains.rs"
-    mcp_schemas_ops_path = ROOT / "src/api/mcp_schemas_ops.rs"
     if mcp_schemas_path.exists():
-        schemas_txt = mcp_schemas_path.read_text(encoding="utf-8")
-        if mcp_schemas_ops_path.exists():
-            schemas_txt += "\n" + mcp_schemas_ops_path.read_text(encoding="utf-8")
-        if mcp_schemas_domains_path.exists():
-            schemas_txt += "\n" + mcp_schemas_domains_path.read_text(encoding="utf-8")
+        schemas_txt = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((ROOT / "src/api").glob("mcp_schemas*.rs"))
+        )
         mcp_tools = re.findall(r'"name"\s*:\s*"(body_[a-zA-Z0-9_]+)"', schemas_txt)
     else:
         mcp_rs = (ROOT / "src/api/mcp_tools.rs").read_text(encoding="utf-8")

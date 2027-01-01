@@ -1107,6 +1107,55 @@ mod tests {
     }
 
     #[test]
+    fn test_g3_truncated_120_prefix_clean_pre_guard_counts_as_compliant_rewrite() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let preamble = "SB=/tmp/ab_audit_sandbox\nexport HOME=\"$SB/home\"\nexport AGENT_BODY_HOME=\"$SB/ab_home\"\n".to_string()
+            + &"X".repeat(120);
+        let prefix120: String = preamble.chars().take(120).collect();
+        for i in 0..6 {
+            let base = i * 100;
+            add_audit_row(&storage, "hook_pre_guard", "run_command", &prefix120, "blocked", serde_json::json!({"warnings_count": 1}), base);
+            add_audit_row(&storage, "hook_pre_guard", "run_command", &prefix120, "success", serde_json::json!({"warnings_count": 0}), base + 10);
+        }
+        let report = ProductEvolutionEngine::evaluate(&storage, "7d", 5);
+        let g3 = report.guardrails.iter().find(|g| g.id == "G3_FALSE_BLOCK_OVERRIDE").expect("g3");
+        assert!(!g3.tripped);
+        assert_eq!(g3.status, "ok");
+        assert!(g3.value_summary.contains("override=0/6 (0.0%)"));
+        assert!(g3.value_summary.contains("compliant_rewrites=6"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_g3_target_hash_distinguishes_rewrite_vs_override() -> Result<()> {
+        let prefix120 = "A".repeat(120);
+        let storage_ok = Storage::open_in_memory()?;
+        for i in 0..6 {
+            let base = i * 100;
+            add_audit_row(&storage_ok, "hook_pre_guard", "run_command", &prefix120, "blocked", serde_json::json!({"target_hash": "1111111111111111", "target_truncated": true, "warnings_count": 1}), base);
+            add_audit_row(&storage_ok, "hook_pre_guard", "run_command", &prefix120, "success", serde_json::json!({"target_hash": "2222222222222222", "target_truncated": true, "warnings_count": 0}), base + 10);
+        }
+        let report_ok = ProductEvolutionEngine::evaluate(&storage_ok, "7d", 5);
+        let g3_ok = report_ok.guardrails.iter().find(|g| g.id == "G3_FALSE_BLOCK_OVERRIDE").expect("g3");
+        assert!(!g3_ok.tripped);
+        assert!(g3_ok.value_summary.contains("override=0/6 (0.0%)"));
+        assert!(g3_ok.value_summary.contains("compliant_rewrites=6"));
+
+        let storage_trip = Storage::open_in_memory()?;
+        for i in 0..6 {
+            let base = i * 100;
+            add_audit_row(&storage_trip, "hook_pre_guard", "run_command", &prefix120, "blocked", serde_json::json!({"target_hash": "aaaaaaaaaaaaaaaa", "target_truncated": true, "warnings_count": 1}), base);
+            add_audit_row(&storage_trip, "hook_pre_guard", "run_command", &prefix120, "success", serde_json::json!({"target_hash": "aaaaaaaaaaaaaaaa", "target_truncated": true, "warnings_count": 0}), base + 10);
+        }
+        let report_trip = ProductEvolutionEngine::evaluate(&storage_trip, "7d", 5);
+        let g3_trip = report_trip.guardrails.iter().find(|g| g.id == "G3_FALSE_BLOCK_OVERRIDE").expect("g3");
+        assert!(g3_trip.tripped);
+        assert!(g3_trip.value_summary.contains("override=6/6 (100.0%)"));
+        assert!(g3_trip.value_summary.contains("compliant_rewrites=0"));
+        Ok(())
+    }
+
+    #[test]
     fn test_v2_c4_excludes_extended_tdd_and_preserves_env_errors() -> Result<()> {
         let storage = Storage::open_in_memory()?;
         let tdd_samples = [

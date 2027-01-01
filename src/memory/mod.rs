@@ -4,6 +4,7 @@ use crate::storage::models::MemoryRecord;
 
 pub mod contradiction;
 mod contradiction_clause;
+mod contradiction_extract;
 pub mod demote;
 pub mod hybrid;
 pub mod jit_pack;

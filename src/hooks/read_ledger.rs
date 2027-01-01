@@ -8,8 +8,7 @@
 //!    防止 auto-compact 后上下文丢失却被误拦。
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -25,15 +24,15 @@ pub use crate::hooks::read_ledger_cross::{
 use crate::hooks::read_ledger_helpers::{
     base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
     format_intervals, has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled,
-    merge_intervals, meta_version, normalize_path, prune_old_ledgers, resolve_effective_range,
-    sanitize_conv_id, scan_transcript_delta,
+    merge_intervals, meta_version, normalize_path, resolve_effective_range, sanitize_conv_id,
 };
+use crate::hooks::read_ledger_io::load_state;
 use crate::hooks::token_guard::TokenGuardPolicy;
 
-const MAX_SESSION_FILES: usize = 100;
-const TRANSCRIPT_CURSOR_STEP_BYTES: u64 = 32 * 1024;
+pub(super) const MAX_SESSION_FILES: usize = 100;
+pub(super) const TRANSCRIPT_CURSOR_STEP_BYTES: u64 = 32 * 1024;
 const REPEAT_CONFIRM_STEP_WINDOW: u64 = 3;
-const READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES: usize = 640;
+pub(super) const READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES: usize = 640;
 const READ_LEDGER_OUTLINE_MIN_REMAINING_LINES: usize = 120;
 
 /// 单条会话读账本事件（Append-Only JSONL）
@@ -166,42 +165,42 @@ pub struct SessionLedgerSummary {
 }
 
 #[derive(Debug, Clone)]
-struct ReadRecord {
-    path: String,
-    start: usize,
-    end: usize,
-    total_lines: usize,
-    mtime_secs: u64,
-    mtime_nanos: u32,
-    size: u64,
-    step: u64,
-    epoch: u64,
+pub(super) struct ReadRecord {
+    pub(super) path: String,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) total_lines: usize,
+    pub(super) mtime_secs: u64,
+    pub(super) mtime_nanos: u32,
+    pub(super) size: u64,
+    pub(super) step: u64,
+    pub(super) epoch: u64,
 }
 
 #[derive(Debug, Clone)]
-struct DenyRecord {
-    path: String,
-    start: usize,
-    end: usize,
-    mtime_secs: u64,
-    mtime_nanos: u32,
-    size: u64,
-    step: u64,
-    epoch: u64,
+pub(super) struct DenyRecord {
+    pub(super) path: String,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) mtime_secs: u64,
+    pub(super) mtime_nanos: u32,
+    pub(super) size: u64,
+    pub(super) step: u64,
+    pub(super) epoch: u64,
 }
 
 #[derive(Debug, Default)]
-struct LedgerState {
-    epoch: u64,
-    transcript_offset: u64,
-    last_step: u64,
-    reads: Vec<ReadRecord>,
-    denies: Vec<DenyRecord>,
-    outlines_sent: HashSet<(String, u64, u32, u64)>,
-    cross_session_reused: HashMap<String, u64>,
-    total_reads: usize,
-    total_denies: usize,
-    estimated_saved_lines: usize,
+pub(super) struct LedgerState {
+    pub(super) epoch: u64,
+    pub(super) transcript_offset: u64,
+    pub(super) last_step: u64,
+    pub(super) reads: Vec<ReadRecord>,
+    pub(super) denies: Vec<DenyRecord>,
+    pub(super) outlines_sent: HashSet<(String, u64, u32, u64)>,
+    pub(super) cross_session_reused: HashMap<String, u64>,
+    pub(super) total_reads: usize,
+    pub(super) total_denies: usize,
+    pub(super) estimated_saved_lines: usize,
 }
 
 /// 会话级读账本管理器（支持自定义测试根目录）
@@ -678,310 +677,13 @@ impl ReadLedgerStore {
         }
         Ok(removed)
     }
-
-    fn handle_outline_only_if_needed(
-        &self,
-        path_obj: &Path,
-        upstream_overwrite: Option<&Value>,
-        policy: &TokenGuardPolicy,
-        client: BridgeClient,
-    ) -> ReadLedgerDecision {
-        if !policy.outline_enabled {
-            return ReadLedgerDecision::Pass;
-        }
-        let Some(ow) = upstream_overwrite else {
-            return ReadLedgerDecision::Pass;
-        };
-        let start = ow
-            .get("StartLine")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1)
-            .max(1) as usize;
-        let end = ow
-            .get("EndLine")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(policy.auto_slice_lines as i64)
-            .max(start as i64) as usize;
-        let outline_cap = policy
-            .outline_max_bytes
-            .min(READ_LEDGER_AUTO_SLICE_OUTLINE_CAP_BYTES);
-        let outline_hint = extract_file_outline(path_obj, 80)
-            .ok()
-            .and_then(|o| {
-                format_outline_compact_for_client(&o, Some(end), outline_cap, client)
-            });
-        ReadLedgerDecision::AllowRecord {
-            effective_overwrite: Some(ow.clone()),
-            outline_hint,
-            range: (start, end),
-            saved_bytes: 0,
-        }
-    }
-
-    fn sync_compact_from_transcript(
-        &self,
-        ledger_path: &Path,
-        state: &mut LedgerState,
-        transcript_path: Option<&str>,
-        step_idx: u64,
-    ) {
-        // 仅当发生大幅步号归零重置（如 >=10 退回 <=3）时才无 transcript 触发 compact，避免并行工具乱序误清空
-        if state.last_step >= 10 && step_idx > 0 && step_idx <= 3 {
-            state.epoch += 1;
-            clear_epoch_state(state);
-            self.append_event(
-                ledger_path,
-                &LedgerEvent::Compact {
-                    epoch: state.epoch,
-                    transcript_offset: state.transcript_offset,
-                    step: step_idx,
-                },
-            );
-        }
-
-        let Some(tp_raw) = transcript_path.map(str::trim).filter(|s| !s.is_empty()) else {
-            return;
-        };
-        let tp = Path::new(tp_raw);
-        let Ok(meta) = fs::metadata(tp) else {
-            return;
-        };
-        let len = meta.len();
-        if len < state.transcript_offset {
-            state.epoch += 1;
-            state.transcript_offset = 0;
-            clear_epoch_state(state);
-            self.append_event(
-                ledger_path,
-                &LedgerEvent::Compact {
-                    epoch: state.epoch,
-                    transcript_offset: 0,
-                    step: step_idx,
-                },
-            );
-            return;
-        }
-        if len == state.transcript_offset {
-            return;
-        }
-
-        let delta = scan_transcript_delta(tp, state.transcript_offset, len);
-        if delta.found_checkpoint {
-            state.epoch += 1;
-            state.transcript_offset = delta.new_offset;
-            clear_epoch_state(state);
-            self.append_event(
-                ledger_path,
-                &LedgerEvent::Compact {
-                    epoch: state.epoch,
-                    transcript_offset: delta.new_offset,
-                    step: step_idx,
-                },
-            );
-            return;
-        }
-        let mut rolled_back = false;
-        if !delta.failed_steps.is_empty() {
-            let failed_set: HashSet<u64> = delta.failed_steps.into_iter().collect();
-            let mut matched_steps = Vec::new();
-            for step in failed_set {
-                let has_hit = state.reads.iter().any(|r| r.epoch == state.epoch && r.step == step)
-                    || state.denies.iter().any(|d| d.epoch == state.epoch && d.step == step);
-                if has_hit {
-                    matched_steps.push(step);
-                }
-            }
-            matched_steps.sort_unstable();
-            for step in matched_steps {
-                state.reads.retain(|r| !(r.epoch == state.epoch && r.step == step));
-                state.denies.retain(|d| !(d.epoch == state.epoch && d.step == step));
-                self.append_event(
-                    ledger_path,
-                    &LedgerEvent::RollbackStep {
-                        step,
-                        epoch: state.epoch,
-                    },
-                );
-                rolled_back = true;
-            }
-        }
-        if rolled_back
-            || delta.new_offset.saturating_sub(state.transcript_offset) >= TRANSCRIPT_CURSOR_STEP_BYTES
-        {
-            state.transcript_offset = delta.new_offset;
-            self.append_event(
-                ledger_path,
-                &LedgerEvent::Cursor {
-                    epoch: state.epoch,
-                    transcript_offset: delta.new_offset,
-                },
-            );
-        }
-    }
-
-    fn append_event(&self, ledger_path: &Path, ev: &LedgerEvent) {
-        let is_new = !ledger_path.exists();
-        if let Some(parent) = ledger_path.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                eprintln!("[ReadLedger][WARN] 创建账本目录失败 ({:?}): {}", parent, e);
-                return;
-            }
-            if is_new {
-                prune_old_ledgers(parent, MAX_SESSION_FILES);
-            }
-        }
-        let Ok(mut line) = serde_json::to_string(ev) else {
-            return;
-        };
-        line.push('\n');
-        match OpenOptions::new().create(true).append(true).open(ledger_path) {
-            Ok(mut f) => {
-                if let Err(e) = f.write_all(line.as_bytes()) {
-                    eprintln!("[ReadLedger][WARN] 写入账本失败 ({:?}): {}", ledger_path, e);
-                }
-            }
-            Err(e) => {
-                eprintln!("[ReadLedger][WARN] 打开账本失败 ({:?}): {}", ledger_path, e);
-            }
-        }
-    }
-}
-
-fn clear_epoch_state(state: &mut LedgerState) {
-    state.reads.clear();
-    state.denies.clear();
-    state.outlines_sent.clear();
-    state.cross_session_reused.clear();
-    state.last_step = 0;
-}
-
-fn load_state(ledger_path: &Path) -> LedgerState {
-    let mut state = LedgerState::default();
-    let Ok(f) = File::open(ledger_path) else {
-        return state;
-    };
-    let reader = BufReader::new(f);
-    for line in reader.lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(ev) = serde_json::from_str::<LedgerEvent>(trimmed) else {
-            continue;
-        };
-        match ev {
-            LedgerEvent::Compact {
-                epoch,
-                transcript_offset,
-                ..
-            } => {
-                state.epoch = epoch;
-                state.transcript_offset = transcript_offset;
-                clear_epoch_state(&mut state);
-            }
-            LedgerEvent::Cursor {
-                epoch,
-                transcript_offset,
-            } => {
-                if epoch == state.epoch {
-                    state.transcript_offset = state.transcript_offset.max(transcript_offset);
-                }
-            }
-            LedgerEvent::Read {
-                path,
-                start,
-                end,
-                total_lines,
-                mtime_secs,
-                mtime_nanos,
-                size,
-                step,
-                epoch,
-            } => {
-                if epoch == state.epoch {
-                    state.last_step = state.last_step.max(step);
-                    state.total_reads += 1;
-                    state.reads.push(ReadRecord {
-                        path,
-                        start,
-                        end,
-                        total_lines,
-                        mtime_secs,
-                        mtime_nanos,
-                        size,
-                        step,
-                        epoch,
-                    });
-                }
-            }
-            LedgerEvent::Invalidate { path, epoch, .. } => {
-                if epoch == state.epoch {
-                    state.reads.retain(|r| r.path != path);
-                    state.denies.retain(|d| d.path != path);
-                    state.outlines_sent.retain(|(p, _, _, _)| p != &path);
-                    state.cross_session_reused.remove(&path);
-                }
-            }
-            LedgerEvent::RollbackStep { step, epoch } => {
-                if epoch == state.epoch {
-                    state.reads.retain(|r| r.step != step);
-                    state.denies.retain(|d| d.step != step);
-                    state.cross_session_reused.retain(|_, s| *s != step);
-                }
-            }
-            LedgerEvent::Deny {
-                path,
-                start,
-                end,
-                mtime_secs,
-                mtime_nanos,
-                size,
-                step,
-                epoch,
-            } => {
-                if epoch == state.epoch {
-                    state.last_step = state.last_step.max(step);
-                    state.total_denies += 1;
-                    state.estimated_saved_lines += end.saturating_sub(start) + 1;
-                    state.denies.push(DenyRecord {
-                        path,
-                        start,
-                        end,
-                        mtime_secs,
-                        mtime_nanos,
-                        size,
-                        step,
-                        epoch,
-                    });
-                }
-            }
-            LedgerEvent::OutlineSent {
-                path,
-                mtime_secs,
-                mtime_nanos,
-                size,
-                epoch,
-            } => {
-                if epoch == state.epoch {
-                    state.outlines_sent.insert((path, mtime_secs, mtime_nanos, size));
-                }
-            }
-            LedgerEvent::CrossSessionReuse {
-                path, step, epoch, ..
-            } => {
-                if epoch == state.epoch {
-                    state.last_step = state.last_step.max(step);
-                    state.cross_session_reused.insert(path, step);
-                }
-            }
-        }
-    }
-    state
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
+    use std::io::Write;
     use tempfile::TempDir;
 
     fn make_sample_file(dir: &Path, name: &str, total_lines: usize) -> PathBuf {

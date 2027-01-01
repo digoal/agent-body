@@ -342,13 +342,6 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
         if lower.contains("truncated") || lower.contains("context canceled") || lower.contains("timeout") || lower.contains("timed out") {
             return ("cmd_timeout_or_truncated", "高频命令失败规则库扩展");
         }
-        let exit_2 = ["exited with code 2.", "exited with code 2 ", "exit code 2.", "exit code 2 "]
-            .iter().any(|p| lower.contains(p))
-            || lower.ends_with("exit code 2")
-            || lower.ends_with("exited with code 2");
-        if exit_2 || lower.contains("usage:") || lower.contains("unrecognized arguments") {
-            return ("cmd_exit_2_usage", "CLI 参数/子命令纠错与用法提示");
-        }
         if lower.contains("traceback (most recent call last)")
             || lower.contains("syntaxerror")
             || lower.contains("nameerror")
@@ -356,6 +349,31 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
             || lower.contains("modulenotfounderror")
         {
             return ("python_script_error", "内联/脚本 Python 语法与依赖自检处方");
+        }
+        if lower.contains("make: *** [") || lower.contains("makefile:") {
+            return ("make_target_failed", "Makefile 子目标失败定位与定向重跑处方");
+        }
+        let explicit_cli_usage = [
+            "usage:",
+            "unrecognized arguments",
+            "unrecognized subcommand",
+            "unexpected argument",
+            "unknown flag",
+            "unknown option",
+            "invalid option",
+            "the following arguments are required",
+        ]
+        .iter()
+        .any(|p| lower.contains(p));
+        let exit_2 = ["exited with code 2.", "exited with code 2 ", "exit code 2.", "exit code 2 "]
+            .iter().any(|p| lower.contains(p))
+            || lower.ends_with("exit code 2")
+            || lower.ends_with("exited with code 2");
+        let is_non_usage_exit_2 = lower.contains("wc -l")
+            || lower.contains("ls:")
+            || lower.contains("make:");
+        if explicit_cli_usage || (exit_2 && !is_non_usage_exit_2) {
+            return ("cmd_exit_2_usage", "CLI 参数/子命令纠错与用法提示");
         }
         let exit_1 = lower.contains("exit 1") || lower.contains("exit code 1") || lower.contains("exited with code 1") || lower.contains("status 1");
         if lower.contains("no output from the command") && exit_1 {
@@ -578,5 +596,8 @@ mod tests {
         assert_eq!(classify_failure_signature("run_command", "Traceback (most recent call last): NameError: x").0, "python_script_error");
         assert_eq!(classify_failure_signature("run_command", "Command exited with code 1. No output from the command.").0, "cmd_silent_exit_1");
         assert_eq!(classify_failure_signature("run_command", "Command exited with code 22. curl failed").0, "generic_failure");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. make: *** [Makefile:90: verify-tooling] Error 1").0, "make_target_failed");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. Traceback (most recent call last): NameError: x").0, "python_script_error");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. ls: cannot access 'foo'").0, "generic_failure");
     }
 }

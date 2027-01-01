@@ -376,6 +376,9 @@ pub fn classify_failure(
             "syntaxerror",
             "indentationerror",
             "python_inline_script_error",
+            "python_script_runtime_error",
+            "make_target_failed",
+            "traceback (most recent call last)",
             "typeerror",
             "referenceerror",
             "build failed",
@@ -739,6 +742,18 @@ mod tests {
         );
         assert_eq!(
             classify_failure("run_command", Some("PYTHON_INLINE_SCRIPT_ERROR"), "IndentationError: unexpected indent"),
+            FailureClass::VerificationFail
+        );
+        assert_eq!(
+            classify_failure("run_command", Some("PYTHON_SCRIPT_RUNTIME_ERROR"), "RuntimeError: boom"),
+            FailureClass::VerificationFail
+        );
+        assert_eq!(
+            classify_failure("run_command", Some("MAKE_TARGET_FAILED"), "make: *** [Makefile:90: verify-tooling] Error 1"),
+            FailureClass::VerificationFail
+        );
+        assert_eq!(
+            classify_failure("run_command", None, "Traceback (most recent call last):\n  File \"a.py\", line 1\nRuntimeError: x"),
             FailureClass::VerificationFail
         );
     }

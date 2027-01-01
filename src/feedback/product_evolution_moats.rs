@@ -313,6 +313,28 @@ fn has_explicit_override_flag(ev: &AuditEventRecord) -> bool {
     })
 }
 
+fn target_hash_of(ev: &AuditEventRecord) -> Option<&str> {
+    ev.before_after_delta
+        .get("target_hash")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn is_truncated_target(ev: &AuditEventRecord) -> bool {
+    ev.before_after_delta
+        .get("target_truncated")
+        .and_then(Value::as_bool)
+        == Some(true)
+        || ev.target_id.chars().count() >= 120
+}
+
+fn has_zero_warnings(ev: &AuditEventRecord) -> bool {
+    ev.before_after_delta
+        .get("warnings_count")
+        .and_then(Value::as_u64)
+        == Some(0)
+}
+
 fn eval_g3_false_block_override(audit_events: &[AuditEventRecord]) -> GuardrailStatus {
     let mut sorted: Vec<(i64, &AuditEventRecord)> = audit_events.iter()
         .filter(|e| matches!(e.category.as_str(), "hook_pre_guard" | "hook_post_exec"))
@@ -328,12 +350,32 @@ fn eval_g3_false_block_override(audit_events: &[AuditEventRecord]) -> GuardrailS
             if !ev2.action.eq_ignore_ascii_case(&ev1.action) || !matches!(ev2.outcome.as_str(), "success" | "warn") {
                 continue;
             }
-            let norm_n = normalize_guard_target(&ev2.target_id);
-            if (!norm_b.is_empty() && norm_n == norm_b) || has_explicit_override_flag(ev2) {
+            if has_explicit_override_flag(ev2) {
                 is_override = true;
                 break;
             }
-            if !norm_n.is_empty() && norm_n != norm_b {
+            if let (Some(h1), Some(h2)) = (target_hash_of(ev1), target_hash_of(ev2)) {
+                if h1 == h2 {
+                    is_override = true;
+                    break;
+                }
+                saw_rewrite = true;
+                continue;
+            }
+            let norm_n = normalize_guard_target(&ev2.target_id);
+            if !norm_b.is_empty() && norm_n == norm_b {
+                if ev2.category == "hook_pre_guard"
+                    && ev2.outcome == "success"
+                    && is_truncated_target(ev1)
+                    && is_truncated_target(ev2)
+                    && has_zero_warnings(ev2)
+                {
+                    saw_rewrite = true;
+                } else {
+                    is_override = true;
+                    break;
+                }
+            } else if !norm_n.is_empty() && norm_n != norm_b {
                 saw_rewrite = true;
             }
         }
@@ -717,6 +759,7 @@ pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
         "clippy::", "cargo clippy", "cargo check", "cargo build",
         "file \"<stdin>\"", "file \"<string>\"",
         "[fail] expect=", "evolution_manifest.py", "code_hygiene.py",
+        "citizen_sync.py", "verify_cli_doc_flags.py",
         "verify-bench", "verify_presentations.py",
     ];
     let Some(obj) = ev.before_after_delta.as_object() else { return false; };
@@ -741,6 +784,10 @@ pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
     let is_tdd_wrapper = skel_low.contains("distill --kind build_test")
         || skel_low.contains("verify_webui_e2e")
         || skel_low.contains("build_decks_")
+        || skel_low.contains("build_flagship_techdeck")
+        || skel_low.contains("make quality-gate")
+        || skel_low.contains("make check-extensions")
+        || skel_low.contains("make verify-tooling")
         || (skel_low.contains("wave") && skel_low.contains("_run_verify"))
         || skel_low.contains("citizen_sync")
         || skel_low.contains("evolution_manifest");
@@ -929,6 +976,18 @@ mod tests {
         ev.before_after_delta = serde_json::json!({
             "command_skeleton": "agent-body distill --kind build_test --shell 'cargo test'",
             "error_snippet": "Permission denied (os error 13)"
+        });
+        assert!(!is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "make quality-gate",
+            "error_snippet": "Command exited with code 2."
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 tmp/mcp_audit.py",
+            "error_snippet": "Command exited with code 1. assertion failed"
         });
         assert!(!is_tdd_compile_or_test(&ev));
     }

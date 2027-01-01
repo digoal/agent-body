@@ -14,6 +14,7 @@ pub mod anti_entropy_ops;
 pub mod evolution_collector;
 pub mod feature_scorecard;
 pub mod feature_scorecard_rules;
+pub mod feature_scorecard_wave3;
 pub mod feature_scorecard_wave4;
 pub mod feature_scorecard_wave5;
 pub mod feature_scorecard_wave6;

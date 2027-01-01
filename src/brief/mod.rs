@@ -6,6 +6,7 @@
 pub mod assembler;
 mod format;
 pub mod optimistic;
+mod sections;
 
 pub use assembler::{BriefAssembler, BriefOutput, BriefQuality, BriefRequest, estimate_tokens};
 pub(crate) use format::{

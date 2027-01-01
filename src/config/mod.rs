@@ -73,6 +73,7 @@ pub use defaults::{
     process_config_path, set_process_config_path,
 };
 mod types;
+mod types_ext;
 pub use types::*;
 mod gateway;
 pub use gateway::*;

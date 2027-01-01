@@ -273,6 +273,19 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
         "degraded_mode"
     } else if hint.contains("[Agent Body 自动开工简报]") {
         "brief"
+    } else if hint.contains("[agent-body 风险预警]") {
+        "risk_warning"
+    } else if hint.contains("[agent-body 阻断]") {
+        "guard_block"
+    } else if hint.contains("[RolePack:") || hint.contains("ROLE_PACK_REDLINE") {
+        "role_pack"
+    } else if hint.contains("TEMPORAL_POLICY")
+        || hint.contains("CHANGE_WINDOW")
+        || hint.contains("[agent-body 变更窗口")
+        || hint.contains("[agent-body 反射总线")
+        || hint.contains("[agent-body 幂等")
+    {
+        "reflex_bus"
     } else {
         "unknown"
     }
@@ -338,11 +351,14 @@ pub fn record_injection(conv_id: &str, hint: &str) {
             return;
         }
     }
+    let mut payload = String::new();
+    for line in &lines {
+        payload.push_str(line);
+        payload.push('\n');
+    }
     let appended = (|| -> std::io::Result<()> {
         let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        for line in &lines {
-            writeln!(f, "{}", line)?;
-        }
+        f.write_all(payload.as_bytes())?;
         Ok(())
     })();
     if let Err(e) = appended {
@@ -365,12 +381,17 @@ pub fn load_injections_at(path: &std::path::Path) -> Vec<InjectionRecord> {
         return Vec::new();
     };
     raw.lines()
-        .filter_map(|l| {
+        .flat_map(|l| {
             let t = l.trim();
             if t.is_empty() {
-                None
+                Vec::new()
+            } else if let Ok(rec) = serde_json::from_str::<InjectionRecord>(t) {
+                vec![rec]
             } else {
-                serde_json::from_str::<InjectionRecord>(t).ok()
+                serde_json::Deserializer::from_str(t)
+                    .into_iter::<InjectionRecord>()
+                    .flatten()
+                    .collect()
             }
         })
         .collect()
@@ -383,7 +404,7 @@ fn count_injection_lines(path: &std::path::Path) -> usize {
         .unwrap_or(0)
 }
 
-/// 压缩注入账本：只保留最近 `INJECTION_LEDGER_MAX_LINES` 条
+/// 压缩注入账本：只保留最近 `INJECTION_LEDGER_MAX_LINES` 条（同目录临时文件 + 原子 rename，避免并发撕裂行）
 fn compact_injections(path: &std::path::Path) {
     let records = load_injections_at(path);
     let start = records.len().saturating_sub(INJECTION_LEDGER_MAX_LINES);
@@ -394,8 +415,35 @@ fn compact_injections(path: &std::path::Path) {
             buf.push('\n');
         }
     }
-    if let Err(e) = fs::write(path, buf) {
-        eprintln!("[Prescription][WARN] 压缩注入账本失败 ({:?}): {}", path, e);
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "prescription_injections.jsonl".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!("{}.tmp.{}.{}", file_name, std::process::id(), nanos));
+    if let Err(e) = fs::write(&tmp_path, buf) {
+        if let Err(rm_err) = fs::remove_file(&tmp_path) {
+            if rm_err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[Prescription][WARN] 清理临时文件失败 ({:?}): {}", tmp_path, rm_err);
+            }
+        }
+        eprintln!("[Prescription][WARN] 写入压缩临时文件失败 ({:?}): {}", tmp_path, e);
+        return;
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        if let Err(rm_err) = fs::remove_file(&tmp_path) {
+            if rm_err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[Prescription][WARN] 清理临时文件失败 ({:?}): {}", tmp_path, rm_err);
+            }
+        }
+        eprintln!("[Prescription][WARN] 原子替换注入账本失败 ({:?}): {}", path, e);
     }
 }
 
@@ -1037,5 +1085,105 @@ mod tests {
         // Same tool family removes pending file cleanly
         resolve_pending_prescription_on_success(&cfg, "sid-rx-1", "bash");
         assert!(!path.exists(), "pending state file must be removed on recovery");
+    }
+
+    #[test]
+    fn test_classify_new_emitter_markers_and_recover_concatenated_jsonl() {
+        assert_eq!(classify_injection_source("[agent-body 风险预警] 检测到锁冲突"), "risk_warning");
+        assert_eq!(classify_injection_source("[agent-body 阻断] 高危操作已拦截"), "guard_block");
+        assert_eq!(classify_injection_source("[RolePack:ops v1 | level=L1]"), "role_pack");
+        assert_eq!(classify_injection_source("ROLE_PACK_REDLINE: forbidden"), "role_pack");
+        assert_eq!(classify_injection_source("TEMPORAL_POLICY: change window frozen"), "reflex_bus");
+        assert_eq!(classify_injection_source("CHANGE_WINDOW: maintenance active"), "reflex_bus");
+        assert_eq!(classify_injection_source("[agent-body 变更窗口] 冻结中"), "reflex_bus");
+        assert_eq!(classify_injection_source("[agent-body 反射总线] 提醒"), "reflex_bus");
+        assert_eq!(classify_injection_source("[agent-body 幂等] 重复键"), "reflex_bus");
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger = tmp.path().join("rx.jsonl");
+        let r1 = serde_json::json!({"conv_id":"c1","injected_at":"2026-12-30T00:00:00Z","injected_ts":1,"bytes":10,"est_tokens":3,"source":"outline"}).to_string();
+        let r2 = serde_json::json!({"conv_id":"c2","injected_at":"2026-12-30T00:00:01Z","injected_ts":2,"bytes":20,"est_tokens":6,"source":"watermark"}).to_string();
+        let r3 = serde_json::json!({"conv_id":"c3","injected_at":"2026-12-30T00:00:02Z","injected_ts":3,"bytes":30,"est_tokens":9,"source":"risk_warning"}).to_string();
+        fs::write(&ledger, format!("{}{}\n{}\n", r1, r2, r3)).expect("write ledger");
+        let loaded = load_injections_at(&ledger);
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[0].conv_id, "c1");
+        assert_eq!(loaded[1].conv_id, "c2");
+        assert_eq!(loaded[2].conv_id, "c3");
+        assert_eq!(loaded[2].source, "risk_warning");
+    }
+
+    #[test]
+    fn test_compact_injections_atomic_no_tmp_residue() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger = tmp.path().join("prescription_injections.jsonl");
+        let total_valid = INJECTION_LEDGER_MAX_LINES + 50;
+        let mut raw = String::new();
+        for i in 0..total_valid {
+            if i == 10 || i == total_valid / 2 {
+                raw.push_str("{\"conv_id\":\"torn-line\n");
+            }
+            let rec = InjectionRecord {
+                conv_id: format!("conv-{}", i),
+                injected_at: "2026-12-30T00:00:00Z".to_string(),
+                injected_ts: i as i64,
+                bytes: 16,
+                est_tokens: 4,
+                source: "outline".to_string(),
+            };
+            raw.push_str(&serde_json::to_string(&rec).expect("serialize"));
+            raw.push('\n');
+        }
+        fs::write(&ledger, raw).expect("write raw ledger");
+
+        compact_injections(&ledger);
+
+        let compacted = fs::read_to_string(&ledger).expect("read compacted");
+        let lines: Vec<&str> = compacted.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(lines.len(), INJECTION_LEDGER_MAX_LINES);
+        for line in &lines {
+            let parsed: InjectionRecord =
+                serde_json::from_str(line).expect("every compacted line must be valid JSON");
+            assert_eq!(parsed.source, "outline");
+        }
+        let first: InjectionRecord = serde_json::from_str(lines[0]).expect("parse first");
+        let last: InjectionRecord =
+            serde_json::from_str(lines[lines.len() - 1]).expect("parse last");
+        assert_eq!(first.conv_id, "conv-50");
+        assert_eq!(last.conv_id, format!("conv-{}", total_valid - 1));
+
+        let tmp_residue: Vec<String> = fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(tmp_residue.is_empty(), "unexpected tmp residue: {:?}", tmp_residue);
+    }
+
+    #[test]
+    fn test_classify_injection_source_covers_all_active_hook_prefixes() {
+        let cases = [
+            ("[agent-body 文件骨架导览] foo.rs", "outline"),
+            ("[agent-body 水位档位切换: L1->L2]", "watermark"),
+            ("[agent-body AOPCC 自愈处方 | CLI_USAGE_ERROR]", "aopcc_recovery"),
+            ("[agent-body 跨会话 ReadLedger] 已读片段", "read_ledger"),
+            ("[agent-body 编辑前风险感知] 高关联文件", "preflight_edit"),
+            ("[宿主经验提示 | run_command] 建议先检查环境", "procedural_playbook"),
+            ("[agent-body 循环熔断] 连续失败", "loop_breaker"),
+            ("[agent-body 验证门禁] 请先跑测试", "verify_gate"),
+            ("[agent-body 预算护栏] token 临近上限", "budget_guard"),
+            ("⏳ [协作锁临期] foo.rs，请及时续期", "coordination_lock"),
+            ("[agent-body 污点护栏] 外发提级", "session_taint"),
+            ("[agent-body 反射总线] 提醒", "reflex_bus"),
+            ("[RolePack:ops v1 | level=L1]", "role_pack"),
+            ("[agent-body 风险预警] 检测到锁冲突", "risk_warning"),
+            ("[agent-body 阻断] 高危操作已拦截", "guard_block"),
+        ];
+        for (hint, expected) in cases {
+            let actual = classify_injection_source(hint);
+            assert_ne!(actual, "unknown", "hint must be attributed: {hint}");
+            assert_eq!(actual, expected, "hint={hint}");
+        }
     }
 }

@@ -70,6 +70,12 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_rust_env_or_import_error(err_lower, t0) {
         return Some(rx);
     }
+    if let Some(rx) = diagnose_python_script_traceback(args, err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_make_target_failed(err_lower, t0) {
+        return Some(rx);
+    }
     None
 }
 
@@ -663,6 +669,64 @@ fn diagnose_rust_env_or_import_error(
     })
 }
 
+fn diagnose_python_script_traceback(
+    args: &Value,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !err_lower.contains("traceback (most recent call last):") {
+        return None;
+    }
+    let cmd_lower = args
+        .get("CommandLine")
+        .or_else(|| args.get("command"))
+        .or_else(|| args.get("cmd"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if err_lower.contains("pytest")
+        || err_lower.contains("unittest")
+        || cmd_lower.contains("pytest")
+        || cmd_lower.contains("unittest")
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PYTHON_SCRIPT_RUNTIME_ERROR".to_string(),
+        target: "python:script_runtime".to_string(),
+        root_cause: "Python 脚本运行期抛出未捕获异常（Traceback）".to_string(),
+        recovery_actions: vec![
+            "检查 Traceback 底部异常类型与触发行号，定位缺失键/属性、类型不匹配或外部超时后再修改脚本".to_string(),
+            "勿原样重复执行同一脚本，必要时用单引号 heredoc 或最小复现用例验证修复".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_make_target_failed(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("make: *** [")
+        || (err_lower.contains("make[") && err_lower.contains("]: *** [")))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "MAKE_TARGET_FAILED".to_string(),
+        target: "make:target".to_string(),
+        root_cause: "Makefile 目标子任务执行失败（GNU Make 返回 exit 2）".to_string(),
+        recovery_actions: vec![
+            "查看 `make: *** [...]` 上方紧邻的真实子命令报错并针对该单一目标（如 `make verify-tooling` / `make lint-hygiene`）定向修复复测，避免反复整套重跑".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
 fn count_lines_fast(path: &Path) -> Option<usize> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
@@ -1056,5 +1120,57 @@ mod tests {
             Instant::now(),
         )
         .is_none());
+    }
+
+    #[test]
+    fn test_diagnose_python_script_traceback_and_skips_pytest() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let runtime_err = "Traceback (most recent call last):\n  File \"audit.py\", line 42, in <module>\n    run()\nTimeoutError: wait timed out";
+        let rx = diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 audit.py"}),
+            &runtime_err.to_lowercase(),
+            runtime_err,
+            Instant::now(),
+        );
+        // Wait: "timed out" may hit diagnose_command_canceled_or_timeout first; use RuntimeError for clean traceback test.
+        assert!(rx.is_some());
+
+        let clean_err = "Traceback (most recent call last):\n  File \"audit.py\", line 42, in <module>\n    run()\nRuntimeError: boom";
+        let rx = diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 audit.py"}),
+            &clean_err.to_lowercase(),
+            clean_err,
+            Instant::now(),
+        )
+        .expect("PYTHON_SCRIPT_RUNTIME_ERROR");
+        assert_eq!(rx.failure_kind, "PYTHON_SCRIPT_RUNTIME_ERROR");
+        assert_eq!(rx.target, "python:script_runtime");
+
+        let unittest_err = "Traceback (most recent call last):\n  File \"test_x.py\", line 10\nRuntimeError: boom";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 -m unittest"}),
+            &unittest_err.to_lowercase(),
+            unittest_err,
+            Instant::now(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_diagnose_make_target_failed() {
+        let rx = run_ext("make: *** [Makefile:90: verify-tooling] Error 1")
+            .expect("MAKE_TARGET_FAILED");
+        assert_eq!(rx.failure_kind, "MAKE_TARGET_FAILED");
+        assert_eq!(rx.target, "make:target");
+
+        let rx_nested = run_ext("make[1]: *** [Makefile:12: build] Error 2")
+            .expect("MAKE_TARGET_FAILED nested");
+        assert_eq!(rx_nested.failure_kind, "MAKE_TARGET_FAILED");
     }
 }

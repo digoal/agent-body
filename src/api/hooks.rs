@@ -394,14 +394,14 @@ impl AgentHookEngine {
             class.reason = "命中资源锁/依赖爆炸半径/安全红线冲突，自动升级为悲观强门禁 (PESSIMISTIC_LOCK)".to_string();
         }
 
-        let target_id = path_opt
+        let full_target = path_opt
             .map(|p| p.to_string())
             .or_else(|| port_opt.map(|p| format!("port:{}", p)))
             .or_else(|| service_opt.map(|s| format!("service:{}", s)))
-            .or_else(|| {
-                Self::extract_command_str(args).map(|c| c.chars().take(120).collect())
-            })
+            .or_else(|| Self::extract_command_str(args).map(|c| c.to_string()))
             .unwrap_or_default();
+        let (target_id, target_hash, target_truncated) =
+            super::hooks_telemetry::build_target_meta(&full_target);
         let is_critical = critical_blocked || warnings.iter().any(|w| w.contains("CRITICAL"));
         if runtime_mode == RuntimeMode::ShadowAb {
             let elapsed_us = t0.elapsed().as_micros() as i64;
@@ -443,6 +443,8 @@ impl AgentHookEngine {
                     "warnings_count": warnings.len(),
                     "warnings": warnings,
                     "reason": class.reason,
+                    "target_hash": target_hash,
+                    "target_truncated": target_truncated,
                 })),
         );
 
@@ -785,7 +787,7 @@ impl AgentHookEngine {
                 };
             }
             let cmd_str = Self::extract_command_str(args).unwrap_or("");
-            let exit_code = Self::parse_exit_code(err_str);
+            let exit_code = super::hooks_telemetry::parse_exit_code(err_str);
             if crate::hooks::bridge_helpers::is_benign_search_no_match(cmd_str, exit_code, err_str) {
                 return PostHookResult {
                     recorded: false,
@@ -800,7 +802,7 @@ impl AgentHookEngine {
                 crate::audit::AuditEventInput::in_agent("hook", "hook_post_recovery", tool_name)
                     .with_concurrency_mode(mode_str.clone())
                     .with_outcome("failed")
-                    .with_delta(Self::build_failure_telemetry_delta(args, err_str)),
+                    .with_delta(super::hooks_telemetry::build_failure_telemetry_delta(args, err_str)),
             );
             return PostHookResult {
                 recorded: false,
@@ -875,12 +877,12 @@ impl AgentHookEngine {
             }
         }
 
-        let target_id = path_opt
+        let full_target = path_opt
             .map(|p| p.to_string())
-            .or_else(|| {
-                Self::extract_command_str(args).map(|c| c.chars().take(120).collect())
-            })
+            .or_else(|| Self::extract_command_str(args).map(|c| c.to_string()))
             .unwrap_or_default();
+        let (target_id, target_hash, target_truncated) =
+            super::hooks_telemetry::build_target_meta(&full_target);
         crate::audit::AuditLogger::record_best_effort(
             &self.storage,
             crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", tool_name)
@@ -890,6 +892,8 @@ impl AgentHookEngine {
                 .with_delta(serde_json::json!({
                     "affected_services": affected,
                     "args": args,
+                    "target_hash": target_hash,
+                    "target_truncated": target_truncated,
                 })),
         );
 
@@ -900,86 +904,6 @@ impl AgentHookEngine {
             concurrency_mode: mode_str,
             recovery_prescription: None,
         }
-    }
-
-    fn mask_home_and_redact(raw: &str) -> String {
-        let redacted = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(raw);
-        let home = crate::config::home_dir().to_string_lossy().to_string();
-        if home.len() > 1 { redacted.replace(&home, "<HOME>") } else { redacted }
-    }
-
-    fn parse_exit_code(err_str: &str) -> Option<i64> {
-        let lower = err_str.to_ascii_lowercase();
-        for pat in ["exited with code ", "exit code ", "exitcode="] {
-            if let Some(pos) = lower.find(pat) {
-                let rest = lower[pos + pat.len()..].trim_start();
-                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
-                if let Ok(code) = digits.parse::<i64>() {
-                    return Some(code);
-                }
-            }
-        }
-        None
-    }
-
-    fn build_error_snippet(err_str: &str) -> String {
-        const MAX_AUDIT_ERROR_SNIPPET_CHARS: usize = 800;
-        if err_str.trim().is_empty() {
-            return String::new();
-        }
-        let prepared = if err_str.len() <= 64 * 1024 {
-            Self::mask_home_and_redact(err_str)
-        } else {
-            let pre = crate::hooks::bridge_helpers::extract_head_tail_error_snippet(
-                err_str,
-                MAX_AUDIT_ERROR_SNIPPET_CHARS * 2,
-            );
-            Self::mask_home_and_redact(&pre)
-        };
-        crate::hooks::bridge_helpers::extract_head_tail_error_snippet(
-            &prepared,
-            MAX_AUDIT_ERROR_SNIPPET_CHARS,
-        )
-    }
-
-    fn build_command_skeleton(args: &Value) -> Option<String> {
-        let raw = args.get("command").or_else(|| args.get("CommandLine")).and_then(|v| v.as_str())?;
-        let mut parts = Vec::new();
-        for tok in raw.split_whitespace().take(10) {
-            if let Some((k, _)) = tok.split_once('=') {
-                let ku = k.to_ascii_uppercase();
-                if ["TOKEN", "KEY", "SECRET", "PASS", "PWD", "AUTH", "CREDENTIAL"].iter().any(|s| ku.contains(s)) {
-                    parts.push(format!("{k}=<REDACTED>"));
-                    continue;
-                }
-            }
-            let cleaned = if (tok.starts_with('"') && tok.ends_with('"')) || (tok.starts_with('\'') && tok.ends_with('\'')) {
-                "<STR>".to_string()
-            } else {
-                tok.to_string()
-            };
-            parts.push(cleaned);
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        let skel = Self::mask_home_and_redact(&parts.join(" "));
-        Some(skel.chars().take(160).collect())
-    }
-
-    fn build_failure_telemetry_delta(args: &Value, err_str: &str) -> Value {
-        let mut delta = serde_json::Map::new();
-        delta.insert("error_snippet".to_string(), Value::String(Self::build_error_snippet(err_str)));
-        if let Some(skel) = Self::build_command_skeleton(args) {
-            delta.insert("command_skeleton".to_string(), Value::String(skel));
-        }
-        if let Some(code) = Self::parse_exit_code(err_str) {
-            delta.insert("exit_code".to_string(), Value::from(code));
-        }
-        if let Some(target) = args.get("path").or_else(|| args.get("file_path")).or_else(|| args.get("target")).and_then(|v| v.as_str()) {
-            delta.insert("target_hint".to_string(), Value::String(Self::mask_home_and_redact(target)));
-        }
-        Value::Object(delta)
     }
 }
 

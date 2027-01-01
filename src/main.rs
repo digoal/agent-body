@@ -7,6 +7,7 @@ mod cli_args;
 mod cli_emp_args;
 mod cli_fact_subcommands;
 mod cli_memory_args;
+mod cli_ops_args;
 mod cli_role_args;
 mod cli_subcommands;
 mod cli_wave4_args;
@@ -24,6 +25,17 @@ fn cli_misroute_hint(raw_args: &[String]) -> Option<&'static str> {
         }
         ("feedback", "issue-signals" | "issue-candidates") | ("issue-candidates", _) => {
             Some("请改用 `agent-body body issue-candidates --window 14d --json`")
+        }
+        ("body", "role") => Some("`role` 为顶层命令，请改用 `agent-body role --help`"),
+        ("body", "evolution" | "scorecard" | "feature-scorecard")
+            if raw_args.iter().any(|a| a == "--format" || a.starts_with("--format=")) =>
+        {
+            Some("`body evolution` 不支持 `--format`，请改用 `--json`（如 `agent-body body evolution --window 14d --json`）")
+        }
+        ("body", "session")
+            if raw_args.get(2).map(String::as_str).is_some_and(|s| s.starts_with('-') && s != "--help" && s != "-h") =>
+        {
+            Some("`body session` 需要子命令，请运行 `agent-body body session --help` 或顶层 `agent-body sessions --help`")
         }
         ("env", "gc") => Some("请改用 `agent-body gc --help`"),
         ("cluster", _) => Some("请改用 `agent-body mesh --help`"),
@@ -725,6 +737,10 @@ mod tests {
         assert!(cli_misroute_hint(&["env".into(), "gc".into()]).is_some());
         assert!(cli_misroute_hint(&["cluster".into(), "--help".into()]).is_some());
         assert!(cli_misroute_hint(&["storage".into(), "cold-export".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "role".into(), "--help".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "evolution".into(), "--format".into(), "json".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "session".into(), "--json".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "session".into(), "reclaim".into(), "s1".into(), "--json".into()]).is_none());
         assert!(cli_misroute_hint(&["body".into(), "vitals".into()]).is_none());
             })
             .expect("spawn cli parse test thread")

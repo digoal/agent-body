@@ -54,6 +54,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "name": "MCP 工具 Schema、Web REST API、Parity 矩阵与 UI",
         "paths": [
             "src/api/mcp_schemas.rs",
+            "src/api/mcp_schemas_core.rs",
             "src/api/mcp_schemas_ops.rs",
             "src/api/mcp_tools/",
             "src/web/server.rs",
@@ -647,11 +648,11 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                         f"{rel}:{ln} body_state action 数漂移: 声明 {m.group(1)}，源码为 {body_state_action_cnt}"
                     )
 
-    # --- CC-2: src/config/types.rs 结构体字段 <-> config.example.toml 双向校验 ---
-    types_p = ROOT / "src/config/types.rs"
+    # --- CC-2: src/config/types*.rs 结构体字段 <-> config.example.toml 双向校验 ---
     cfg_p = ROOT / "config.example.toml"
-    if types_p.exists() and cfg_p.exists():
-        types_txt = types_p.read_text(encoding="utf-8")
+    type_files = sorted((ROOT / "src/config").glob("types*.rs"))
+    if type_files and cfg_p.exists():
+        types_txt = "\n".join(p.read_text(encoding="utf-8") for p in type_files)
         cfg_txt = cfg_p.read_text(encoding="utf-8")
         for sname, body in re.findall(r"pub struct (\w+)\s*\{([^}]+)\}", types_txt):
             if sname == "Config":
@@ -681,10 +682,12 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "src/lib.rs",
         "src/main.rs",
         "src/cli_args.rs",
+        "src/cli_ops_args.rs",
         "src/cli_subcommands.rs",
         "src/benchmark/ledger.rs",
         "src/feedback/probes.rs",
         "src/config/types.rs",
+        "src/config/types_ext.rs",
     ):
         sp = ROOT / src_rel
         if not sp.exists():
