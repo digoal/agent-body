@@ -446,8 +446,13 @@ fn diagnose_shell_quote_syntax_error(
 fn diagnose_cli_usage_error(err_lower: &str, t0: Instant) -> Option<FailureRecoveryPrescription> {
     if !(err_lower.contains("usage: ")
         || err_lower.contains("unrecognized arguments")
+        || err_lower.contains("unrecognized subcommand")
         || err_lower.contains("unexpected argument")
+        || err_lower.contains("unexpected subcommand")
+        || err_lower.contains("invalid value '")
         || err_lower.contains("unknown flag")
+        || err_lower.contains("unknown option")
+        || err_lower.contains("illegal option")
         || err_lower.contains("the following arguments are required"))
     {
         return None;
@@ -526,7 +531,11 @@ fn diagnose_python_inline_script_error(
 ) -> Option<FailureRecoveryPrescription> {
     let is_inline_py =
         err_lower.contains("file \"<string>\"") || err_lower.contains("file \"<stdin>\"");
-    if !is_inline_py {
+    let is_adhoc_py_tb = err_lower.contains("traceback (most recent call last):")
+        && (err_lower.contains("syntaxerror:")
+            || err_lower.contains("indentationerror:")
+            || err_lower.contains("jsondecodeerror"));
+    if !(is_inline_py || is_adhoc_py_tb) {
         return None;
     }
     let cmd_lower = args
@@ -544,6 +553,11 @@ fn diagnose_python_inline_script_error(
         return None;
     }
     let has_py_err = err_lower.contains("syntaxerror:")
+        || err_lower.contains("indentationerror:")
+        || err_lower.contains("nameerror:")
+        || err_lower.contains("attributeerror:")
+        || err_lower.contains("valueerror:")
+        || err_lower.contains("indexerror:")
         || err_lower.contains("keyerror:")
         || err_lower.contains("typeerror:")
         || err_lower.contains("jsondecodeerror");
@@ -1005,5 +1019,42 @@ mod tests {
             assert_eq!(rx_rs.failure_kind, "RUST_ENV_OR_IMPORT_ERROR");
             assert!(rx_rs.recovery_actions.join(" ").len() < 300);
         }
+    }
+
+    #[test]
+    fn test_wave12_cli_usage_and_python_rules() {
+        for err in [
+            "error: unrecognized subcommand 'scorecard'",
+            "error: invalid value 'foo' for '--window <WINDOW>'",
+            "ls: illegal option -- z",
+            "error: unknown option '--days'",
+        ] {
+            let rx = run_ext(err).expect("CLI_USAGE_ERROR");
+            assert_eq!(rx.failure_kind, "CLI_USAGE_ERROR", "err={err}");
+        }
+
+        for err in [
+            "File \"<string>\", line 1\nIndentationError: unexpected indent",
+            "File \"<string>\", line 1\nNameError: name 'foo' is not defined",
+            "File \"<stdin>\", line 2\nAttributeError: 'NoneType' object has no attribute 'get'",
+            "File \"<string>\", line 1\nValueError: invalid literal",
+            "File \"<string>\", line 1\nIndexError: list index out of range",
+            "Traceback (most recent call last):\n  File \"tmp.py\", line 3\njson.decoder.JSONDecodeError: Expecting value",
+        ] {
+            let rx = run_ext(err).expect("PYTHON_INLINE_SCRIPT_ERROR");
+            assert_eq!(rx.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR", "err={err}");
+        }
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let pytest_err = "Traceback (most recent call last):\n  File \"test_a.py\", line 1\nSyntaxError: invalid syntax\npytest failed";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "pytest -q"}),
+            &pytest_err.to_lowercase(),
+            pytest_err,
+            Instant::now(),
+        )
+        .is_none());
     }
 }

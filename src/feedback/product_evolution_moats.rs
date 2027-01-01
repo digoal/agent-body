@@ -702,7 +702,7 @@ fn parse_rfc3339_ts(raw: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.timestamp())
 }
 
-pub(super) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
+pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
     const KEYS: &[&str] = &["error_snippet", "root_cause", "error", "reason", "detail"];
     const PROTECT: &[&str] = &[
         "no such file or directory", "enoent", "permission denied", "connection refused",
@@ -727,11 +727,33 @@ pub(super) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
     if texts.iter().any(|low| PROTECT.iter().any(|p| low.contains(p))) {
         return false;
     }
-    texts.iter().any(|low| {
+    if texts.iter().any(|low| {
         EXCLUDE.iter().any(|pat| low.contains(pat))
             || (low.contains("running ") && low.contains(" test"))
             || (low.contains("suites=") && low.contains("failed="))
-    })
+    }) {
+        return true;
+    }
+    let Some(skel) = obj.get("command_skeleton").and_then(Value::as_str) else {
+        return false;
+    };
+    let skel_low = skel.to_ascii_lowercase();
+    let is_tdd_wrapper = skel_low.contains("distill --kind build_test")
+        || skel_low.contains("verify_webui_e2e")
+        || skel_low.contains("build_decks_")
+        || (skel_low.contains("wave") && skel_low.contains("_run_verify"))
+        || skel_low.contains("citizen_sync")
+        || skel_low.contains("evolution_manifest");
+    if is_tdd_wrapper {
+        return true;
+    }
+    skel_low.contains("distill --kind search_list")
+        && texts.iter().any(|low| {
+            low.contains("no output from the command")
+                || low.contains("exit_code=1")
+                || low.contains("exited with code 1")
+                || low.trim() == "exit 1"
+        })
 }
 
 fn contains_high_conf_secret(text: &str) -> bool {
@@ -887,5 +909,27 @@ mod tests {
             .collect();
         half_claims.extend((5..10).map(|i| mk_claim(i, ClaimStatus::Pass)));
         assert_eq!(resolve_overall_verdict(0, 85.0, &half_claims), "healthy");
+    }
+
+    #[test]
+    fn wave12_tdd_filter_checks_command_skeleton_and_keeps_protect() {
+        let mut ev = mk_audit_event("ev-tdd-1");
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "agent-body distill --kind build_test --shell 'cargo test'",
+            "error_snippet": "Command exited with code 2."
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "agent-body distill --kind search_list --shell 'rg foo src/'",
+            "error_snippet": "No output from the command."
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "agent-body distill --kind build_test --shell 'cargo test'",
+            "error_snippet": "Permission denied (os error 13)"
+        });
+        assert!(!is_tdd_compile_or_test(&ev));
     }
 }

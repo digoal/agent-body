@@ -231,6 +231,11 @@ pub fn classify_failure(
         return FailureClass::ResourceConflict;
     }
 
+    // 4.5 Python inline/indentation errors (avoid "unexpected indent" matching "expected " in step 5)
+    if contains_any(&combined, &["python_inline_script_error", "indentationerror"]) {
+        return FailureClass::VerificationFail;
+    }
+
     // 5. Schema / Argument mismatch
     if contains_any(
         &combined,
@@ -325,9 +330,25 @@ pub fn classify_failure(
             "virtual environment",
             "not set",
             "missing env",
+            "agent_body_not_initialized",
+            "not_initialized",
+            "尚未初始化",
         ],
     ) {
         return FailureClass::EnvContract;
+    }
+
+    // 6.5 Cancellation / Output truncation (avoid misclassifying as verification failure when paired with exit code)
+    if contains_any(
+        &combined,
+        &[
+            "output_truncated",
+            "output was truncated",
+            "context canceled",
+            "context deadline exceeded",
+        ],
+    ) {
+        return FailureClass::TransientIoNet;
     }
 
     // 7. Verification / Test / Build / Integrity failures
@@ -353,6 +374,8 @@ pub fn classify_failure(
             "cannot borrow",
             "syntax error",
             "syntaxerror",
+            "indentationerror",
+            "python_inline_script_error",
             "typeerror",
             "referenceerror",
             "build failed",
@@ -698,5 +721,25 @@ mod tests {
             .count();
         let pct = classified as f64 / samples.len() as f64;
         assert!(pct >= 0.90, "expected >= 90% non-other, got {:.1}% ({classified}/{})", pct * 100.0, samples.len());
+    }
+
+    #[test]
+    fn wave11_classifies_legacy_other_codes_and_combined_truncation() {
+        assert_eq!(
+            classify_failure("run_command", Some("AGENT_BODY_NOT_INITIALIZED"), "仓库尚未初始化"),
+            FailureClass::EnvContract
+        );
+        assert_eq!(
+            classify_failure("run_command", Some("OUTPUT_TRUNCATED"), "Command exited with code 1. output was truncated"),
+            FailureClass::TransientIoNet
+        );
+        assert_eq!(
+            classify_failure("run_command", None, "Command exited with code 2. context canceled"),
+            FailureClass::TransientIoNet
+        );
+        assert_eq!(
+            classify_failure("run_command", Some("PYTHON_INLINE_SCRIPT_ERROR"), "IndentationError: unexpected indent"),
+            FailureClass::VerificationFail
+        );
     }
 }

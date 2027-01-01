@@ -491,12 +491,21 @@ pub fn extract_cli_arg_skeleton(args: &[String]) -> String {
             }
         } else if tok.starts_with('-') {
             seen_flag = true;
+            if tok.len() == 2
+                && tok.as_bytes()[1].is_ascii_alphabetic()
+                && flags.len() < 8
+                && !flags.contains(tok)
+            {
+                flags.push(tok.clone());
+            }
         } else if !seen_flag
             && subcmds.len() < 2
             && !tok.is_empty()
             && tok.len() <= 24
             && tok.as_bytes()[0].is_ascii_lowercase()
-            && tok.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+            && tok
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
             && SecretRedactor::redact_preserving_newlines(tok) == *tok
         {
             subcmds.push(tok.clone());
@@ -524,5 +533,30 @@ pub fn extract_json_keys_skeleton(val: &serde_json::Value) -> Vec<String> {
         .collect();
     keys.sort();
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_cli_arg_skeleton;
+
+    #[test]
+    fn wave12_skeleton_keeps_short_flags_and_alnum_subcmds() {
+        let args: Vec<String> = ["agent-body", "body", "wave5_cmd", "-n", "10", "--days=14"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(extract_cli_arg_skeleton(&args), "body wave5_cmd -n --days");
+
+        let secret_args: Vec<String> = [
+            "agent-body",
+            "-h",
+            "/etc/passwd",
+            "--token=sk-1234567890123456789012",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(extract_cli_arg_skeleton(&secret_args), "-h --token");
+    }
 }
 

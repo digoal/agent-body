@@ -152,7 +152,8 @@ pub(super) fn handle_body_telemetry(
                 }
             }
         }
-        BodyCommands::Evolution { window, snapshot, history, features, json } => {
+        BodyCommands::Evolution { window, days, snapshot, history, features, json } => {
+            let window = days.map(|d| format!("{d}d")).unwrap_or(window);
             let history_limit = history.clamp(1, 100);
             let mut report = agent_body::feedback::product_evolution::ProductEvolutionEngine::evaluate(
                 storage,
@@ -309,11 +310,12 @@ pub(super) fn handle_body_telemetry(
                 anyhow::anyhow!("无效的隐私分级 '{}': 仅支持 l0 | l1 | l2", args.tier)
             })?;
             let cfg = Config::load_effective_or_default();
+            let window = args.days.map(|d| format!("{d}d")).unwrap_or(args.window);
             let rep = IssueFlywheelEngine::collect_candidates(
                 storage,
                 &cfg,
                 &IssueCandidatesOptions {
-                    window: args.window,
+                    window,
                     min_count: args.min_count,
                     tier: parsed_tier,
                     category_filter: args.category,
@@ -693,6 +695,7 @@ pub(super) fn handle_body_telemetry(
                     session_id,
                     apply,
                     note_dir,
+                    json: _json,
                 } => {
                     let rep = reclaim_session(&session_id, !apply, note_dir.as_deref(), None)?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);

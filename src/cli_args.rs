@@ -428,10 +428,12 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "终局罗盘 v2 产品自进化可观测性体检（v2_endgame：B/C/A/R1 10 项护城河断言、G1~G3 护栏与决策队列）")]
+    #[command(visible_alias = "scorecard", alias = "feature-scorecard", about = "终局罗盘 v2 产品自进化可观测性体检（v2_endgame：B/C/A/R1 10 项护城河断言、G1~G3 护栏与决策队列）")]
     Evolution {
         #[arg(long, default_value = "7d")]
         window: String,
+        #[arg(long, help = "窗口天数别名（如 --days 14 等价于 --window 14d）")]
+        days: Option<u32>,
         #[arg(long, default_value_t = false)]
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
@@ -749,6 +751,8 @@ pub(crate) enum SessionCommands {
         apply: bool,
         #[arg(long, help = "可复用环境备忘笔记目录（默认 ~/new/note/）")]
         note_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = false, help = "以 JSON 输出回收结果（默认已为 JSON，保留兼容）")]
+        json: bool,
     },
 }
 

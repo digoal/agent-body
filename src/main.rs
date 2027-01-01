@@ -15,6 +15,23 @@ use cli_args::*;
 
 mod cli_handlers;
 
+fn cli_misroute_hint(raw_args: &[String]) -> Option<&'static str> {
+    let first = raw_args.first().map(String::as_str)?;
+    let second = raw_args.get(1).map(String::as_str).unwrap_or("");
+    match (first, second) {
+        ("feedback", "evolution" | "scorecard" | "evolution-report") | ("evolution", _) => {
+            Some("请改用 `agent-body body evolution --window 14d --features`（或别名 `agent-body body scorecard`）")
+        }
+        ("feedback", "issue-signals" | "issue-candidates") | ("issue-candidates", _) => {
+            Some("请改用 `agent-body body issue-candidates --window 14d --json`")
+        }
+        ("env", "gc") => Some("请改用 `agent-body gc --help`"),
+        ("cluster", _) => Some("请改用 `agent-body mesh --help`"),
+        ("storage", "cold-export") => Some("请改用 `agent-body storage export --cold --help`"),
+        _ => None,
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(unix)]
     // SAFETY: Resetting SIGPIPE (13) to SIG_DFL (0) at single-threaded process startup
@@ -47,6 +64,9 @@ fn main() -> Result<()> {
                     "cli_arg_error",
                     &skel,
                 );
+                if let Some(hint) = cli_misroute_hint(&raw_args) {
+                    eprintln!("💡 提示: {hint}");
+                }
             }
             e.exit();
         }
@@ -696,6 +716,16 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["agent-body", "body", "emp", "init", "--tenant", "acme", "--role-family", "pg-dba", "--name", "demo"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "emp", "report", "deid:acme:pg-dba:001", "--cadence", "weekly", "--format", "html", "--narrative"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "scorecard", "--days", "14", "--features"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "feature-scorecard", "--days", "7"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "issue-candidates", "--days", "14", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "session", "reclaim", "s1", "--json"]).is_ok());
+        assert!(cli_misroute_hint(&["feedback".into(), "evolution".into()]).is_some());
+        assert!(cli_misroute_hint(&["feedback".into(), "issue-candidates".into()]).is_some());
+        assert!(cli_misroute_hint(&["env".into(), "gc".into()]).is_some());
+        assert!(cli_misroute_hint(&["cluster".into(), "--help".into()]).is_some());
+        assert!(cli_misroute_hint(&["storage".into(), "cold-export".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "vitals".into()]).is_none());
             })
             .expect("spawn cli parse test thread")
             .join()

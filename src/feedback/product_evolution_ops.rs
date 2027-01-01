@@ -342,7 +342,26 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
         if lower.contains("truncated") || lower.contains("context canceled") || lower.contains("timeout") || lower.contains("timed out") {
             return ("cmd_timeout_or_truncated", "高频命令失败规则库扩展");
         }
-        if lower.contains("exit 1") || lower.contains("exit code 1") || lower.contains("status 1") {
+        let exit_2 = ["exited with code 2.", "exited with code 2 ", "exit code 2.", "exit code 2 "]
+            .iter().any(|p| lower.contains(p))
+            || lower.ends_with("exit code 2")
+            || lower.ends_with("exited with code 2");
+        if exit_2 || lower.contains("usage:") || lower.contains("unrecognized arguments") {
+            return ("cmd_exit_2_usage", "CLI 参数/子命令纠错与用法提示");
+        }
+        if lower.contains("traceback (most recent call last)")
+            || lower.contains("syntaxerror")
+            || lower.contains("nameerror")
+            || lower.contains("importerror")
+            || lower.contains("modulenotfounderror")
+        {
+            return ("python_script_error", "内联/脚本 Python 语法与依赖自检处方");
+        }
+        let exit_1 = lower.contains("exit 1") || lower.contains("exit code 1") || lower.contains("exited with code 1") || lower.contains("status 1");
+        if lower.contains("no output from the command") && exit_1 {
+            return ("cmd_silent_exit_1", "静默非零退出检查（区分只读探测与真实失败）");
+        }
+        if exit_1 {
             return ("cmd_exit_1", "高频命令失败规则库扩展");
         }
     }
@@ -551,5 +570,13 @@ mod tests {
         assert!(report.signals.iter().any(|s| s.signal_id == "b3-live-falsification-samples"));
         assert!(!report.signals.iter().any(|s| s.signal_id == "shadow-ab-samples"));
         Ok(())
+    }
+
+    #[test]
+    fn test_wave11_classify_failure_signature_splits_generic_failures() {
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. usage: foo").0, "cmd_exit_2_usage");
+        assert_eq!(classify_failure_signature("run_command", "Traceback (most recent call last): NameError: x").0, "python_script_error");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 1. No output from the command.").0, "cmd_silent_exit_1");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 22. curl failed").0, "generic_failure");
     }
 }

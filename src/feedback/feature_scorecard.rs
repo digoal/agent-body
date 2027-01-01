@@ -548,7 +548,7 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
             "kernel_event_log(stream=de_identity)",
             "kernel_event_log(stream=de_okr_contract)",
             "kernel_event_log(stream=de_report_snapshot)",
-            "hook_telemetry(kind=digital_employee_ops)",
+            "hook_telemetry(kind=digital_employee_ops|emp_exec_brief|emp_hr_pip|emp_self_retro|emp_commitment_followup)",
         ],
     },
     FeatureKpiContract {

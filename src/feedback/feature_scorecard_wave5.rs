@@ -258,9 +258,18 @@ pub(super) fn eval_fde_role_pack(inputs: &EvalInputs) -> RawScore {
 }
 
 /// #24 `digital_employee_ops`:
-/// 数字员工身份建档、换脑/轮岗、OKR 评估与日报/周报合规遥测评分。
+/// 数字员工身份建档、换脑/轮岗、OKR 评估、日报/周报合规与 RFC 40 高管/HR/自复盘遥测评分。
 pub(super) fn eval_digital_employee_ops(inputs: &EvalInputs) -> RawScore {
-    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["digital_employee_ops"]);
+    let evs = events_of_kinds(
+        &inputs.hook_telemetry_events,
+        &[
+            "digital_employee_ops",
+            "emp_exec_brief",
+            "emp_hr_pip",
+            "emp_self_retro",
+            "emp_commitment_followup",
+        ],
+    );
     if evs.is_empty() {
         return RawScore::default();
     }
@@ -284,7 +293,11 @@ pub(super) fn eval_digital_employee_ops(inputs: &EvalInputs) -> RawScore {
             | ("bind_alias", "bound")
             | ("okr_set", "saved")
             | ("okr_checkin", "recorded")
-            | ("okr_eval", "exceeding" | "on_track" | "needs_attention") => good += 1,
+            | ("okr_eval", "exceeding" | "on_track" | "needs_attention")
+            | ("summary", "ok")
+            | ("self_retro_commit", "verified")
+            | ("commitment_followup", "improved" | "flat")
+            | ("closed_passed", "closed_passed") => good += 1,
             ("report_save", "daily" | "weekly") => {
                 good += 1;
                 reports_saved += 1;
@@ -300,7 +313,13 @@ pub(super) fn eval_digital_employee_ops(inputs: &EvalInputs) -> RawScore {
                 bad += 1;
                 vetoes += 1;
             }
-            ("lifecycle", "pip_restricted") | ("okr_eval", "at_risk_red") => bad += 1,
+            ("lifecycle", "pip_restricted")
+            | ("okr_eval", "at_risk_red")
+            | ("self_retro_commit", "unverified_claims")
+            | ("commitment_followup", "regressed")
+            | ("created", "created")
+            | ("closed_extended", "closed_extended")
+            | ("closed_retired", "closed_retired") => bad += 1,
             _ => {}
         }
     }
@@ -413,5 +432,24 @@ mod tests {
         let de = eval_digital_employee_ops(&inputs);
         assert!((de.primary_value.unwrap_or(0.0) - (5.0 / 6.0)).abs() < 1e-6);
         assert!((de.counter_value.unwrap_or(0.0) - (1.0 / 6.0)).abs() < 1e-6);
+
+        // Wave 12: RFC 40 emitter-evaluator parity
+        let mut rfc40 = empty_inputs();
+        rfc40.hook_telemetry_events.push(mk_ev("emp_exec_brief", "summary", "ok"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_self_retro", "self_retro_commit", "verified"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_self_retro", "self_retro_commit", "unverified_claims"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_commitment_followup", "commitment_followup", "improved"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_commitment_followup", "commitment_followup", "flat"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_commitment_followup", "commitment_followup", "regressed"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_commitment_followup", "commitment_followup", "pending_data"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_hr_pip", "closed_passed", "closed_passed"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_hr_pip", "created", "created"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_hr_pip", "closed_extended", "closed_extended"));
+        rfc40.hook_telemetry_events.push(mk_ev("emp_hr_pip", "closed_retired", "closed_retired"));
+        let rfc40_score = eval_digital_employee_ops(&rfc40);
+        // good=5 (summary/ok, verified, improved, flat, closed_passed), bad=5 (unverified_claims, regressed, created, closed_extended, closed_retired), pending_data neutral
+        assert_eq!(rfc40_score.sample_size, 11, "rationale={}", rfc40_score.rationale);
+        assert_eq!(rfc40_score.primary_value, Some(0.5), "rationale={}", rfc40_score.rationale);
+        assert_eq!(rfc40_score.counter_value, Some(0.5), "rationale={}", rfc40_score.rationale);
     }
 }

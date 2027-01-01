@@ -114,6 +114,8 @@ pub(crate) struct ChangeWindowStatusArgs {
 pub(crate) struct IssueCandidatesArgs {
     #[arg(long, default_value = "14d")]
     pub window: String,
+    #[arg(long, help = "窗口天数别名（如 --days 14 等价于 --window 14d）")]
+    pub days: Option<u32>,
     #[arg(long, default_value_t = 3)]
     pub min_count: usize,
     #[arg(long, default_value = "l1", help = "外发隐私分级: l0 | l1 | l2")]

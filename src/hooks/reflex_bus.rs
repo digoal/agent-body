@@ -457,15 +457,20 @@ pub fn evaluate_reflex_bus(ctx: &ReflexContext<'_>) -> ReflexDecision {
         return decision;
     }
 
-    if checked_any {
+    if checked_any || ctx.storage.is_some() {
+        let (action_kind, rule_id) = if checked_any {
+            ("allow", "all_passed")
+        } else {
+            ("fast_path", "mutating_no_active_policy")
+        };
         emit_reflex_telemetry(
             ctx.storage,
             ctx.brain_client,
             ctx.tool_name,
-            "allow",
+            action_kind,
             "allow",
             ctx.session_id,
-            "all_passed",
+            rule_id,
             0,
             lat_us,
         );
@@ -742,5 +747,62 @@ forbidden_actions = ["drop table", "rm -rf"]
             ReflexDecision::Block { code, .. } => assert_eq!(code, "ROLE_PACK_REDLINE"),
             other => panic!("expected Block, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn wave12_mutating_without_active_policy_emits_fast_path_zero_inj() {
+        use agent_body_sdk::EventQueryFilter;
+        use crate::hooks::telemetry_sink::HOOK_TELEMETRY_STREAM;
+
+        let cfg = Config::default();
+        let storage = match Storage::open_in_memory() {
+            Ok(s) => s,
+            Err(e) => panic!("open_in_memory failed: {e}"),
+        };
+        let args = json!({"Path": "/tmp/demo.txt", "Content": "ok"});
+        let ctx = ReflexContext {
+            cfg: &cfg,
+            storage: Some(&storage),
+            session_id: "sid-mut-fast",
+            tool_name: "write_file",
+            args: &args,
+            cwd: None,
+            brain_client: "test",
+            employee_ref: None,
+            is_mutating: true,
+        };
+        assert_eq!(evaluate_reflex_bus(&ctx), ReflexDecision::Allow);
+
+        let ro_args = json!({"Path": "/tmp/demo.txt"});
+        let ro_ctx = ReflexContext {
+            cfg: &cfg,
+            storage: Some(&storage),
+            session_id: "sid-ro-fast",
+            tool_name: "read_file",
+            args: &ro_args,
+            cwd: None,
+            brain_client: "test",
+            employee_ref: None,
+            is_mutating: false,
+        };
+        assert_eq!(evaluate_reflex_bus(&ro_ctx), ReflexDecision::Allow);
+
+        let evs = match storage.provider().event_query(&EventQueryFilter {
+            stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
+            ..Default::default()
+        }) {
+            Ok(list) => list,
+            Err(e) => panic!("event_query failed: {e}"),
+        };
+        let reflex_evs: Vec<_> = evs
+            .iter()
+            .filter(|e| e.payload.get("kind").and_then(Value::as_str) == Some("reflex_activation_bus"))
+            .collect();
+        assert_eq!(reflex_evs.len(), 1, "expected only mutating event, got {reflex_evs:?}");
+        assert_eq!(reflex_evs[0].payload.get("action_kind").and_then(Value::as_str), Some("fast_path"));
+        assert_eq!(reflex_evs[0].payload.get("outcome").and_then(Value::as_str), Some("allow"));
+        let detail = reflex_evs[0].payload.get("detail").and_then(Value::as_str).unwrap_or("");
+        assert!(detail.contains("inj_bytes=0"), "detail={detail}");
+        assert!(detail.contains("rule=mutating_no_active_policy"), "detail={detail}");
     }
 }

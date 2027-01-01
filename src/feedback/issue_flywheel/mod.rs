@@ -467,7 +467,10 @@ impl IssueFlywheelEngine {
                     &ev.created_at, client, &delta_str, None,
                 );
             }
-            if cat == "hook_post_recovery" && outcome == "failed" {
+            if cat == "hook_post_recovery"
+                && outcome == "failed"
+                && !crate::feedback::product_evolution_moats::is_tdd_compile_or_test(ev)
+            {
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
                     "prescription_miss", "P1", comp, &format!("aopcc_miss:{comp}"),
@@ -1086,6 +1089,30 @@ mod tests {
             out_path: Some(PathBuf::from("/tmp/safe/../escape.md")), ..Default::default()
         });
         assert!(err.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn test_wave11_flywheel_skips_tdd_compile_exit_101_prescription_miss() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let cfg = Config::default();
+        for i in 0..2 {
+            storage.insert_audit_event(&mk_audit(
+                &format!("tdd-{i}"),
+                "hook_post_recovery",
+                "run_command",
+                "cargo test",
+                "failed",
+                1200,
+                serde_json::json!({"error_snippet": "Command exited with code 101. error[E0308]: mismatched types"}),
+                60 + i,
+            ))?;
+        }
+        let rep = IssueFlywheelEngine::collect_candidates(&storage, &cfg, &IssueCandidatesOptions {
+            window: "7d".into(), min_count: 2, tier: PrivacyTier::L1,
+            category_filter: Some("prescription_miss".into()), repo: DEFAULT_GITHUB_REPO.into(), include_reported: false,
+        })?;
+        assert!(rep.candidates.is_empty(), "TDD compile/test exit 101 must not trigger prescription_miss: {:?}", rep.candidates);
         Ok(())
     }
 }

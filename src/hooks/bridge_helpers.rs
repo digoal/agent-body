@@ -397,8 +397,19 @@ fn is_readonly_search_command(cmd: &str) -> bool {
         }
     }
     let target = pipes[idx - 1].as_str();
+    if split_unquoted(target, &[">"]).len() > 1 {
+        return false;
+    }
     if let Some(inner) = unwrap_distill_shell_cmd(target) {
         return is_readonly_search_command(&inner);
+    }
+    if matches!(
+        extract_effective_binary(target).as_deref(),
+        Some("agent-body" | "agent_body" | "distill")
+    ) && target.contains("distill")
+        && (target.contains("--kind search_list") || target.contains("--kind=search_list"))
+    {
+        return true;
     }
     matches!(
         extract_effective_binary(target).as_deref(),
@@ -1071,6 +1082,26 @@ mod tests {
         ));
         assert!(!is_benign_search_no_match(
             "agent-body distill --shell 'cargo test --lib'",
+            Some(1),
+            "Command exited with code 1."
+        ));
+    }
+
+    #[test]
+    fn test_wave12_distill_search_list_with_nested_or_truncated_quotes() {
+        use super::is_benign_search_no_match;
+        assert!(is_benign_search_no_match(
+            "agent-body distill --kind search_list --shell 'rg -n \"foo'bar\" src/",
+            Some(1),
+            "No output from the command."
+        ));
+        assert!(is_benign_search_no_match(
+            "agent-body distill --kind=search_list --shell 'rg -n foo src/'",
+            Some(1),
+            "No output from the command."
+        ));
+        assert!(!is_benign_search_no_match(
+            "agent-body distill --kind search_list --shell 'rg -n foo src/' > /tmp/out",
             Some(1),
             "Command exited with code 1."
         ));

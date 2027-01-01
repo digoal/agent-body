@@ -592,6 +592,8 @@ fn count_signal_priorities(signals: &[EvolutionSignal]) -> (usize, usize, usize)
     })
 }
 
+const MAX_STREAM_WINDOW_EVENTS: usize = 10_000;
+
 fn query_stream_window(
     provider: &dyn StorageProvider,
     stream: &str,
@@ -600,10 +602,14 @@ fn query_stream_window(
     let filter = EventQueryFilter {
         stream: Some(stream.to_string()),
         since_iso: since_iso.map(str::to_string),
-        limit: 2_000,
+        limit: 0,
         ..Default::default()
     };
-    provider.event_query(&filter).unwrap_or_default()
+    let mut events = provider.event_query(&filter).unwrap_or_default();
+    if events.len() > MAX_STREAM_WINDOW_EVENTS {
+        events = events.split_off(events.len() - MAX_STREAM_WINDOW_EVENTS);
+    }
+    events
 }
 
 fn collect_inputs_provider(
@@ -1256,6 +1262,32 @@ mod tests {
         assert!(queue.iter().any(|d| d.target_id == "feature:distill" && d.priority == "P0" && d.action == "FIX_DEBT"));
         assert!(queue.iter().any(|d| d.target_id == "feature:token_guard" && d.priority == "P2" && d.action == "SUNSET"));
         assert!(queue.iter().any(|d| d.target_id == "feature:aopcc_recovery" && d.priority == "P2" && d.action == "ACTIVATE"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_query_stream_window_keeps_newest_slice_above_2000() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let base = chrono::Utc::now() - chrono::Duration::seconds(2_100);
+        for i in 0..2_005usize {
+            let ts = (base + chrono::Duration::seconds(i as i64)).to_rfc3339();
+            let ev = agent_body_sdk::KernelEventRecord {
+                schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+                event_id: format!("ev-{i}"),
+                stream: HOOK_TELEMETRY_STREAM.to_string(),
+                event_type: "hook.telemetry.test".to_string(),
+                source_ext: "unit".to_string(),
+                entity_id: Some(format!("e-{i}")),
+                occurred_at: ts,
+                payload: serde_json::json!({"seq": i}),
+                evidence_sha256: "0".repeat(64),
+                action: None,
+            };
+            storage.provider().event_append(HOOK_TELEMETRY_STREAM, &ev)?;
+        }
+        let got = query_stream_window(storage.provider().as_ref(), HOOK_TELEMETRY_STREAM, None);
+        assert_eq!(got.len(), 2_005);
+        assert_eq!(got.last().and_then(|e| e.payload.get("seq").and_then(Value::as_u64)), Some(2_004));
         Ok(())
     }
 }
