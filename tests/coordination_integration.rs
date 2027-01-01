@@ -21,7 +21,7 @@ fn test_concurrent_port_lock_exclusion() {
                 resource_id: "8088".to_string(),
                 scope: LockScope::Exclusive,
                 holder_agent: format!("agent-{}", i),
-                holder_pid: Some(1000 + i as u32),
+                holder_pid: Some(std::process::id()),
                 ttl_seconds: 60,
                 metadata: None,
             };
@@ -467,7 +467,7 @@ fn test_path_traversal_and_symlink_locks_conflict() {
             resource_id: real_file.to_string_lossy().to_string(),
             scope: LockScope::Exclusive,
             holder_agent: "agent-a".to_string(),
-            holder_pid: Some(1001),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -482,7 +482,7 @@ fn test_path_traversal_and_symlink_locks_conflict() {
             resource_id: traversal_path.to_string_lossy().to_string(),
             scope: LockScope::Exclusive,
             holder_agent: "agent-b".to_string(),
-            holder_pid: Some(1002),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -504,7 +504,7 @@ fn test_path_traversal_and_symlink_locks_conflict() {
                 resource_id: symlink_file.to_string_lossy().to_string(),
                 scope: LockScope::Exclusive,
                 holder_agent: "agent-c".to_string(),
-                holder_pid: Some(1003),
+                holder_pid: Some(std::process::id()),
                 ttl_seconds: 60,
                 metadata: None,
             })
@@ -533,7 +533,7 @@ fn test_fencing_tokens_are_strictly_monotonic_across_renew_and_restart() {
                 resource_id: "src/fencing_target.rs".to_string(),
                 scope: LockScope::Exclusive,
                 holder_agent: "agent-fencer".to_string(),
-                holder_pid: Some(2001),
+                holder_pid: Some(std::process::id()),
                 ttl_seconds: 60,
                 metadata: None,
             })
@@ -574,7 +574,7 @@ fn test_fencing_tokens_are_strictly_monotonic_across_renew_and_restart() {
                 resource_id: "src/fencing_target.rs".to_string(),
                 scope: LockScope::Exclusive,
                 holder_agent: "agent-fencer".to_string(),
-                holder_pid: Some(2001),
+                holder_pid: Some(std::process::id()),
                 ttl_seconds: 60,
                 metadata: None,
             })
@@ -599,7 +599,7 @@ fn test_fencing_tokens_are_strictly_monotonic_across_renew_and_restart() {
             resource_id: "src/fencing_target.rs".to_string(),
             scope: LockScope::Exclusive,
             holder_agent: "agent-fencer-2".to_string(),
-            holder_pid: Some(2002),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -628,7 +628,7 @@ fn test_hierarchy_shared_vs_exclusive_matrix() {
             resource_id: "/h/dir/".to_string(),
             scope: LockScope::Shared,
             holder_agent: "agent-1".to_string(),
-            holder_pid: Some(3001),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -644,7 +644,7 @@ fn test_hierarchy_shared_vs_exclusive_matrix() {
             resource_id: "/h/dir/a.rs".to_string(),
             scope: LockScope::Shared,
             holder_agent: "agent-2".to_string(),
-            holder_pid: Some(3002),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -661,7 +661,7 @@ fn test_hierarchy_shared_vs_exclusive_matrix() {
             resource_id: "/h/dir/b.rs".to_string(),
             scope: LockScope::Exclusive,
             holder_agent: "agent-3".to_string(),
-            holder_pid: Some(3003),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -682,7 +682,7 @@ fn test_hierarchy_shared_vs_exclusive_matrix() {
             resource_id: "/h/dir/sub/c.rs".to_string(),
             scope: LockScope::Exclusive,
             holder_agent: "agent-3".to_string(),
-            holder_pid: Some(3003),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })
@@ -700,7 +700,7 @@ fn test_hierarchy_shared_vs_exclusive_matrix() {
             resource_id: "/h/dir/".to_string(),
             scope: LockScope::Shared,
             holder_agent: "agent-4".to_string(),
-            holder_pid: Some(3004),
+            holder_pid: Some(std::process::id()),
             ttl_seconds: 60,
             metadata: None,
         })

@@ -80,6 +80,16 @@ impl Storage {
         self.provider.provider_name()
     }
 
+    /// 轻量级存储存活探针：SQLite 执行 `SELECT 1`，其他后端/自定义 Provider 执行 `list_assets(1)`。
+    /// 保持 `StorageProvider` 核心 66 方法契约零变更。
+    pub fn health_probe(&self) -> Result<()> {
+        if let Some(sqlite) = &self.sqlite {
+            sqlite.health_probe()
+        } else {
+            self.provider.list_assets(1).map(|_| ())
+        }
+    }
+
     /// 批量读取指定实体的 `id -> created_at` 映射（用于全量同步保留真实时间）
     pub fn list_created_at_map(&self, table: &str) -> Result<std::collections::HashMap<String, String>> {
         self.provider.list_created_at_map(table)

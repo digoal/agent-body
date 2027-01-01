@@ -147,6 +147,23 @@ fn parse_open_mode(args: &[&str], vars: &HashMap<String, String>) -> OpenModeKin
     }
 }
 
+const PY_MUTATIONS: &[(&str, &[usize], bool)] = &[
+    ("os.remove", &[0], false), ("os.unlink", &[0], false), ("os.rmdir", &[0], false),
+    ("os.rename", &[0, 1], false), ("os.replace", &[0, 1], false), ("shutil.rmtree", &[0], false),
+    ("shutil.move", &[0, 1], false), ("shutil.copy", &[1], false),
+    ("shutil.copyfile", &[1], false), ("shutil.copy2", &[1], false),
+];
+const NODE_MUTATIONS: &[(&str, &[usize], bool)] = &[
+    ("writeFileSync", &[0], true), ("writeFile", &[0], true),
+    ("appendFileSync", &[0], true), ("appendFile", &[0], true),
+    ("unlinkSync", &[0], true), ("unlink", &[0], true), ("rmSync", &[0], true),
+    ("rmdirSync", &[0], true), ("renameSync", &[0, 1], true), ("copyFileSync", &[1], true),
+];
+const RUBY_MUTATIONS: &[(&str, &[usize], bool)] = &[
+    ("File.write", &[0], true), ("File.delete", &[0], true), ("File.unlink", &[0], true),
+    ("FileUtils.rm_rf", &[0], true), ("FileUtils.rm_f", &[0], true), ("FileUtils.rm", &[0], true),
+];
+
 fn scan_call_arg_indices(
     code: &str,
     rules: &[(&str, &[usize], bool)],
@@ -239,18 +256,6 @@ fn analyze_python_code(
         }
     }
 
-    const PY_MUTATIONS: &[(&str, &[usize], bool)] = &[
-        ("os.remove", &[0], false),
-        ("os.unlink", &[0], false),
-        ("os.rmdir", &[0], false),
-        ("os.rename", &[0, 1], false),
-        ("os.replace", &[0, 1], false),
-        ("shutil.rmtree", &[0], false),
-        ("shutil.move", &[0, 1], false),
-        ("shutil.copy", &[1], false),
-        ("shutil.copyfile", &[1], false),
-        ("shutil.copy2", &[1], false),
-    ];
     scan_call_arg_indices(code, PY_MUTATIONS, &str_vars, cwd, out, seen_targets);
     scan_nested_shell_calls(
         code,
@@ -331,18 +336,6 @@ fn analyze_node_code(
     depth: usize,
 ) {
     let (str_vars, _) = collect_vars(code);
-    const NODE_MUTATIONS: &[(&str, &[usize], bool)] = &[
-        ("writeFileSync", &[0], true),
-        ("writeFile", &[0], true),
-        ("appendFileSync", &[0], true),
-        ("appendFile", &[0], true),
-        ("unlinkSync", &[0], true),
-        ("unlink", &[0], true),
-        ("rmSync", &[0], true),
-        ("rmdirSync", &[0], true),
-        ("renameSync", &[0, 1], true),
-        ("copyFileSync", &[1], true),
-    ];
     scan_call_arg_indices(code, NODE_MUTATIONS, &str_vars, cwd, out, seen_targets);
     scan_nested_shell_calls(
         code,
@@ -412,14 +405,6 @@ fn analyze_ruby_code(
     depth: usize,
 ) {
     let (str_vars, _) = collect_vars(code);
-    const RUBY_MUTATIONS: &[(&str, &[usize], bool)] = &[
-        ("File.write", &[0], true),
-        ("File.delete", &[0], true),
-        ("File.unlink", &[0], true),
-        ("FileUtils.rm_rf", &[0], true),
-        ("FileUtils.rm_f", &[0], true),
-        ("FileUtils.rm", &[0], true),
-    ];
     scan_call_arg_indices(code, RUBY_MUTATIONS, &str_vars, cwd, out, seen_targets);
     for idx in find_call_sites(code, "File.open", true, false) {
         if let Some(inner) = extract_paren_body(&code[idx + 9..]) {

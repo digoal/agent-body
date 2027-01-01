@@ -199,6 +199,14 @@ impl ContinuityManager {
         out
     }
 
+    fn is_unsafe_active_file(path: &str) -> bool {
+        let lower = path.to_ascii_lowercase();
+        path.split(['/', '\\']).any(|seg| seg == "..")
+            || [".env", ".ssh/", "id_rsa", "id_ed25519", "audit_signing.key", "/etc/shadow", "/etc/passwd", "credentials.json"]
+                .iter()
+                .any(|s| lower.contains(s))
+    }
+
     fn clean_vec(items: Vec<String>, max_items: usize, item_max_chars: usize) -> Vec<String> {
         items
             .into_iter()
@@ -299,7 +307,11 @@ impl ContinuityManager {
             let dirty = Self::collect_dirty_git_files(workspace_root_preview.as_deref(), 20);
             Self::clean_vec(dirty, 20, 120)
         } else {
-            Self::clean_vec(input.active_files, 20, 120)
+            let cleaned = Self::clean_vec(input.active_files, 20, 120);
+            cleaned.iter().filter(|f| Self::is_unsafe_active_file(f)).for_each(|f| {
+                eprintln!("[Continuity][WARN] active_files 包含敏感或越界子路径: {}", f);
+            });
+            cleaned
         };
         let mut active_locks = Self::clean_vec(input.active_locks, 4, 80);
         if active_locks.is_empty() {

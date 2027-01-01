@@ -82,6 +82,45 @@ pub fn process_cmdline(pid: u32) -> Option<String> {
     }
 }
 
+/// 检测本地进程 PID 是否存活。
+/// - `pid == 0` -> `Some(false)`
+/// - Linux: 检查 `/proc/{pid}` 与 `/proc/{pid}/stat`（zombie `'Z'` 视为已死亡 `Some(false)`）
+/// - 其他平台: 保守返回 `None`（绝不误回收）
+pub fn is_pid_alive(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return Some(false);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_pid_alive(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// 获取本地主机名（缓存于 `OnceLock`）：优先 `HOSTNAME` 环境变量，其次 `/etc/hostname`，回退 `"localhost"`。
+pub fn local_hostname() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| {
+        if let Ok(h) = std::env::var("HOSTNAME") {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        "localhost".to_string()
+    })
+    .as_str()
+}
+
 /// 优雅终止指定进程（Unix 发送 `SIGTERM` 并校验退出状态；非 Unix 显式返回错误）。
 pub fn terminate_pid_graceful(pid: u32) -> Result<String> {
     if pid == 0 {

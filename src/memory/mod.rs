@@ -36,7 +36,12 @@ pub use spi::{
 };
 pub use builtin_provider::BuiltinMemoryProvider;
 pub use adapters::{AdapterConfig, MemoryFactory, PgTxAdapterConfig, PgTxMemoryAdapter};
-pub use intake::{MemoryIntakeFilter, MemoryIntakeEvaluation};
+pub use intake::{
+    detect_unverified_destructive_patterns, MemoryIntakeEvaluation, MemoryIntakeFilter,
+};
+
+/// 自动标记未附证据的高危破坏性操作经验记忆标签。
+pub const UNVERIFIED_DESTRUCTIVE_TAG: &str = "risk:unverified_destructive";
 pub use embedding::{EmbeddingClient, inject_embedding_meta, inject_pending_embedding_meta};
 pub use sleep_compaction::{
     IdleWindowStatus, SleepCompactionOrchestrator, SleepCompactionStatus,
@@ -102,7 +107,7 @@ pub struct MemoryAddOptions {
     pub evidence_refs: Vec<String>,
 }
 
-/// 写入一条长期记忆的结果摘要（包含写入 ID、版本号、替代链路与自动触发的冲突隔离记录）。
+/// 写入一条长期记忆的结果摘要（包含写入 ID、版本号、替代链路、自动触发的冲突隔离与风险提示）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryWriteOutcome {
     pub id: String,
@@ -111,6 +116,7 @@ pub struct MemoryWriteOutcome {
     pub version: u32,
     pub superseded_id: Option<String>,
     pub evidence_refs: Vec<String>,
+    pub risk_warnings: Vec<String>,
 }
 
 struct SanitizedMemoryDraft<'a> {
@@ -457,6 +463,21 @@ impl MemoryManager {
             status: "active".to_string(),
             embedding: Vec::new(),
         };
+        let destructive_patterns = intake::detect_unverified_destructive_patterns(&record.content);
+        let mut risk_warnings = Vec::new();
+        if !destructive_patterns.is_empty() && parsed_evidence.is_empty() {
+            if !record.tags.iter().any(|t| t == UNVERIFIED_DESTRUCTIVE_TAG) {
+                record.tags.push(UNVERIFIED_DESTRUCTIVE_TAG.to_string());
+            }
+            record.trust_level = "low".to_string();
+            record.confidence = record.confidence.min(0.45);
+            record.weight = record.weight.min(0.45);
+            risk_warnings.push(format!(
+                "检测到未附证据的高危破坏性操作经验 ({})，已自动标记 {} 并降权为 low/<=0.45",
+                destructive_patterns.join(", "),
+                UNVERIFIED_DESTRUCTIVE_TAG
+            ));
+        }
         record.validate_trust()?;
         record.embedding = Self::try_embed_memory(&record.content, record.summary.as_deref());
 
@@ -490,6 +511,24 @@ impl MemoryManager {
             &parsed_evidence,
         )?;
 
+        if !risk_warnings.is_empty() {
+            let risk_event = crate::audit::AuditEventInput::in_agent(
+                "memory_risk",
+                "memory",
+                "memory.risk.flagged",
+            )
+            .with_target("memory_id", &record.id)
+            .with_outcome("warn")
+            .with_delta(serde_json::json!({
+                "tag": UNVERIFIED_DESTRUCTIVE_TAG,
+                "matched_patterns": destructive_patterns,
+                "trust_level": record.trust_level,
+                "confidence": record.confidence,
+                "weight": record.weight,
+            }));
+            crate::audit::AuditLogger::record_best_effort(&self.storage, risk_event);
+        }
+
         if !matched_candidates.is_empty() {
             for mut cand in matched_candidates {
                 if !cand.contradiction_refs.iter().any(|r| r == &record.id) {
@@ -521,6 +560,7 @@ impl MemoryManager {
             version,
             superseded_id: clean_supersedes,
             evidence_refs: canonical_evidence,
+            risk_warnings,
         })
     }
 

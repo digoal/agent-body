@@ -26,7 +26,7 @@ pub struct IdentityConfig {
     /// 档案名（同一客户端多个角色时区分）
     #[serde(default)]
     pub profile: String,
-    /// 预留：审计事件 ed25519 签名开关（本期不实现）
+    /// 审计事件 ed25519 签名开关（默认 false 兼容历史无签名链；`agent-body init` 全新初始化默认开启为 true）
     #[serde(default)]
     pub sign: bool,
 }

@@ -145,6 +145,55 @@ fn inject_ttl_metadata(base_metadata: Option<serde_json::Value>, ttl_seconds: u6
     Some(serde_json::Value::Object(map))
 }
 
+fn inject_holder_host_metadata(
+    base_metadata: Option<serde_json::Value>,
+    holder_pid: Option<u32>,
+) -> Option<serde_json::Value> {
+    if holder_pid.is_none() {
+        return base_metadata;
+    }
+    let mut map = match base_metadata {
+        Some(serde_json::Value::Object(m)) => m,
+        Some(other) => {
+            let mut m = serde_json::Map::new();
+            m.insert("raw_metadata".to_string(), other);
+            m
+        }
+        None => serde_json::Map::new(),
+    };
+    let has_host = map
+        .get("holder_host")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_host {
+        map.insert(
+            "holder_host".to_string(),
+            serde_json::json!(crate::platform::local_hostname()),
+        );
+    }
+    Some(serde_json::Value::Object(map))
+}
+
+pub(super) fn extract_holder_host(meta: Option<&serde_json::Value>) -> Option<&str> {
+    meta.and_then(|m| m.get("holder_host"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(super) fn is_zombie_local_lock(lock: &CoordinationLock) -> bool {
+    let Some(pid) = lock.holder_pid else {
+        return false;
+    };
+    if let Some(host) = extract_holder_host(lock.metadata.as_ref()) {
+        if host != crate::platform::local_hostname() {
+            return false;
+        }
+    }
+    crate::platform::is_pid_alive(pid) == Some(false)
+}
+
 pub struct CoordinationEngine {
     storage: Arc<dyn StorageProvider>,
     event_bus: Option<crate::hooks::EventBusHandle>,
@@ -290,7 +339,8 @@ impl CoordinationEngine {
                 let ttl = req.ttl_seconds.clamp(5, 3600);
                 let new_expires = (Utc::now() + Duration::seconds(ttl as i64)).to_rfc3339();
                 let merged_meta = Self::merge_lock_metadata(existing.metadata.clone(), req.metadata.clone());
-                let meta_with_ttl = inject_ttl_metadata(merged_meta, ttl);
+                let meta_with_host = inject_holder_host_metadata(merged_meta, req.holder_pid);
+                let meta_with_ttl = inject_ttl_metadata(meta_with_host, ttl);
                 let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
                 let updated_lock = CoordinationLock {
                     lock_id: existing.lock_id.clone(),
@@ -334,8 +384,25 @@ impl CoordinationEngine {
                 });
             }
 
-            // 排他锁冲突：任意一方为 exclusive 即拒绝
-            if req.scope == LockScope::Exclusive || existing.scope == "exclusive" {
+            // 僵尸锁安全回收：仅当持锁 PID 为本机（host 缺省或等于本机名）且确认已死亡时回收
+            if is_zombie_local_lock(&existing) {
+                let host = extract_holder_host(existing.metadata.as_ref()).unwrap_or("unspecified");
+                if self.storage.delete_coordination_lock(&existing.lock_id)? {
+                    events::append_best_effort(
+                        self.storage.as_ref(),
+                        "coordination.lock.zombie_reclaimed",
+                        Some(&existing.lock_id),
+                        serde_json::json!({
+                            "resource_type": existing.resource_type,
+                            "resource_id": existing.resource_id,
+                            "holder_agent": existing.holder_agent,
+                            "holder_pid": existing.holder_pid,
+                            "holder_host": host,
+                            "reclaimed_by": req.holder_agent,
+                        }),
+                    );
+                }
+            } else if req.scope == LockScope::Exclusive || existing.scope == "exclusive" {
                 let holder_desc = match Self::extract_session_id(existing.metadata.as_ref()) {
                     Some(sid) => format!("{} (session: {})", existing.holder_agent, sid),
                     None => existing.holder_agent.clone(),
@@ -361,7 +428,8 @@ impl CoordinationEngine {
         let ttl = req.ttl_seconds.clamp(5, 3600); // 最小 5 秒，最大 1 小时
         let expires_at = (now + Duration::seconds(ttl as i64)).to_rfc3339();
         let meta_with_subagent = subagent::merge_subagent_metadata(req.metadata.clone(), None);
-        let meta_with_ttl = inject_ttl_metadata(meta_with_subagent, ttl);
+        let meta_with_host = inject_holder_host_metadata(meta_with_subagent, req.holder_pid);
+        let meta_with_ttl = inject_ttl_metadata(meta_with_host, ttl);
         let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
 
         let lock = CoordinationLock {

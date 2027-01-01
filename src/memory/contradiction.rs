@@ -78,6 +78,11 @@ pub fn detect_contradiction_match(text_a: &str, text_b: &str) -> Option<Contradi
         return Some(m);
     }
 
+    // Rule A2: Distinct IPv4 endpoints sharing topic anchors or >= 2 non-env CJK bigrams.
+    if let Some(m) = detect_ipv4_conflict(a, b, &shared_strong, &shared_bigrams) {
+        return Some(m);
+    }
+
     // Rule B: Exclusive polarity opposition grounded by shared topic anchors.
     detect_polarity_conflict(a, b, &shared_strong, &shared_bigrams)
 }
@@ -143,26 +148,80 @@ fn detect_config_value_conflict(
         if key == "port" && !shared_ports_scope_compatible(a, b, shared_strong, shared_bigrams) {
             continue;
         }
+        let is_entity_key = matches!(
+            key.as_str(),
+            "ip" | "primary" | "primary_addr" | "address" | "host" | "domain"
+        );
+        if is_entity_key && super::contradiction_clause::has_disjoint_role_scope(a, b) {
+            continue;
+        }
         for va in vals_a {
             for vb in vals_b {
                 if va == vb {
+                    continue;
+                }
+                if is_ipv4_addr(va)
+                    && is_ipv4_addr(vb)
+                    && super::contradiction_clause::has_disjoint_role_scope(a, b)
+                {
                     continue;
                 }
                 if mentions_transition_between(a, va, vb) || mentions_transition_between(b, va, vb)
                 {
                     continue;
                 }
-                let mut shared = vec![key.clone()];
+                let reason_key = if is_ipv4_addr(va) && is_ipv4_addr(vb) { "ip" } else { key.as_str() };
+                let mut shared = vec![reason_key.to_string()];
                 shared.extend(shared_strong.iter().take(3).cloned());
                 return Some(ContradictionMatch {
-                    reason: format!(
-                        "配置参数冲突: {} ({} vs {})",
-                        key, va, vb
-                    ),
+                    reason: format!("配置参数冲突: {} ({} vs {})", reason_key, va, vb),
                     shared_anchors: shared,
                     kind: ContradictionKind::ConfigValueConflict,
                 });
             }
+        }
+    }
+    None
+}
+
+fn detect_ipv4_conflict(
+    a: &str,
+    b: &str,
+    shared_strong: &[String],
+    shared_bigrams: &[String],
+) -> Option<ContradictionMatch> {
+    if super::contradiction_clause::has_disjoint_role_scope(a, b) {
+        return None;
+    }
+    let ips_a = extract_ipv4_addresses(a);
+    let ips_b = extract_ipv4_addresses(b);
+    if ips_a.is_empty() || ips_b.is_empty() || !ips_a.is_disjoint(&ips_b) {
+        return None;
+    }
+    let non_env_bg = shared_bigrams
+        .iter()
+        .filter(|bg| !super::contradiction_clause::is_env_scope_bigram(bg))
+        .count();
+    let has_topic_anchor = shared_strong
+        .iter()
+        .any(|t| !is_ipv4_addr(t) && !t.chars().all(|c| c.is_ascii_digit()));
+    if !has_topic_anchor && non_env_bg < 2 {
+        return None;
+    }
+    for ip_a in &ips_a {
+        for ip_b in &ips_b {
+            if mentions_transition_between(a, ip_a, ip_b)
+                || mentions_transition_between(b, ip_a, ip_b)
+            {
+                continue;
+            }
+            let mut shared = vec!["ip".to_string()];
+            shared.extend(shared_strong.iter().take(3).cloned());
+            return Some(ContradictionMatch {
+                reason: format!("配置参数冲突: ip ({} vs {})", ip_a, ip_b),
+                shared_anchors: shared,
+                kind: ContradictionKind::ConfigValueConflict,
+            });
         }
     }
     None
@@ -201,24 +260,13 @@ fn extract_service_tokens(text: &str) -> BTreeSet<String> {
 
 fn mentions_transition_between(text: &str, val_a: &str, val_b: &str) -> bool {
     let lower = text.to_lowercase();
-    let has_marker = [
-        "改为",
-        "迁移",
-        "升级为",
-        "切换为",
-        "替换为",
-        "switched to",
-        "migrated from",
-        "changed from",
-        "instead of",
-        "formerly",
-    ]
-    .iter()
-    .any(|m| lower.contains(m));
-    if !has_marker {
-        return false;
-    }
-    lower.contains(&val_a.to_lowercase()) && lower.contains(&val_b.to_lowercase())
+    const MARKERS: &[&str] = &[
+        "改为", "迁移", "升级为", "切换为", "替换为",
+        "switched to", "migrated from", "changed from", "instead of", "formerly",
+    ];
+    MARKERS.iter().any(|m| lower.contains(m))
+        && lower.contains(&val_a.to_lowercase())
+        && lower.contains(&val_b.to_lowercase())
 }
 
 fn detect_polarity_conflict(
@@ -328,168 +376,81 @@ pub(super) fn extract_polarity(text: &str) -> Option<PolarityHit> {
     let lower = text.to_lowercase();
 
     // Order from longest/most-specific phrases to shorter keywords.
+    use PolaritySign::{Negative as Neg, Positive as Pos};
     const CJK_RULES: &[(&str, PolaritySign)] = &[
-        ("严禁", PolaritySign::Negative),
-        ("禁止", PolaritySign::Negative),
-        ("禁用", PolaritySign::Negative),
-        ("绝不", PolaritySign::Negative),
-        ("决不", PolaritySign::Negative),
-        ("不要使用", PolaritySign::Negative),
-        ("必须使用", PolaritySign::Positive),
-        ("全面迁移到", PolaritySign::Positive),
-        ("仍为主库", PolaritySign::Positive),
-        ("继续使用", PolaritySign::Positive),
-        ("不得", PolaritySign::Negative),
-        ("不要", PolaritySign::Negative),
-        ("不能", PolaritySign::Negative),
-        ("切勿", PolaritySign::Negative),
-        ("弃用", PolaritySign::Negative),
-        ("废弃", PolaritySign::Negative),
-        ("放弃", PolaritySign::Negative),
-        ("不支持", PolaritySign::Negative),
-        ("拒绝", PolaritySign::Negative),
-        ("避免", PolaritySign::Negative),
-        ("移除", PolaritySign::Negative),
-        ("取消", PolaritySign::Negative),
-        ("关闭", PolaritySign::Negative),
-        ("允许", PolaritySign::Positive),
-        ("启用", PolaritySign::Positive),
-        ("开启", PolaritySign::Positive),
-        ("支持", PolaritySign::Positive),
-        ("必须", PolaritySign::Positive),
-        ("应该", PolaritySign::Positive),
-        ("需要", PolaritySign::Positive),
-        ("采用", PolaritySign::Positive),
-        ("保留", PolaritySign::Positive),
-        ("默认使用", PolaritySign::Positive),
-        ("默认采用", PolaritySign::Positive),
-        ("优先使用", PolaritySign::Positive),
-        ("固定使用", PolaritySign::Positive),
-        ("统一使用", PolaritySign::Positive),
-        ("一律使用", PolaritySign::Positive),
-        ("推荐", PolaritySign::Positive),
+        ("严禁", Neg), ("禁止", Neg), ("禁用", Neg), ("绝不", Neg), ("决不", Neg),
+        ("不要使用", Neg), ("必须使用", Pos), ("全面迁移到", Pos), ("仍为主库", Pos),
+        ("继续使用", Pos), ("不得", Neg), ("不要", Neg), ("不能", Neg), ("切勿", Neg),
+        ("弃用", Neg), ("废弃", Neg), ("放弃", Neg), ("不支持", Neg), ("拒绝", Neg),
+        ("避免", Neg), ("移除", Neg), ("取消", Neg), ("关闭", Neg), ("允许", Pos),
+        ("启用", Pos), ("开启", Pos), ("支持", Pos), ("必须", Pos), ("应该", Pos),
+        ("需要", Pos), ("采用", Pos), ("保留", Pos), ("默认使用", Pos), ("默认采用", Pos),
+        ("优先使用", Pos), ("固定使用", Pos), ("统一使用", Pos), ("一律使用", Pos),
+        ("推荐", Pos),
     ];
 
     const ASCII_RULES: &[(&str, PolaritySign)] = &[
-        ("do not use", PolaritySign::Negative),
-        ("don't use", PolaritySign::Negative),
-        ("must not", PolaritySign::Negative),
-        ("should not", PolaritySign::Negative),
-        ("use by default", PolaritySign::Positive),
-        ("default to", PolaritySign::Positive),
-        ("forbidden", PolaritySign::Negative),
-        ("forbid", PolaritySign::Negative),
-        ("prohibit", PolaritySign::Negative),
-        ("disabled", PolaritySign::Negative),
-        ("disable", PolaritySign::Negative),
-        ("reject", PolaritySign::Negative),
-        ("avoid", PolaritySign::Negative),
-        ("never", PolaritySign::Negative),
-        ("allowed", PolaritySign::Positive),
-        ("allow", PolaritySign::Positive),
-        ("permit", PolaritySign::Positive),
-        ("enabled", PolaritySign::Positive),
-        ("enable", PolaritySign::Positive),
-        ("prefer", PolaritySign::Positive),
-        ("always", PolaritySign::Positive),
-        ("must", PolaritySign::Positive),
-        ("require", PolaritySign::Positive),
+        ("do not use", Neg), ("don't use", Neg), ("must not", Neg), ("should not", Neg),
+        ("use by default", Pos), ("default to", Pos), ("forbidden", Neg), ("forbid", Neg),
+        ("prohibit", Neg), ("disabled", Neg), ("disable", Neg), ("reject", Neg),
+        ("avoid", Neg), ("never", Neg), ("allowed", Pos), ("allow", Pos), ("permit", Pos),
+        ("enabled", Pos), ("enable", Pos), ("prefer", Pos), ("always", Pos),
+        ("must", Pos), ("require", Pos),
     ];
 
-    let mut neg_hit: Option<(usize, String)> = None;
-    let mut pos_hit: Option<(usize, String)> = None;
-
-    for (kw, base_sign) in CJK_RULES {
-        if let Some(byte_idx) = lower.find(kw) {
-            let effective = if *base_sign == PolaritySign::Positive && has_negation_prefix(&lower, byte_idx)
-            {
-                PolaritySign::Negative
-            } else {
-                *base_sign
-            };
-            match effective {
-                PolaritySign::Negative if neg_hit.is_none() => {
-                    neg_hit = Some((byte_idx, slice_with_neg_prefix(&lower, byte_idx, kw)));
-                }
-                PolaritySign::Positive if pos_hit.is_none() => {
-                    pos_hit = Some((byte_idx, (*kw).to_string()));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    for (kw, base_sign) in ASCII_RULES {
-        if let Some(byte_idx) = find_ascii_word(&lower, kw) {
-            let effective = if *base_sign == PolaritySign::Positive && has_negation_prefix(&lower, byte_idx)
-            {
-                PolaritySign::Negative
-            } else {
-                *base_sign
-            };
-            match effective {
-                PolaritySign::Negative if neg_hit.is_none() => {
-                    neg_hit = Some((byte_idx, slice_with_neg_prefix(&lower, byte_idx, kw)));
-                }
-                PolaritySign::Positive if pos_hit.is_none() => {
-                    pos_hit = Some((byte_idx, (*kw).to_string()));
-                }
-                _ => {}
-            }
-        }
-    }
+    let (neg_hit, pos_hit) = scan_polarity_hits(&lower, CJK_RULES, ASCII_RULES);
 
     // If a prohibition modifier governs an action verb in the same clause (e.g. "禁止在...开启..."),
     // the clause's polarity is Negative; if separated by a clause boundary/contrast marker, treat as mixed.
+    const BREAKS: &[&str] = &["，", ",", "；", ";", "。", ".", "但", "不过", "除非", "except", "however", "unless"];
     match (neg_hit, pos_hit) {
-        (Some((idx, n)), None) => Some(PolarityHit {
-            sign: PolaritySign::Negative,
-            term: n,
-            byte_idx: idx,
-        }),
-        (None, Some((idx, p))) => Some(PolarityHit {
-            sign: PolaritySign::Positive,
-            term: p,
-            byte_idx: idx,
-        }),
-        (Some((neg_idx, n)), Some((pos_idx, _))) if neg_idx < pos_idx => {
-            let span = lower.get(neg_idx..pos_idx).unwrap_or("");
-            let has_clause_break = [
-                "，", ",", "；", ";", "。", ".", "但", "不过", "除非", "except", "however",
-                "unless",
-            ]
-            .iter()
-            .any(|sep| span.contains(sep));
-            if has_clause_break {
-                None
-            } else {
-                Some(PolarityHit {
-                    sign: PolaritySign::Negative,
-                    term: n,
-                    byte_idx: neg_idx,
-                })
-            }
+        (Some((idx, n)), None) => Some(PolarityHit { sign: Neg, term: n, byte_idx: idx }),
+        (None, Some((idx, p))) => Some(PolarityHit { sign: Pos, term: p, byte_idx: idx }),
+        (Some((ni, n)), Some((pi, _))) if ni < pi => {
+            (!BREAKS.iter().any(|s| lower.get(ni..pi).unwrap_or("").contains(s)))
+                .then_some(PolarityHit { sign: Neg, term: n, byte_idx: ni })
         }
-        (Some((neg_idx, n)), Some((pos_idx, p))) if pos_idx < neg_idx => {
-            let span = lower.get(pos_idx..neg_idx).unwrap_or("");
-            let has_clause_break = [
-                "，", ",", "；", ";", "。", ".", "但", "不过", "除非", "except", "however",
-                "unless",
-            ]
-            .iter()
-            .any(|sep| span.contains(sep));
-            if !has_clause_break && super::contradiction_clause::is_deontic_modal(&p) {
-                Some(PolarityHit {
-                    sign: PolaritySign::Negative,
-                    term: n,
-                    byte_idx: neg_idx,
-                })
-            } else {
-                None
-            }
+        (Some((ni, n)), Some((pi, p))) if pi < ni => {
+            let has_break = BREAKS.iter().any(|s| lower.get(pi..ni).unwrap_or("").contains(s));
+            (!has_break && super::contradiction_clause::is_deontic_modal(&p))
+                .then_some(PolarityHit { sign: Neg, term: n, byte_idx: ni })
         }
-        (Some(_), Some(_)) | (None, None) => None,
+        _ => None,
     }
+}
+
+type FactSide = (usize, String);
+
+fn scan_polarity_hits(
+    lower: &str,
+    cjk_rules: &[(&str, PolaritySign)],
+    ascii_rules: &[(&str, PolaritySign)],
+) -> (Option<FactSide>, Option<FactSide>) {
+    let mut neg_hit: Option<(usize, String)> = None;
+    let mut pos_hit: Option<(usize, String)> = None;
+    let mut apply = |byte_idx: usize, kw: &str, base_sign: PolaritySign| {
+        let effective = if base_sign == PolaritySign::Positive && has_negation_prefix(lower, byte_idx) {
+            PolaritySign::Negative
+        } else {
+            base_sign
+        };
+        match effective {
+            PolaritySign::Negative if neg_hit.is_none() => {
+                neg_hit = Some((byte_idx, slice_with_neg_prefix(lower, byte_idx, kw)));
+            }
+            PolaritySign::Positive if pos_hit.is_none() => {
+                pos_hit = Some((byte_idx, kw.to_string()));
+            }
+            _ => {}
+        }
+    };
+    for (kw, sign) in cjk_rules {
+        if let Some(idx) = lower.find(kw) { apply(idx, kw, *sign); }
+    }
+    for (kw, sign) in ascii_rules {
+        if let Some(idx) = find_ascii_word(lower, kw) { apply(idx, kw, *sign); }
+    }
+    (neg_hit, pos_hit)
 }
 
 fn extract_clause_at(text: &str, approx_byte_idx: usize) -> &str {
@@ -621,50 +582,184 @@ fn extract_kv_pairs(text: &str) -> BTreeMap<String, Vec<String>> {
         i += 1;
     }
 
-    // 3. Common CJK configuration keys ("超时时间: 5s", "默认分支=main", "数据库: postgresql")
+    // 3. Common CJK / mixed ops entity keys ("超时时间: 5s", "主库 IP 是 10.0.1.1", "默认分支=main")
     const CJK_KEYS: &[(&str, &str)] = &[
-        ("超时时间", "timeout"),
-        ("超时", "timeout"),
-        ("最大连接数", "max_connections"),
-        ("连接池", "pool_size"),
-        ("默认端口", "port"),
-        ("监听端口", "port"),
-        ("端口", "port"),
-        ("默认数据库", "database"),
-        ("数据库", "database"),
-        ("默认分支", "default_branch"),
-        ("日志级别", "log_level"),
+        ("超时时间", "timeout"), ("超时", "timeout"), ("最大连接数", "max_connections"),
+        ("连接池", "pool_size"), ("默认端口", "port"), ("监听端口", "port"), ("端口", "port"),
+        ("默认数据库", "database"), ("数据库", "database"), ("默认分支", "default_branch"),
+        ("日志级别", "log_level"), ("主库ip", "ip"), ("主库地址", "primary_addr"),
+        ("主库", "primary"), ("主机", "host"), ("地址", "address"), ("ip", "ip"),
+        ("域名", "domain"), ("版本", "version"),
     ];
+    let lower = text.to_lowercase();
     for (cjk_key, norm_key) in CJK_KEYS {
+        let is_entity = matches!(
+            *norm_key,
+            "ip" | "primary" | "primary_addr" | "host" | "address" | "domain" | "version"
+        );
         let mut start = 0usize;
-        while let Some(rel) = text[start..].find(cjk_key) {
-            let after_idx = start + rel + cjk_key.len();
-            let rest = text[after_idx..].trim_start();
-            let rest_after_sep = rest
+        while let Some(rel) = lower[start..].find(cjk_key) {
+            let abs = start + rel;
+            let after_idx = abs + cjk_key.len();
+            let left_ok = !cjk_key.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                || lower[..abs]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+            let right_ok = !cjk_key.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                || lower[after_idx..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+            if !left_ok || !right_ok {
+                start = after_idx;
+                continue;
+            }
+            let rest = lower[after_idx..].trim_start();
+            let (prose_sep, after_sep) = if let Some(r) = rest
                 .strip_prefix(':')
                 .or_else(|| rest.strip_prefix('：'))
-                .or_else(|| rest.strip_prefix('='));
-            if let Some(after_sep) = rest_after_sep {
-                let token: String = after_sep
-                    .trim_start()
-                    .chars()
-                    .take_while(|c| {
-                        !c.is_whitespace() && !matches!(c, '，' | '。' | '；' | ',' | ';')
-                    })
-                    .collect();
-                let val = normalize_config_value(&token);
-                if !val.is_empty() {
-                    let vals = map.entry((*norm_key).to_string()).or_default();
-                    if !vals.contains(&val) {
-                        vals.push(val);
-                    }
+                .or_else(|| rest.strip_prefix('='))
+            {
+                (false, r)
+            } else if is_entity {
+                match rest.strip_prefix('是').or_else(|| rest.strip_prefix('为')) {
+                    Some(r) => (true, r),
+                    None => { start = after_idx; continue; }
+                }
+            } else {
+                start = after_idx;
+                continue;
+            };
+            let trimmed_val = after_sep.trim_start();
+            if prose_sep
+                && (has_negation_prefix(&lower, abs)
+                    || trimmed_val
+                        .chars()
+                        .next()
+                        .is_some_and(|c| matches!(c, '不' | '非' | '未' | '无' | '否')))
+            {
+                start = after_idx;
+                continue;
+            }
+            let token: String = trimmed_val
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '，' | '。' | '；' | ',' | ';' | ')' | '）'))
+                .collect();
+            let val = normalize_config_value(&token);
+            if !val.is_empty() {
+                let vals = map.entry((*norm_key).to_string()).or_default();
+                if !vals.contains(&val) {
+                    vals.push(val);
                 }
             }
             start = after_idx;
         }
     }
 
+    // 4. English declarative assignment ("prod primary DB is 10.0.1.1").
+    extract_english_is_kvs(&lower, &mut map);
+
     map
+}
+
+fn extract_english_is_kvs(lower: &str, map: &mut BTreeMap<String, Vec<String>>) {
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find(" is ") {
+        let abs = pos + rel;
+        let after = lower[abs + 4..].trim_start();
+        let raw_val: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
+            .take(64)
+            .collect();
+        let val = normalize_config_value(&raw_val);
+        pos = abs + 4;
+        if val.is_empty() || !is_declarative_is_value(&val) {
+            continue;
+        }
+        let clause_before = lower[..abs]
+            .rsplit(['。', '；', ';', '\n', ',', '，'])
+            .next()
+            .unwrap_or(&lower[..abs]);
+        if has_negation_prefix(lower, abs)
+            || ["never ", "not ", "no ", "do not ", "don't ", "avoid ", "forbid", "禁止", "严禁", "不要"]
+                .iter()
+                .any(|n| clause_before.contains(n))
+        {
+            continue;
+        }
+        let before = lower[..abs].trim_end();
+        let key: String = before.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).collect::<String>().chars().rev().collect();
+        if key.len() < 2 || key.len() > 32 || !key.chars().any(|c| c.is_ascii_alphabetic()) || is_ignored_kv_key(&key)
+            || matches!(key.as_str(), "this" | "that" | "it" | "there" | "here" | "which" | "what" | "who"
+                | "when" | "where" | "not" | "now" | "only" | "also" | "still" | "already"
+                | "value" | "status" | "state" | "type" | "mode" | "kind" | "name")
+        {
+            continue;
+        }
+        let vals = map.entry(key).or_default();
+        if !vals.contains(&val) {
+            vals.push(val);
+        }
+    }
+}
+
+fn is_declarative_is_value(val: &str) -> bool {
+    if val.len() < 2 || val.contains("://") {
+        return false;
+    }
+    if is_ipv4_addr(val) || is_host_port(val) || is_version_token(val) {
+        return true;
+    }
+    // Identifier token with digit / separator (`pg-17`, `us-east-1`, `node_a`, `db.internal`, `5s`).
+    let has_sig = val.chars().any(|c| c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | '/'));
+    has_sig
+        && !val.starts_with('-')
+        && !val.ends_with('-')
+        && !val.starts_with('_')
+        && !val.ends_with('_')
+        && val.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':'))
+}
+
+fn is_ipv4_addr(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok())
+}
+
+fn is_host_port(s: &str) -> bool {
+    s.rsplit_once(':').is_some_and(|(h, p)| {
+        !h.is_empty()
+            && h.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            && p.parse::<u16>().is_ok_and(|n| n >= 1)
+    })
+}
+
+fn is_version_token(s: &str) -> bool {
+    let body = s.strip_prefix('v').unwrap_or(s);
+    body.bytes().next().is_some_and(|b| b.is_ascii_digit())
+        && !body.ends_with('.')
+        && body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn extract_ipv4_addresses(text: &str) -> BTreeSet<String> {
+    let mut ips = BTreeSet::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_digit() || bytes[i] == b'.') { i += 1; continue; }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') { i += 1; }
+        let left_ok = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'.');
+        let right_ok = i == bytes.len() || !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.');
+        if left_ok && right_ok && is_ipv4_addr(&text[start..i]) {
+            ips.insert(text[start..i].to_string());
+        }
+    }
+    ips
 }
 
 fn extract_ascii_kv_at(text: &str, sep_idx: usize) -> Option<(String, String, usize)> {
@@ -719,45 +814,14 @@ fn extract_ascii_kv_at(text: &str, sep_idx: usize) -> Option<(String, String, us
 fn is_ignored_kv_key(norm_key: &str) -> bool {
     matches!(
         norm_key,
-        "http"
-            | "https"
-            | "ftp"
-            | "ws"
-            | "wss"
-            | "file"
-            | "id"
-            | "note"
-            | "warning"
-            | "todo"
-            | "tip"
-            | "duration"
-            | "elapsed"
-            | "elapsed_ms"
-            | "elapsed_us"
-            | "latency"
-            | "exit_code"
-            | "code"
-            | "count"
-            | "total"
-            | "lines"
-            | "bytes"
-            | "size"
-            | "offset"
-            | "timestamp"
-            | "time"
-            | "date"
-            | "dry_run"
-            | "session"
-            | "pid"
-            | "preview"
-            | "command"
-            | "output"
-            | "result"
-            | "reason"
-            | "phase"
-            | "error"
-            | "err"
-    ) || norm_key.starts_with("t") && norm_key.len() == 3 && norm_key[1..].chars().all(|c| c.is_ascii_digit())
+        "http" | "https" | "ftp" | "ws" | "wss" | "file" | "id" | "note" | "warning" | "todo"
+            | "tip" | "duration" | "elapsed" | "elapsed_ms" | "elapsed_us" | "latency"
+            | "exit_code" | "code" | "count" | "total" | "lines" | "bytes" | "size" | "offset"
+            | "timestamp" | "time" | "date" | "dry_run" | "session" | "pid" | "preview"
+            | "command" | "output" | "result" | "reason" | "phase" | "error" | "err"
+    ) || norm_key.starts_with('t')
+        && norm_key.len() == 3
+        && norm_key[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 fn normalize_config_value(raw: &str) -> String {
@@ -833,34 +897,10 @@ fn is_strong_ascii_anchor(token: &str) -> bool {
     }
     !matches!(
         token,
-        "the"
-            | "and"
-            | "for"
-            | "with"
-            | "from"
-            | "that"
-            | "this"
-            | "use"
-            | "using"
-            | "used"
-            | "must"
-            | "not"
-            | "allow"
-            | "allowed"
-            | "forbid"
-            | "forbidden"
-            | "enable"
-            | "enabled"
-            | "disable"
-            | "disabled"
-            | "avoid"
-            | "prefer"
-            | "never"
-            | "always"
-            | "service"
-            | "local"
-            | "true"
-            | "false"
+        "the" | "and" | "for" | "with" | "from" | "that" | "this" | "use" | "using" | "used"
+            | "must" | "not" | "allow" | "allowed" | "forbid" | "forbidden" | "enable"
+            | "enabled" | "disable" | "disabled" | "avoid" | "prefer" | "never" | "always"
+            | "service" | "local" | "true" | "false"
     )
 }
 
@@ -908,22 +948,8 @@ fn extract_cjk_search_chunks(text: &str) -> Vec<String> {
 fn strip_polarity_noise(run: &str) -> String {
     let mut s = run.to_string();
     for noise in [
-        "禁止使用",
-        "允许使用",
-        "不要使用",
-        "必须使用",
-        "不能使用",
-        "不允许",
-        "禁止",
-        "允许",
-        "启用",
-        "禁用",
-        "进行",
-        "启动",
-        "本地",
-        "必须",
-        "不要",
-        "应该",
+        "禁止使用", "允许使用", "不要使用", "必须使用", "不能使用", "不允许",
+        "禁止", "允许", "启用", "禁用", "进行", "启动", "本地", "必须", "不要", "应该",
     ] {
         s = s.replace(noise, "");
     }
@@ -937,33 +963,10 @@ fn is_cjk_char(c: char) -> bool {
 fn is_cjk_stop_bigram(bg: &str) -> bool {
     matches!(
         bg,
-        "禁止"
-            | "严禁"
-            | "允许"
-            | "禁用"
-            | "启用"
-            | "不要"
-            | "不能"
-            | "必须"
-            | "需要"
-            | "应该"
-            | "可以"
-            | "使用"
-            | "进行"
-            | "启动"
-            | "用于"
-            | "以及"
-            | "或者"
-            | "通过"
-            | "采用"
-            | "放弃"
-            | "废弃"
-            | "移除"
-            | "保留"
-            | "关闭"
-            | "开启"
-            | "拒绝"
-            | "接受"
+        "禁止" | "严禁" | "允许" | "禁用" | "启用" | "不要" | "不能" | "必须" | "需要"
+            | "应该" | "可以" | "使用" | "进行" | "启动" | "用于" | "以及" | "或者"
+            | "通过" | "采用" | "放弃" | "废弃" | "移除" | "保留" | "关闭" | "开启"
+            | "拒绝" | "接受"
     )
 }
 

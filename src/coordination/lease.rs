@@ -695,6 +695,35 @@ impl CoordinationEngine {
         }
         notices
     }
+
+    /// 扫描并安全回收本机已死亡/僵尸 PID 持有的协作锁（绝不回收远端 `holder_host` 锁）。
+    pub fn reap_zombie_locks(&self) -> Result<usize> {
+        let locks = self.storage.list_coordination_locks(None)?;
+        let mut reclaimed = 0usize;
+        for lock in locks {
+            if !super::is_zombie_local_lock(&lock) {
+                continue;
+            }
+            let host = super::extract_holder_host(lock.metadata.as_ref()).unwrap_or("unspecified");
+            if self.storage.delete_coordination_lock(&lock.lock_id)? {
+                reclaimed += 1;
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.lock.zombie_reclaimed",
+                    Some(&lock.lock_id),
+                    serde_json::json!({
+                        "resource_type": lock.resource_type,
+                        "resource_id": lock.resource_id,
+                        "holder_agent": lock.holder_agent,
+                        "holder_pid": lock.holder_pid,
+                        "holder_host": host,
+                        "reclaimed_by": "reap_zombie_locks",
+                    }),
+                );
+            }
+        }
+        Ok(reclaimed)
+    }
 }
 
 /// 将 RFC3339 时间戳转换为宿主本地时区 RFC3339 字符串；无法解析时原样返回。

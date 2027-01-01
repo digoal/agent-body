@@ -140,6 +140,9 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
             if !outcome.evidence_refs.is_empty() {
                 println!("  📎 evidence_refs: {}", outcome.evidence_refs.join(", "));
             }
+            for warning in &outcome.risk_warnings {
+                println!("  ⚠️ {warning}");
+            }
             if !outcome.contradiction_ids.is_empty() {
                 println!(
                     "  ⚠️ 触发写时矛盾隔离 (quarantined): [{}] | {}",
@@ -309,8 +312,18 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                     } else {
                         format!(" [STALE_EVIDENCE: {}]", stale.join(", "))
                     };
-                    let line = format!("  - [{}] {} [RRF: {:.4}]{}{}{} (ID: {})\n",
-                        r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, conflict_badge, stale_badge, r.memory.id);
+                    let risk_badge = if r
+                        .memory
+                        .tags
+                        .iter()
+                        .any(|t| t == agent_body::memory::UNVERIFIED_DESTRUCTIVE_TAG)
+                    {
+                        "[⚠️ UNVERIFIED_DESTRUCTIVE] "
+                    } else {
+                        ""
+                    };
+                    let line = format!("  - {}[{}] {} [RRF: {:.4}]{}{}{} (ID: {})\n",
+                        risk_badge, r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, conflict_badge, stale_badge, r.memory.id);
                     delivered.push(agent_body::memory::RecallDeliveredItem {
                         id: r.memory.id,
                         kind: r.memory.memory_type,
@@ -350,7 +363,16 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                     } else {
                         format!(" [STALE_EVIDENCE: {}]", stale.join(", "))
                     };
-                    let line = format!("  - [{}] {}{} (ID: {})\n", m.memory_type, m.content, stale_badge, m.id);
+                    let risk_badge = if m
+                        .tags
+                        .iter()
+                        .any(|t| t == agent_body::memory::UNVERIFIED_DESTRUCTIVE_TAG)
+                    {
+                        "[⚠️ UNVERIFIED_DESTRUCTIVE] "
+                    } else {
+                        ""
+                    };
+                    let line = format!("  - {}[{}] {}{} (ID: {})\n", risk_badge, m.memory_type, m.content, stale_badge, m.id);
                     delivered.push(agent_body::memory::RecallDeliveredItem {
                         id: m.id,
                         kind: m.memory_type,

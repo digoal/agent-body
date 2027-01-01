@@ -199,19 +199,57 @@ pub(super) async fn handle_connection(
         .await;
     }
 
-    // RFC 38 Wave 3: HA 健康探针（公开只读，免鉴权）
+    // RFC 38 Wave 3: HA 健康探针（公开只读，免鉴权；真实探测底层存储存活状态）
     if req.method == Method::Get && matches!(req.path.as_str(), "/healthz" | "/readyz") {
-        let mut resp = if let Some(ha) = ha_coordinator.as_ref() {
-            if req.path == "/healthz" {
-                ha.handle_healthz()
-            } else {
-                ha.handle_readyz(&req)
+        let st_probe = storage.clone();
+        let probe_res = tokio::task::spawn_blocking(move || st_probe.health_probe())
+            .await
+            .map_err(|e| anyhow::anyhow!("health probe task failed: {e}"))
+            .and_then(|r| r);
+        let mut resp = match probe_res {
+            Err(e) => {
+                let (role, fencing_epoch) = if let Some(ha) = ha_coordinator.as_ref() {
+                    let snap = ha.status_snapshot();
+                    (snap.role.as_str(), snap.fencing_epoch)
+                } else {
+                    ("standalone", 0)
+                };
+                let mut r = HttpResponse::json(
+                    StatusCode(503, "Service Unavailable"),
+                    &serde_json::json!({
+                        "status": "unhealthy",
+                        "ready": false,
+                        "storage": "error",
+                        "error": e.to_string(),
+                        "role": role,
+                        "fencing_epoch": fencing_epoch,
+                    }),
+                );
+                if let Some(ha) = ha_coordinator.as_ref() {
+                    ha.apply_cluster_headers(&mut r);
+                }
+                r
             }
-        } else {
-            HttpResponse::json(
-                StatusCode::OK,
-                &serde_json::json!({"status": "ok", "ready": true, "role": "standalone", "fencing_epoch": 0}),
-            )
+            Ok(()) => {
+                if let Some(ha) = ha_coordinator.as_ref() {
+                    if req.path == "/healthz" {
+                        ha.handle_healthz()
+                    } else {
+                        ha.handle_readyz(&req)
+                    }
+                } else {
+                    HttpResponse::json(
+                        StatusCode::OK,
+                        &serde_json::json!({
+                            "status": "ok",
+                            "ready": true,
+                            "storage": "ok",
+                            "role": "standalone",
+                            "fencing_epoch": 0,
+                        }),
+                    )
+                }
+            }
         };
         resp.apply_cors_for_trusted_origin(
             origin_hdr.as_deref(),

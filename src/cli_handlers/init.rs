@@ -47,6 +47,20 @@ pub(crate) fn handle_init(
         let (cfg_path, mut updated_cfg) =
             Config::update_runtime_mode(custom_config_path, current_mode, None, Some(parsed_profile))?;
         updated_cfg.runtime.mcp_profile = parsed_profile.as_str().to_string();
+        if !had_existing_config {
+            updated_cfg.identity.sign = true;
+            updated_cfg.validate()?;
+            let toml_str = toml::to_string_pretty(&updated_cfg)?;
+            std::fs::write(&cfg_path, toml_str)?;
+            agent_body::config::restrict_private_permissions(&cfg_path, false);
+            let audit_key_path = std::env::var("AGENT_BODY_AUDIT_KEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| updated_cfg.data_dir.join("audit_signing.key"));
+            agent_body::audit::chain::load_signing_key(&audit_key_path, true)?;
+        }
         let storage = Storage::from_config(&updated_cfg)?;
         let ddir = updated_cfg.data_dir.clone();
         let duckdb_path = ddir.join("body.duckdb");
@@ -103,6 +117,7 @@ pub(crate) fn handle_init(
             "config_path": config_path_display.to_string_lossy(),
             "data_dir": data_dir.to_string_lossy(),
             "db_path": preview_cfg.db_path.to_string_lossy(),
+            "audit_signing_enabled": preview_cfg.identity.sign,
             "preflight_passed_required": preflight.passed_required,
             "body_id": manifest.as_ref().map(|m| m.body_id.as_str()),
             "organs_count": manifest.as_ref().map(|m| m.organs.len()).unwrap_or(0),

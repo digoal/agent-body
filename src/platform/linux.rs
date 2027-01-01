@@ -19,6 +19,28 @@ pub(crate) fn process_cmdline(pid: u32) -> Option<String> {
     }
 }
 
+/// 探测 Linux PID 是否存活（`/proc/{pid}` 存在且 `/proc/{pid}/stat` 状态字符不是 `'Z'` zombie）。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn is_pid_alive(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return Some(false);
+    }
+    let proc_dir = format!("/proc/{pid}");
+    if !std::path::Path::new(&proc_dir).exists() {
+        return Some(false);
+    }
+    let stat_path = format!("/proc/{pid}/stat");
+    if let Ok(stat) = std::fs::read_to_string(&stat_path) {
+        if let Some(rparen) = stat.rfind(')') {
+            let state = stat[rparen + 1..].trim_start().chars().next();
+            if state == Some('Z') {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
 /// Linux 探针：保留 `/proc` + systemd 微秒级零外依赖实现
 pub struct LinuxProbe;
 

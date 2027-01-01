@@ -74,13 +74,9 @@ pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
         .any(|seg| {
             let first = seg.split_whitespace().next().unwrap_or("");
             matches!(cmd_basename(first).as_str(), "curl" | "wget")
-                && !seg.contains("127.0.0.1")
-                && !seg.contains("localhost")
-                && !seg.contains("[::1]")
+                && !["127.0.0.1", "localhost", "[::1]"].iter().any(|h| seg.contains(h))
         });
-    if crate::hooks::session_taint::classify_egress_or_mutation(cmd_str).is_none()
-        && !has_non_loopback_http
-    {
+    if crate::hooks::session_taint::classify_egress_or_mutation(cmd_str).is_none() && !has_non_loopback_http {
         return false;
     }
     const HIGH_CONF_PREFIXES: &[&str] = &[
@@ -92,38 +88,32 @@ pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
     {
         return true;
     }
-    for hdr in ["authorization: bearer ", "authorization: token "] {
-        if let Some(pos) = lower.find(hdr) {
-            let val = lower[pos + hdr.len()..].trim_start().trim_start_matches(['"', '\'', '\\']);
-            let tok = val.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ';')).next().unwrap_or("");
-            if tok.len() >= 12 && !tok.starts_with('$') {
-                return true;
-            }
-        }
+    let has_secret_tok = |s: &str, min_len: usize| {
+        let tok = s
+            .trim_start()
+            .trim_start_matches(['"', '\'', '\\'])
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ';' | ')'))
+            .next()
+            .unwrap_or("");
+        tok.len() >= min_len && !tok.starts_with('$')
+    };
+    if ["authorization: bearer ", "authorization: token "]
+        .iter()
+        .any(|h| lower.find(h).is_some_and(|p| has_secret_tok(&lower[p + h.len()..], 12)))
+    {
+        return true;
     }
     const SECRET_KEYS: &[&str] = &[
         "aws_secret_access_key", "aws_access_key_id", "api_key", "apikey", "secret_key",
         "private_key", "access_token", "auth_token", "password", "passwd", "client_secret",
         "db_password", "database_url",
     ];
-    for key in SECRET_KEYS {
-        if let Some(pos) = lower.find(key) {
-            let rest = lower[pos + key.len()..].trim_start();
-            if let Some(after_eq) = rest.strip_prefix('=').or_else(|| rest.strip_prefix(':')) {
-                let val = after_eq
-                    .trim_start()
-                    .trim_start_matches(['"', '\'', '\\']);
-                let val_tok = val
-                    .split(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\'' | ')'))
-                    .next()
-                    .unwrap_or("");
-                if val_tok.len() >= 6 && !val_tok.starts_with('$') {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    SECRET_KEYS.iter().any(|k| {
+        lower.find(k).is_some_and(|p| {
+            let rest = lower[p + k.len()..].trim_start();
+            rest.strip_prefix('=').or_else(|| rest.strip_prefix(':')).is_some_and(|v| has_secret_tok(v, 6))
+        })
+    })
 }
 
 /// Extracts a listening TCP port if the command appears to bind a server socket.
@@ -301,36 +291,18 @@ fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out
 
 fn check_pattern_reader_targets(cmd: &str, args: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
     let is_awk = matches!(cmd, "awk" | "gawk" | "mawk");
-    let mut has_expr_or_file = false;
-    let mut end_of_opts = false;
-    let mut expect_pattern = false;
-    let mut expect_file = false;
-    let mut expect_skip_val = false;
-    for raw in args.iter().map(|t| t.text.trim()) {
-        if expect_pattern {
-            expect_pattern = false;
-            has_expr_or_file = true;
-            continue;
-        }
+    let (mut has_expr_or_file, mut end_of_opts) = (false, false);
+    let (mut expect_pattern, mut expect_file, mut expect_skip_val) = (false, false, false);
+    for raw in args.iter().map(|t| t.text.trim()).filter(|s| !s.is_empty()) {
+        if expect_pattern { expect_pattern = false; has_expr_or_file = true; continue; }
         if expect_file {
             expect_file = false;
             has_expr_or_file = true;
-            if !raw.is_empty() {
-                check_credential_read_target(raw, cwd, out);
-            }
+            check_credential_read_target(raw, cwd, out);
             continue;
         }
-        if expect_skip_val {
-            expect_skip_val = false;
-            continue;
-        }
-        if raw.is_empty() {
-            continue;
-        }
-        if !end_of_opts && raw == "--" {
-            end_of_opts = true;
-            continue;
-        }
+        if expect_skip_val { expect_skip_val = false; continue; }
+        if !end_of_opts && raw == "--" { end_of_opts = true; continue; }
         if !end_of_opts && raw.starts_with("--") {
             if let Some(path) = raw.strip_prefix("--file=") {
                 has_expr_or_file = true;
@@ -340,7 +312,7 @@ fn check_pattern_reader_targets(cmd: &str, args: &[ShellToken], cwd: Option<&str
             } else if matches!(raw, "--file" | "-f") {
                 expect_file = true;
             } else if matches!(raw, "--regexp" | "--expression") {
-                expect_expr_flag(&mut expect_pattern);
+                expect_pattern = true;
             } else if matches!(
                 raw,
                 "--max-count" | "--after-context" | "--before-context" | "--context" | "--include"
@@ -354,39 +326,24 @@ fn check_pattern_reader_targets(cmd: &str, args: &[ShellToken], cwd: Option<&str
         if !end_of_opts && raw.starts_with('-') && raw.len() > 1 {
             if let Some(rest) = raw.strip_prefix("-f") {
                 has_expr_or_file = true;
-                if rest.is_empty() {
-                    expect_file = true;
-                } else {
-                    check_credential_read_target(rest, cwd, out);
-                }
+                if rest.is_empty() { expect_file = true; } else { check_credential_read_target(rest, cwd, out); }
             } else if !is_awk && raw.starts_with("-e") {
                 has_expr_or_file = true;
-                if raw.len() == 2 {
-                    expect_pattern = true;
-                }
+                if raw.len() == 2 { expect_pattern = true; }
             } else if !is_awk && raw.ends_with('e') {
                 expect_pattern = true;
             } else if raw.ends_with('f') {
                 expect_file = true;
             } else if (is_awk && matches!(raw, "-v" | "-F" | "-W"))
-                || (!is_awk
-                    && !matches!(cmd, "sed")
-                    && matches!(raw, "-m" | "-A" | "-B" | "-C" | "-d" | "-D" | "-g" | "-t" | "-T" | "-j"))
+                || (!is_awk && cmd != "sed" && matches!(raw, "-m" | "-A" | "-B" | "-C" | "-d" | "-D" | "-g" | "-t" | "-T" | "-j"))
             {
                 expect_skip_val = true;
             }
             continue;
         }
-        if !has_expr_or_file {
-            has_expr_or_file = true;
-            continue;
-        }
+        if !has_expr_or_file { has_expr_or_file = true; continue; }
         check_credential_read_target(raw, cwd, out);
     }
-}
-
-fn expect_expr_flag(flag: &mut bool) {
-    *flag = true;
 }
 
 fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {
@@ -447,6 +404,14 @@ fn extract_heredoc_delim(rest: &str) -> String {
     delim
 }
 
+fn step_quote(ch: char, in_sq: &mut bool, in_dq: &mut bool, esc: &mut bool) -> bool {
+    if *esc { *esc = false; return true; }
+    if ch == '\\' && !*in_sq { *esc = true; return true; }
+    if ch == '\'' && !*in_dq { *in_sq = !*in_sq; return true; }
+    if ch == '"' && !*in_sq { *in_dq = !*in_dq; return true; }
+    false
+}
+
 fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -> Vec<String> {
     let mut segments = Vec::new();
     let mut cur = String::new();
@@ -458,10 +423,7 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
 
     while i < chars.len() {
         let ch = chars[i];
-        if escaped { cur.push(ch); escaped = false; i += 1; continue; }
-        if ch == '\\' && !in_sq { cur.push(ch); escaped = true; i += 1; continue; }
-        if ch == '\'' && !in_dq { in_sq = !in_sq; cur.push(ch); i += 1; continue; }
-        if ch == '"' && !in_sq { in_dq = !in_dq; cur.push(ch); i += 1; continue; }
+        if step_quote(ch, &mut in_sq, &mut in_dq, &mut escaped) { cur.push(ch); i += 1; continue; }
         if !in_sq && !in_dq {
             if matches!(ch, '(' | '{') { group_depth += 1; }
             else if matches!(ch, ')' | '}') { group_depth = group_depth.saturating_sub(1); }
@@ -499,17 +461,12 @@ fn strip_outer_group(stmt: &str) -> Option<&str> {
     };
     let (mut depth, mut in_sq, mut in_dq, mut esc) = (0usize, false, false, false);
     for (idx, ch) in t.char_indices() {
-        if esc { esc = false; continue; }
-        if ch == '\\' && !in_sq { esc = true; continue; }
-        if ch == '\'' && !in_dq { in_sq = !in_sq; continue; }
-        if ch == '"' && !in_sq { in_dq = !in_dq; continue; }
-        if !in_sq && !in_dq {
-            if ch == open { depth += 1; }
-            else if ch == close {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return (idx + ch.len_utf8() == t.len()).then(|| t[1..t.len() - 1].trim());
-                }
+        if step_quote(ch, &mut in_sq, &mut in_dq, &mut esc) || in_sq || in_dq { continue; }
+        if ch == open { depth += 1; }
+        else if ch == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return (idx + ch.len_utf8() == t.len()).then(|| t[1..t.len() - 1].trim());
             }
         }
     }
@@ -522,19 +479,12 @@ fn extract_cmd_substs(s: &str) -> Vec<String> {
     let (mut i, mut in_sq, mut in_dq, mut esc) = (0usize, false, false, false);
     while i < chars.len() {
         let ch = chars[i];
-        if esc { esc = false; i += 1; continue; }
-        if ch == '\\' && !in_sq { esc = true; i += 1; continue; }
-        if ch == '\'' && !in_dq { in_sq = !in_sq; i += 1; continue; }
-        if ch == '"' && !in_sq { in_dq = !in_dq; i += 1; continue; }
+        if step_quote(ch, &mut in_sq, &mut in_dq, &mut esc) { i += 1; continue; }
         if !in_sq && ch == '$' && chars.get(i + 1) == Some(&'(') {
             let (mut d, mut j, mut sq, mut dq, mut e) = (1usize, i + 2, false, false, false);
             while j < chars.len() && d > 0 {
                 let c = chars[j];
-                if e { e = false; }
-                else if c == '\\' && !sq { e = true; }
-                else if c == '\'' && !dq { sq = !sq; }
-                else if c == '"' && !sq { dq = !dq; }
-                else if !sq && !dq {
+                if !step_quote(c, &mut sq, &mut dq, &mut e) && !sq && !dq {
                     if c == '(' { d += 1; } else if c == ')' { d -= 1; }
                 }
                 j += 1;
@@ -595,30 +545,18 @@ fn expand_vars_in_str(input: &str, vars: &HashMap<String, String>) -> String {
     out
 }
 
-fn take_segment_heredocs(
-    tokens: &mut Vec<ShellToken>,
-    heredoc_bodies: &[String],
-    cursor: &mut usize,
-) -> Vec<String> {
+fn take_segment_heredocs(tokens: &mut Vec<ShellToken>, heredoc_bodies: &[String], cursor: &mut usize) -> Vec<String> {
     let mut stage_bodies = Vec::new();
     let mut kept = Vec::with_capacity(tokens.len());
     let mut i = 0usize;
     while i < tokens.len() {
         let t = tokens[i].text.as_str();
         if (!tokens[i].quoted && (t == "<<" || t == "<<-"))
-            || (!tokens[i].single_quoted
-                && t.starts_with("<<")
-                && !t.starts_with("<<<")
-                && t.len() > 2) {
-            if let Some(body) = heredoc_bodies.get(*cursor) {
-                stage_bodies.push(body.clone());
-            }
+            || (!tokens[i].single_quoted && t.starts_with("<<") && !t.starts_with("<<<") && t.len() > 2)
+        {
+            if let Some(body) = heredoc_bodies.get(*cursor) { stage_bodies.push(body.clone()); }
             *cursor += 1;
-            if t == "<<" || t == "<<-" {
-                i += 2;
-            } else {
-                i += 1;
-            }
+            i += if t == "<<" || t == "<<-" { 2 } else { 1 };
             continue;
         }
         kept.push(tokens[i].clone());
@@ -642,58 +580,26 @@ impl ShellToken {
 }
 
 pub(super) fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
-    let mut out = Vec::new();
-    let mut cur_text = String::new();
-    let mut cur_quoted = false;
-    let mut saw_sq = false;
-    let mut saw_dq_or_unquoted = false;
-    let mut in_word = false;
-    let mut in_sq = false;
-    let mut in_dq = false;
-    let mut escaped = false;
-
+    let (mut out, mut cur_text) = (Vec::new(), String::new());
+    let (mut cur_quoted, mut saw_sq, mut saw_dq_or_unquoted, mut in_word) = (false, false, false, false);
+    let (mut in_sq, mut in_dq, mut escaped) = (false, false, false);
     let mut chars = seg.chars().peekable();
     while let Some(ch) = chars.next() {
         if escaped {
-            cur_text.push(ch);
-            escaped = false;
-            in_word = true;
-            saw_dq_or_unquoted = true;
+            cur_text.push(ch); escaped = false; in_word = true; saw_dq_or_unquoted = true;
             continue;
         }
         if ch == '\\' && !in_sq {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-                continue;
-            }
+            if chars.peek() == Some(&'\n') { chars.next(); continue; }
             if chars.peek() == Some(&'\r') {
-                let mut look = chars.clone();
-                look.next();
-                if look.peek() == Some(&'\n') {
-                    chars.next();
-                    chars.next();
-                    continue;
-                }
+                let mut look = chars.clone(); look.next();
+                if look.peek() == Some(&'\n') { chars.next(); chars.next(); continue; }
             }
-            escaped = true;
-            in_word = true;
-            saw_dq_or_unquoted = true;
+            escaped = true; in_word = true; saw_dq_or_unquoted = true;
             continue;
         }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
-            cur_quoted = true;
-            saw_sq = true;
-            in_word = true;
-            continue;
-        }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
-            cur_quoted = true;
-            saw_dq_or_unquoted = true;
-            in_word = true;
-            continue;
-        }
+        if ch == '\'' && !in_dq { in_sq = !in_sq; cur_quoted = true; saw_sq = true; in_word = true; continue; }
+        if ch == '"' && !in_sq { in_dq = !in_dq; cur_quoted = true; saw_dq_or_unquoted = true; in_word = true; continue; }
         if !in_sq && !in_dq && ch.is_ascii_whitespace() {
             if in_word {
                 out.push(ShellToken {
@@ -701,25 +607,15 @@ pub(super) fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
                     quoted: cur_quoted,
                     single_quoted: saw_sq && !saw_dq_or_unquoted,
                 });
-                cur_quoted = false;
-                saw_sq = false;
-                saw_dq_or_unquoted = false;
-                in_word = false;
+                (cur_quoted, saw_sq, saw_dq_or_unquoted, in_word) = (false, false, false, false);
             }
             continue;
         }
-        if in_dq || !in_sq {
-            saw_dq_or_unquoted = true;
-        }
-        cur_text.push(ch);
-        in_word = true;
+        if in_dq || !in_sq { saw_dq_or_unquoted = true; }
+        cur_text.push(ch); in_word = true;
     }
     if in_word {
-        out.push(ShellToken {
-            text: cur_text,
-            quoted: cur_quoted,
-            single_quoted: saw_sq && !saw_dq_or_unquoted,
-        });
+        out.push(ShellToken { text: cur_text, quoted: cur_quoted, single_quoted: saw_sq && !saw_dq_or_unquoted });
     }
     out
 }

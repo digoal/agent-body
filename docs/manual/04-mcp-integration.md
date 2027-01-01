@@ -200,7 +200,7 @@ Agent 本体向瞬态大脑暴露 47 个原子级感官、反射、海马体与�
 ```
 **响应**:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.6.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.7.0"}}}
 ```
 
 ### (2) 工具调用 (`tools/call`) — 放置建议
@@ -310,7 +310,7 @@ Agent 本体向瞬态大脑暴露 47 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0~v1.6.0 / Wave 8）**：默认 `mcp_profile = "core"`（`"minimal"` 为其向后兼容别名）仅暴露并允许调用 10 个核心工具（`tools` 数组 **`4,024 B`**，含 `annotations`，较 `full` **`70,578 B`** 立省 **`94.3%`** Schema 上下文税）；可设 `"dev"` (21，含 4 领域工具，`31,255 B`) / `"ops"` (23，含 4 领域工具，`34,744 B`) / `"full"` (47，43 历史 + 4 领域，`9 eager + 38 deferred`，`body_state` 在 `full` 档位亦标记 `defer_loading: true`)。全量 **47/47** 工具在 `tools/list` 中携带标准 MCP `annotations`（`input_examples` 当前仅在内部辅助函数维护，不在 `tools/list` wire 默认注入以保体积预算）。`agent-body mcp --gateway`（支持 `--gateway-profile minimal|full` 与 `--profile core|dev|ops|full`；上游列表、SHA-256 钉扎与脱敏蒸馏通过 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]` 配置），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏（截断后保留脱敏落盘指针 `full: <path>`）、`TrajectoryGuard` 与双域审计（真实 stdio 回环 + SQLite 审计实测开销约 **`p50 ≈ +1ms`、`p95 ≈ +3.5ms`、`p99 ≈ +13ms`**；`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0~v1.7.0 / Wave 8）**：默认 `mcp_profile = "core"`（`"minimal"` 为其向后兼容别名）仅暴露并允许调用 10 个核心工具（`tools` 数组 **`4,024 B`**，含 `annotations`，较 `full` **`70,578 B`** 立省 **`94.3%`** Schema 上下文税）；可设 `"dev"` (21，含 4 领域工具，`31,255 B`) / `"ops"` (23，含 4 领域工具，`34,744 B`) / `"full"` (47，43 历史 + 4 领域，`9 eager + 38 deferred`，`body_state` 在 `full` 档位亦标记 `defer_loading: true`)。全量 **47/47** 工具在 `tools/list` 中携带标准 MCP `annotations`（`input_examples` 当前仅在内部辅助函数维护，不在 `tools/list` wire 默认注入以保体积预算）。`agent-body mcp --gateway`（支持 `--gateway-profile minimal|full` 与 `--profile core|dev|ops|full`；上游列表、SHA-256 钉扎与脱敏蒸馏通过 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]` 配置），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏（截断后保留脱敏落盘指针 `full: <path>`）、`TrajectoryGuard` 与双域审计（真实 stdio 回环 + SQLite 审计实测开销约 **`p50 ≈ +1ms`、`p95 ≈ +3.5ms`、`p99 ≈ +13ms`**；`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 
 ### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
 

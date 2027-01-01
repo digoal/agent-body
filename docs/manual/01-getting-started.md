@@ -34,10 +34,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ### 2.0 一键安装（推荐，免手动配环境）
 ```bash
-bash scripts/install.sh   # 安装最新公开 Release（当前 v1.6.0）并默认隐式执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制可加 `--no-init`）
+bash scripts/install.sh   # 安装最新公开 Release（当前 v1.7.0）并默认隐式执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制可加 `--no-init`）
 agent-body init --client claude --profile core   # 可选：打印目标客户端 MCP 接入片段（追加 `--out-dir .` 可在当前仓库生成 Hook）
 ```
-> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes` / `git` / `none`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.6.0` 特性），请继续看下面 2.1。
+> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes` / `git` / `none`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.7.0` 特性），请继续看下面 2.1。
 
 ### 2.1 编译 Release 生产二进制
 进入项目根目录，直接使用 Cargo 执行生产编译优化：
@@ -103,7 +103,7 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 ╔═══════════════════════════════════════════════════════╗
 ║      Agent Body (Rust 版) — 系统状态          ║
 ╚═══════════════════════════════════════════════════════╝
-版本:           v1.6.0 (<git-commit>, linux/x86_64)
+版本:           v1.7.0 (<git-commit>, linux/x86_64)
 数据目录:       "<user_home>/.agent-body"
 数据库文件:     "<user_home>/.agent-body/body.db"
 已纳管资产数:   26091

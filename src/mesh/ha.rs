@@ -840,6 +840,7 @@ impl HaCoordinator {
             StatusCode::OK,
             &serde_json::json!({
                 "status": "ok",
+                "storage": "ok",
                 "role": snap.role.as_str(),
                 "fencing_epoch": snap.fencing_epoch,
             }),
@@ -865,6 +866,7 @@ impl HaCoordinator {
             status,
             &serde_json::json!({
                 "ready": ready,
+                "storage": "ok",
                 "role": snap.role.as_str(),
                 "fencing_epoch": snap.fencing_epoch,
                 "leader_id": snap.leader_id,

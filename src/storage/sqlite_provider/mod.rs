@@ -89,6 +89,16 @@ impl SqliteStorageProvider {
         Ok(guard)
     }
 
+    /// 轻量级 SQLite 存活探针：通过连接互斥锁执行 `SELECT 1`，透传任何底层 DB 或锁错误。
+    pub fn health_probe(&self) -> Result<()> {
+        let conn = self.lock_conn()?;
+        let val: i64 = conn.query_row("SELECT 1", [], |row| row.get(0))?;
+        if val != 1 {
+            anyhow::bail!("unexpected SQLite health probe result: {val}");
+        }
+        Ok(())
+    }
+
     /// 将历史遗留的 TEXT JSON 向量与已归档记忆向量就地压缩为紧凑小端 `f32` BLOB 并执行 `VACUUM` 回收空间。
     pub fn compact_legacy_storage(&self) -> Result<StorageCompactReport> {
         let mut conn = self.lock_conn()?;
