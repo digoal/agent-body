@@ -1,7 +1,7 @@
 pub mod drift_conflict;
 pub mod handler;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver};
@@ -35,6 +35,8 @@ pub struct FileWatcher {
     rescan_dirty: Arc<AtomicBool>,
     dropped_events: Arc<AtomicU64>,
     watch_cap_hit: bool,
+    watched_dir_count: usize,
+    top_subtrees: Vec<(PathBuf, usize)>,
 }
 
 const MAX_WATCHED_DIRS: usize = 4096;
@@ -74,7 +76,7 @@ impl FileWatcher {
             .context("创建 inotify Watcher 失败")?;
 
         let mut watched_dirs = HashSet::new();
-        let watch_cap_hit = watch_initial_paths(
+        let (watch_cap_hit, watched_dir_count, top_subtrees) = watch_initial_paths(
             &mut watcher,
             &mut watched_dirs,
             watch_paths,
@@ -92,12 +94,24 @@ impl FileWatcher {
             rescan_dirty,
             dropped_events,
             watch_cap_hit,
+            watched_dir_count,
+            top_subtrees,
         })
     }
 
     /// 返回启动初始化时是否因达到监听目录上限而截断了部分子目录
     pub fn watch_cap_hit(&self) -> bool {
         self.watch_cap_hit
+    }
+
+    /// 返回启动初始化实际挂载监听的目录总数
+    pub fn watched_dir_count(&self) -> usize {
+        self.watched_dir_count
+    }
+
+    /// 返回占用监听配额最多的 Top-N 一级子树 `(path, dir_count)`（按降序排列）
+    pub fn top_watched_subtrees(&self, limit: usize) -> Vec<(PathBuf, usize)> {
+        self.top_subtrees.iter().take(limit).cloned().collect()
     }
 
     /// 消费并重置脏重扫标记（队列溢出或监听目录触顶时置位）
@@ -210,15 +224,65 @@ fn collect_created_children(dir: &Path, ignore_patterns: &[String], max_files: u
 fn is_ignored_dir_with(path: &Path, name: &str, ignore_patterns: &[String]) -> bool {
     matches!(
         name,
-        "target" | ".git" | ".agent-body" | ".state" | "__pycache__" | ".codegraph" | ".venv" | "node_modules" | ".cache"
-    ) || ignore_patterns
-        .iter()
-        .any(|pat| crate::scanner::importance::path_matches_ignore_pattern(path, pat))
+        "target"
+            | ".git"
+            | ".agent-body"
+            | ".state"
+            | "__pycache__"
+            | ".codegraph"
+            | ".venv"
+            | "venv"
+            | "node_modules"
+            | ".cache"
+            | "site-packages"
+            | "dist-packages"
+            | "dist"
+            | "build"
+            | ".next"
+            | ".nuxt"
+            | ".pytest_cache"
+            | ".mypy_cache"
+            | ".ruff_cache"
+            | ".tox"
+            | ".cargo"
+            | ".npm"
+            | ".yarn"
+            | "pg_wal"
+            | "pg_xact"
+            | "pg_stat"
+            | "pg_subtrans"
+            | "pg_multixact"
+    ) || name.ends_with("_wheel_extract")
+        || name.ends_with(".whl.extract")
+        || crate::scanner::importance::is_python_venv_dir(path)
+        || ignore_patterns
+            .iter()
+            .any(|pat| crate::scanner::importance::path_matches_ignore_pattern(path, pat))
 }
 
 fn normalize_watch_key(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
+
+fn format_top_subtrees(top: &[(PathBuf, usize)], limit: usize) -> String {
+    top.iter()
+        .take(limit)
+        .map(|(p, c)| format!("{}={}", p.display(), c))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn subtree_bucket(root: &Path, dir: &Path) -> PathBuf {
+    let Ok(rel) = dir.strip_prefix(root) else {
+        return root.to_path_buf();
+    };
+    match rel.components().next() {
+        Some(first) => root.join(first.as_os_str()),
+        None => root.to_path_buf(),
+    }
+}
+
+type WatchInitialStats = (bool, usize, Vec<(PathBuf, usize)>);
 
 fn watch_initial_paths(
     watcher: &mut RecommendedWatcher,
@@ -226,9 +290,10 @@ fn watch_initial_paths(
     watch_paths: &[PathBuf],
     ignore_patterns: &[String],
     max_dirs: usize,
-) -> Result<bool> {
+) -> Result<WatchInitialStats> {
     let mut watched_count = 0usize;
     let mut watch_cap_hit = false;
+    let mut counts: HashMap<PathBuf, usize> = HashMap::new();
     for p in watch_paths {
         if !p.exists() {
             continue;
@@ -237,14 +302,30 @@ fn watch_initial_paths(
             watch_cap_hit = true;
             break;
         }
-        let (added, hit_cap) =
-            watch_dir_pruned(watcher, watched_dirs, p, ignore_patterns, max_dirs - watched_count)?;
+        let (added, hit_cap) = watch_dir_pruned_counted(
+            watcher,
+            watched_dirs,
+            p,
+            ignore_patterns,
+            max_dirs - watched_count,
+            Some(&mut counts),
+            max_dirs,
+        )?;
         watched_count += added;
         if hit_cap {
             watch_cap_hit = true;
         }
     }
-    Ok(watch_cap_hit)
+    let mut top_subtrees: Vec<(PathBuf, usize)> = counts.into_iter().collect();
+    top_subtrees.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top_subtrees.truncate(10);
+    if watch_cap_hit && !top_subtrees.is_empty() {
+        eprintln!(
+            "[Watcher][WARN] 监听配额 Top5 子树占用: {}",
+            format_top_subtrees(&top_subtrees, 5)
+        );
+    }
+    Ok((watch_cap_hit, watched_count, top_subtrees))
 }
 
 fn watch_dir_pruned(
@@ -254,13 +335,37 @@ fn watch_dir_pruned(
     ignore_patterns: &[String],
     budget: usize,
 ) -> Result<(usize, bool)> {
+    watch_dir_pruned_counted(
+        watcher,
+        watched_dirs,
+        root,
+        ignore_patterns,
+        budget,
+        None,
+        MAX_WATCHED_DIRS,
+    )
+}
+
+fn watch_dir_pruned_counted(
+    watcher: &mut RecommendedWatcher,
+    watched_dirs: &mut HashSet<PathBuf>,
+    root: &Path,
+    ignore_patterns: &[String],
+    budget: usize,
+    mut subtree_counts: Option<&mut HashMap<PathBuf, usize>>,
+    cap_label: usize,
+) -> Result<(usize, bool)> {
     let mut watched = 0usize;
     let mut hit_cap = false;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut queue = VecDeque::new();
+    queue.push_back(root.to_path_buf());
+    while let Some(dir) = queue.pop_front() {
         if watched >= budget {
             hit_cap = true;
-            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已截断后续子目录（超出部分由周期性巡检覆盖）", MAX_WATCHED_DIRS);
+            eprintln!(
+                "[Watcher][WARN] 达到监听目录上限 ({})，已截断后续子目录（超出部分由周期性巡检覆盖）",
+                cap_label
+            );
             break;
         }
         if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
@@ -273,6 +378,10 @@ fn watch_dir_pruned(
         } else {
             watched_dirs.insert(normalize_watch_key(&dir));
             watched += 1;
+            if let Some(ref mut map) = subtree_counts {
+                let bucket = subtree_bucket(root, &dir);
+                *map.entry(bucket).or_insert(0) += 1;
+            }
         }
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {
@@ -280,7 +389,7 @@ fn watch_dir_pruned(
                 if p.is_dir() && !p.is_symlink() {
                     if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
                         if !is_ignored_dir_with(&p, name, ignore_patterns) {
-                            stack.push(p);
+                            queue.push_back(p);
                         }
                     }
                 }
@@ -472,5 +581,69 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(captured, "renamed nested child {} should be captured", expected.display());
+    }
+
+    #[test]
+    fn test_watcher_prunes_custom_venv_site_packages_wheel_and_pg_wal() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().unwrap_or_else(|_| dir.path().to_path_buf());
+
+        let venv = root.join("h2venv");
+        std::fs::create_dir_all(venv.join("lib").join("site-packages").join("pkg")).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+
+        std::fs::create_dir_all(root.join("pkg_wheel_extract").join("sub")).unwrap();
+        std::fs::create_dir_all(root.join("pgdata").join("pg_wal").join("archive")).unwrap();
+        std::fs::create_dir_all(root.join("real_proj").join("src")).unwrap();
+
+        let watcher = FileWatcher::with_ignore_patterns(std::slice::from_ref(&root), &[]).unwrap();
+        let st = watcher.state.lock().unwrap();
+        assert!(st.watched_dirs.contains(&root));
+        assert!(st.watched_dirs.contains(&root.join("real_proj")));
+        assert!(st.watched_dirs.contains(&root.join("real_proj").join("src")));
+        assert!(st.watched_dirs.contains(&root.join("pgdata")));
+        assert!(
+            !st.watched_dirs.contains(&venv),
+            "custom pyvenv.cfg venv must be pruned"
+        );
+        assert!(
+            !st.watched_dirs.contains(&root.join("pkg_wheel_extract")),
+            "_wheel_extract dir must be pruned"
+        );
+        assert!(
+            !st.watched_dirs.contains(&root.join("pgdata").join("pg_wal")),
+            "pg_wal dir must be pruned"
+        );
+        drop(st);
+        assert_eq!(watcher.watched_dir_count(), 4);
+    }
+
+    #[test]
+    fn test_watcher_bfs_fairness_and_top_subtrees() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().unwrap_or_else(|_| dir.path().to_path_buf());
+
+        // One deep tree under `deep_proj` + two shallow siblings `sib_a` and `sib_b`.
+        let mut cur = root.join("deep_proj");
+        for i in 0..6 {
+            cur = cur.join(format!("lvl_{}", i));
+            std::fs::create_dir_all(&cur).unwrap();
+        }
+        std::fs::create_dir_all(root.join("sib_a")).unwrap();
+        std::fs::create_dir_all(root.join("sib_b")).unwrap();
+
+        let watcher =
+            FileWatcher::with_ignore_patterns_and_cap(std::slice::from_ref(&root), &[], 5).unwrap();
+        assert!(watcher.watch_cap_hit());
+        assert_eq!(watcher.watched_dir_count(), 5);
+        let st = watcher.state.lock().unwrap();
+        assert!(st.watched_dirs.contains(&root));
+        assert!(st.watched_dirs.contains(&root.join("sib_a")), "BFS must watch shallow sibling sib_a");
+        assert!(st.watched_dirs.contains(&root.join("sib_b")), "BFS must watch shallow sibling sib_b");
+        assert!(st.watched_dirs.contains(&root.join("deep_proj")), "BFS must watch deep_proj root");
+        drop(st);
+        let top = watcher.top_watched_subtrees(5);
+        assert!(!top.is_empty());
+        assert_eq!(top.iter().map(|(_, c)| *c).sum::<usize>(), 5);
     }
 }

@@ -148,7 +148,10 @@ impl Scanner {
                 report.scanned_dirs += 1;
                 let tier = self.determine_tier(path);
 
-                if tier == "shallow" || self.matches_configured_ignore(path) {
+                if tier == "shallow"
+                    || self.matches_configured_ignore(path)
+                    || crate::scanner::importance::is_python_venv_dir(path)
+                {
                     // ★ 黑名单 / 配置 ignore_patterns 规则：止于当前目录层级，不再深入递归！
                     it.skip_current_dir();
 

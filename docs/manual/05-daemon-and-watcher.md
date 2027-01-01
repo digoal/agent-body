@@ -87,6 +87,7 @@ ExecStart=%h/.local/bin/agent-body daemon
 WorkingDirectory=%h
 Restart=always
 RestartSec=5s
+Environment="MALLOC_ARENA_MAX=2"
 LimitNOFILE=65535
 NoNewPrivileges=true
 PrivateTmp=true
@@ -97,6 +98,8 @@ ProtectControlGroups=true
 [Install]
 WantedBy=default.target
 ```
+
+> **7×24 低内存部署实践（`v1.7.1`+）**：建议在 systemd / 容器环境变量中显式设置 `MALLOC_ARENA_MAX=2`。守护进程启动时会在 `Tokio` 运行时创建前自动调用 `mallopt(M_ARENA_MAX=2, M_MMAP_THRESHOLD=128KiB, M_TRIM_THRESHOLD=128KiB)`，并将 `Commands::Daemon` 运行时收敛为 `worker_threads(2)` / `max_blocking_threads(4)`；每次 60 秒轻量化进程同步（最小 `ProcessRefreshKind`，不扫描 `/proc/<pid>/{environ,exe,cwd,io,limits}`）后立即触发 `malloc_trim(0)`，每 5 分钟执行一次 `PRAGMA shrink_memory`，30 分钟深度巡检结束后同样收缩页缓存并归还空闲堆页。
 
 ### 4.2 启动与开机自启
 ```bash

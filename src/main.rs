@@ -51,6 +51,9 @@ fn main() -> Result<()> {
             e.exit();
         }
     };
+    if matches!(cli.command, Commands::Daemon) {
+        let _configured = agent_body::platform::configure_glibc_allocator_for_daemon();
+    }
     if let Some(cfg_path) = cli.config.as_deref() {
         agent_body::config::set_process_config_path(Some(cfg_path));
     }

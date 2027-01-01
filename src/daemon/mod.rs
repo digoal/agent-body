@@ -27,72 +27,97 @@ fn should_defer_inspection(rescan_running: bool, deferred_for: Duration) -> bool
     rescan_running && deferred_for < Duration::from_secs(MAX_INSPECTION_DEFER_SECS)
 }
 
-fn spawn_inspection_cycle(
-    storage: &Storage,
-    sse_broadcaster: &Option<tokio::sync::broadcast::Sender<String>>,
-    inspection_running: &Arc<AtomicBool>,
-    inspection_handle: &mut Option<std::thread::JoinHandle<()>>,
-) {
-    if inspection_running
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
-    {
-        if let Some(prev) = inspection_handle.take() {
-            if let Err(panic_err) = prev.join() {
-                emit_obs_log(
-                    "WARN",
-                    "daemon",
-                    None,
-                    &format!("上一轮后台巡检线程异常退出: {:?}", panic_err),
-                    None,
-                    None,
-                );
-            }
-        }
-        let storage_for_cycle = storage.clone();
-        let sse_for_cycle = sse_broadcaster.clone();
-        let running_flag = Arc::clone(inspection_running);
-        *inspection_handle = Some(std::thread::spawn(move || {
-            let _running_guard = RunningFlagGuard(running_flag);
-            let scheduler = BackgroundScheduler::new(storage_for_cycle);
-            match scheduler.run_inspection_cycle() {
-                Ok(report) => {
-                    emit_obs_log(
-                        "INFO",
-                        "scheduler",
-                        None,
-                        &format!(
-                            "深度巡检完成: 同步进程 {}, 属性图节点更新 {}, 边更新 {}",
-                            report.synced_processes,
-                            report.graph_nodes_updated,
-                            report.graph_edges_updated
-                        ),
-                        None,
-                        None,
-                    );
-                    if let Some(ref tx) = sse_for_cycle {
-                        let msg = serde_json::json!({
-                            "type": "SchedulerCycle",
-                            "payload": {
-                                "synced_processes": report.synced_processes,
-                                "graph_nodes": report.graph_nodes_updated,
-                                "graph_edges": report.graph_edges_updated,
-                                "expired_locks_cleaned": report.expired_locks_cleaned,
-                                "perf_snapshot_captured": report.perf_snapshot_captured,
-                                "audit_outbox_flushed": report.audit_outbox_flushed,
-                                "timestamp": chrono::Local::now().to_rfc3339(),
+struct InspectionWorker {
+    tx: Option<std::sync::mpsc::SyncSender<()>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    running: Arc<AtomicBool>,
+}
+
+impl InspectionWorker {
+    fn spawn(
+        storage: Storage,
+        sse_broadcaster: Option<tokio::sync::broadcast::Sender<String>>,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let running = Arc::new(AtomicBool::new(false));
+        let running_for_thread = Arc::clone(&running);
+        let handle = match std::thread::Builder::new()
+            .name("agent-body-inspect".to_string())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    let _running_guard = RunningFlagGuard(Arc::clone(&running_for_thread));
+                    let scheduler = BackgroundScheduler::new(storage.clone());
+                    match scheduler.run_inspection_cycle() {
+                        Ok(report) => {
+                            emit_obs_log(
+                                "INFO",
+                                "scheduler",
+                                None,
+                                &format!(
+                                    "深度巡检完成: 同步进程 {}, 属性图节点更新 {}, 边更新 {}",
+                                    report.synced_processes,
+                                    report.graph_nodes_updated,
+                                    report.graph_edges_updated
+                                ),
+                                None,
+                                None,
+                            );
+                            if let Some(ref tx) = sse_broadcaster {
+                                let msg = serde_json::json!({
+                                    "type": "SchedulerCycle",
+                                    "payload": {
+                                        "synced_processes": report.synced_processes,
+                                        "graph_nodes": report.graph_nodes_updated,
+                                        "graph_edges": report.graph_edges_updated,
+                                        "expired_locks_cleaned": report.expired_locks_cleaned,
+                                        "perf_snapshot_captured": report.perf_snapshot_captured,
+                                        "audit_outbox_flushed": report.audit_outbox_flushed,
+                                        "timestamp": chrono::Local::now().to_rfc3339(),
+                                    }
+                                });
+                                if tx.receiver_count() > 0 && tx.send(msg.to_string()).is_err() {
+                                    emit_obs_log("WARN", "daemon", None, "SSE SchedulerCycle 广播失败", None, None);
+                                }
                             }
-                        });
-                        if tx.receiver_count() > 0 && tx.send(msg.to_string()).is_err() {
-                            emit_obs_log("WARN", "daemon", None, "SSE SchedulerCycle 广播失败", None, None);
+                        }
+                        Err(e) => {
+                            emit_obs_log("WARN", "daemon", None, &format!("后台深度巡检失败: {e}"), None, None);
                         }
                     }
                 }
-                Err(e) => {
-                    emit_obs_log("WARN", "daemon", None, &format!("后台深度巡检失败: {e}"), None, None);
-                }
+            }) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                emit_obs_log("WARN", "daemon", None, &format!("启动常驻后台巡检线程失败: {e}"), None, None);
+                None
             }
-        }));
+        };
+        Self {
+            tx: if handle.is_some() { Some(tx) } else { None },
+            handle,
+            running,
+        }
+    }
+
+    fn trigger(&self) {
+        let Some(ref tx) = self.tx else {
+            return;
+        };
+        if self
+            .running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            if let Err(e) = tx.try_send(()) {
+                self.running.store(false, Ordering::SeqCst);
+                emit_obs_log("WARN", "daemon", None, &format!("触发后台深度巡检失败: {e}"), None, None);
+            }
+        }
+    }
+
+    fn into_handle(mut self) -> Option<std::thread::JoinHandle<()>> {
+        drop(self.tx.take());
+        self.handle.take()
     }
 }
 
@@ -190,6 +215,8 @@ impl BodyDaemon {
 
     /// 启动常驻后台守护进程主循环
     pub async fn run(&self) -> Result<()> {
+        crate::platform::configure_glibc_allocator_for_daemon();
+
         let lock_dir = self
             .config
             .db_path
@@ -290,11 +317,28 @@ impl BodyDaemon {
                     "windows" => "ReadDirectoryChangesW",
                     _ => "inotify",
                 };
+                let watched_dirs = w.watched_dir_count();
                 daemon_log(
                     "INFO",
                     "daemon",
-                    &format!("{} 文件系统实时监听就绪 (300ms 防抖)", watch_kind),
+                    &format!(
+                        "{} 文件系统实时监听就绪 (300ms 防抖, watched_dirs={})",
+                        watch_kind, watched_dirs
+                    ),
                 );
+                if w.watch_cap_hit() {
+                    let top = w
+                        .top_watched_subtrees(3)
+                        .into_iter()
+                        .map(|(p, c)| format!("{}={}", p.display(), c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    daemon_log(
+                        "WARN",
+                        "daemon",
+                        &format!("监听目录触及上限，Top-3 消耗子树: {}", top),
+                    );
+                }
                 Some(w)
             }
             Err(e) => {
@@ -315,7 +359,7 @@ impl BodyDaemon {
             self.config.assets.ignore_patterns.clone(),
             self.config.effective_default_owner(),
         )?;
-        let env_collector = EnvCollector::new(self.storage.clone());
+        let env_collector = Arc::new(EnvCollector::new(self.storage.clone()));
 
         // 1b. 挂载配置驱动的 [[hooks]] 分发器与 [[pipelines]] 编排引擎至 EventBus
         {
@@ -424,19 +468,20 @@ impl BodyDaemon {
 
         // 3. 定时器
         let mut process_interval = interval(Duration::from_secs(60));
+        let mut process_sync_ticks: u64 = 0;
         let mut watch_poll_interval = interval(Duration::from_millis(500));
         // 首次巡检延迟 10 秒执行，避免与启动阶段抢占资源；之后每 30 分钟一次深度全量巡检
         let mut inspection_interval = interval_at(
             Instant::now() + Duration::from_secs(10),
             Duration::from_secs(1800),
         );
-        let inspection_running = Arc::new(AtomicBool::new(false));
-        let mut inspection_handle: Option<std::thread::JoinHandle<()>> = None;
+        let inspection_worker =
+            InspectionWorker::spawn(self.storage.clone(), sse_broadcaster.clone());
         let mut pending_inspection = false;
         let mut pending_inspection_since: Option<std::time::Instant> = None;
         let rescan_running = Arc::new(AtomicBool::new(false));
         let mut rescan_handle: Option<std::thread::JoinHandle<()>> = None;
-        let _scheduler_ready = std::any::type_name::<BackgroundScheduler>(); // 每次巡检在独立 OS 线程构造调度器以隔离 reqwest::blocking
+        let _scheduler_ready = std::any::type_name::<BackgroundScheduler>(); // 常驻独立 OS 线程隔离 reqwest::blocking 并避免每轮分配新 malloc arena
 
         let proc_probe_kind = match std::env::consts::OS {
             "macos" => "macOS libproc/lsof",
@@ -587,23 +632,35 @@ impl BodyDaemon {
                                 "脏重扫已完成，补发此前延后的后台深度巡检".to_string()
                             };
                             emit_obs_log("INFO", "daemon", None, &msg, None, None);
-                            spawn_inspection_cycle(
-                                &self.storage,
-                                &sse_broadcaster,
-                                &inspection_running,
-                                &mut inspection_handle,
-                            );
+                            inspection_worker.trigger();
                         }
                     }
                 }
 
-                // 定时动态进程扫描与同步
+                // 定时动态进程扫描与同步（在 bounded blocking 线程执行，随后主动归还空闲堆页防 RSS 锯齿）
                 _ = process_interval.tick() => {
                     crate::body::WaitEventRegistry::record_us(
                         crate::body::WaitEventId::IdleDaemonLoop,
                         idle_wait_start.elapsed().as_micros() as u64,
                     );
-                    if let Ok(procs) = env_collector.collect_and_sync_processes() {
+                    process_sync_ticks = process_sync_ticks.wrapping_add(1);
+                    let collector = Arc::clone(&env_collector);
+                    let should_shrink = process_sync_ticks.is_multiple_of(5);
+                    let shrink_storage = self.storage.clone();
+                    if let Ok(Ok(procs)) = tokio::task::spawn_blocking(move || {
+                        let res = collector.collect_and_sync_processes();
+                        if should_shrink {
+                            if let Some(sq) = shrink_storage.sqlite_provider() {
+                                if let Err(e) = sq.shrink_memory() {
+                                    eprintln!("[Daemon][WARN] 周期收缩 SQLite 页缓存失败: {}", e);
+                                }
+                            }
+                        }
+                        let _trimmed = crate::platform::trim_glibc_heap();
+                        res
+                    })
+                    .await
+                    {
                         if let Some(ref tx) = sse_broadcaster {
                             let msg = serde_json::json!({
                                 "type": "ProcessSync",
@@ -642,12 +699,7 @@ impl BodyDaemon {
                     } else {
                         pending_inspection = false;
                         pending_inspection_since = None;
-                        spawn_inspection_cycle(
-                            &self.storage,
-                            &sse_broadcaster,
-                            &inspection_running,
-                            &mut inspection_handle,
-                        );
+                        inspection_worker.trigger();
                     }
                 }
 
@@ -665,7 +717,7 @@ impl BodyDaemon {
                     let outbox_path = crate::storage::canonical::default_audit_outbox_path();
                     let flushed = graceful_shutdown_drain(
                         &self.storage,
-                        inspection_handle.take(),
+                        inspection_worker.into_handle(),
                         rescan_handle.take(),
                         &outbox_path,
                     );

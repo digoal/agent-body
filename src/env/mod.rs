@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use anyhow::Result;
-use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
+use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System, UpdateKind};
 use crate::storage::Storage;
 use crate::storage::models::ActiveProcessRecord;
 use crate::fact::process_net::ProcessNetTopology;
@@ -89,7 +89,12 @@ impl EnvCollector {
     pub fn collect_and_sync_processes(&self) -> Result<Vec<ActiveProcessRecord>> {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoProcFs);
         let mut sys = System::new_with_specifics(
-            RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
+            RefreshKind::new().with_processes(
+                ProcessRefreshKind::new()
+                    .with_cmd(UpdateKind::Always)
+                    .with_memory()
+                    .with_cpu(),
+            ),
         );
         sys.refresh_processes();
 
@@ -153,6 +158,7 @@ impl EnvCollector {
 
             active_procs.push(record);
         }
+        drop(sys);
 
         // 持久化到 Storage
         self.storage.replace_active_processes(&active_procs)?;
@@ -375,5 +381,25 @@ mod tests {
         assert!(is_noise_process("trustd", "/usr/libexec/trustd --agent"));
         assert!(is_noise_process("mdworker_shared", "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"));
         assert!(!is_noise_process("postgres", "/opt/homebrew/bin/postgres -D /var/lib/pg"));
+    }
+
+    #[test]
+    fn test_collect_and_sync_processes_minimal_refresh_finds_self() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let collector = EnvCollector::new(storage.clone());
+        let procs = collector.collect_and_sync_processes().expect("collect");
+        let my_pid = std::process::id();
+        let me = procs
+            .iter()
+            .find(|p| p.pid == my_pid)
+            .expect("current test process should be collected with minimal ProcessRefreshKind");
+        assert!(!me.name.is_empty(), "process name should be populated");
+        assert!(!me.command.is_empty(), "process command should be populated");
+        assert!(me.mem_bytes > 0, "process mem_bytes should be > 0");
+
+        let _c1 = crate::platform::configure_glibc_allocator_for_daemon();
+        let _c2 = crate::platform::configure_glibc_allocator_for_daemon();
+        let _t1 = crate::platform::trim_glibc_heap();
+        let _t2 = crate::platform::trim_glibc_heap();
     }
 }

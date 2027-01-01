@@ -38,7 +38,7 @@ pub use sync_pipeline::{SyncPipeline, SyncReport};
 pub use migration::{StorageMigrator, MigrationReport};
 pub use event_archive::{
     ARCHIVABLE_EVENT_STREAMS, EventArchiveReport, archive_and_prune_events,
-    archive_and_prune_events_with_now,
+    archive_and_prune_events_for_storage, archive_and_prune_events_with_now,
 };
 
 /// 统一存储中枢门面 (Storage Facade)

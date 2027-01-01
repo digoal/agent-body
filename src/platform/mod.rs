@@ -45,6 +45,36 @@ pub fn current_probe() -> Box<dyn PlatformProbe> {
     probe_for_os(std::env::consts::OS)
 }
 
+/// 在 Linux glibc 环境下调优守护进程分配器策略：
+/// - `M_ARENA_MAX = 2`：抑制多线程/周期线程导致的 64 MiB arena 堆积；
+/// - `M_MMAP_THRESHOLD = 128 KiB`：大临时缓冲直接 `mmap`/`munmap` 即时归还内核；
+/// - `M_TRIM_THRESHOLD = 128 KiB`：更积极收缩主堆顶部空闲页。
+///
+/// 非 glibc libc 或其他平台下为空操作并返回 `false`。
+pub fn configure_glibc_allocator_for_daemon() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_TRIM_THRESHOLD: i32 = -1;
+        const M_MMAP_THRESHOLD: i32 = -3;
+        const M_ARENA_MAX: i32 = -8;
+        const THRESHOLD_BYTES: i32 = 131_072;
+        // SAFETY: glibc `mallopt` is documented as safe to call at daemon startup
+        // before spawning worker threads; integer tuning parameters have no pointer preconditions.
+        unsafe {
+            mallopt(M_ARENA_MAX, 2) != 0
+                && mallopt(M_MMAP_THRESHOLD, THRESHOLD_BYTES) != 0
+                && mallopt(M_TRIM_THRESHOLD, THRESHOLD_BYTES) != 0
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        false
+    }
+}
+
 /// 在 Linux glibc 环境下调用 `malloc_trim(0)` 主动向内核归还空闲堆内存页；
 /// 其他平台或非 glibc libc 下为空操作并返回 `false`。
 pub fn trim_glibc_heap() -> bool {
@@ -229,5 +259,14 @@ mod tests {
         assert!(terminate_pid_graceful(0).is_err());
         #[cfg(not(unix))]
         assert!(terminate_pid_graceful(std::process::id()).is_err());
+    }
+
+    #[test]
+    fn test_configure_glibc_allocator_for_daemon_no_panic() {
+        let configured = configure_glibc_allocator_for_daemon();
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        assert!(configured, "Linux glibc mallopt tuning should succeed");
+        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        assert!(!configured);
     }
 }

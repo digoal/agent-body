@@ -510,7 +510,7 @@ impl BackgroundScheduler {
 
         // 8.6 内核事件流无损归档（.jsonl.gz + .sha256 + manifest）与安全裁剪 (R6-3 M2)
         let events_archived_pruned =
-            match crate::storage::archive_and_prune_events(self.storage.provider().as_ref(), &cfg) {
+            match crate::storage::archive_and_prune_events_for_storage(&self.storage, &cfg) {
                 Ok(r) => r.events_pruned,
                 Err(e) => {
                     eprintln!("[Scheduler][WARN] 事件无损归档裁剪失败: {}", e);
@@ -696,7 +696,12 @@ impl BackgroundScheduler {
             .with_delta(serde_json::to_value(&report).unwrap_or_default()),
         );
 
-        // 巡检结束后主动归还 glibc 空闲堆页，保障常驻守护进程 RSS 稳定 < 90MB（规约 #9）
+        // 巡检结束后先收缩 SQLite 页缓存，再主动归还 glibc 空闲堆页，保障常驻守护进程 RSS 稳定（规约 #9）
+        if let Some(sq) = self.storage.sqlite_provider() {
+            if let Err(e) = sq.shrink_memory() {
+                eprintln!("[Scheduler][WARN] 收缩 SQLite 页缓存失败: {}", e);
+            }
+        }
         let _trimmed = crate::platform::trim_glibc_heap();
 
         Ok(report)

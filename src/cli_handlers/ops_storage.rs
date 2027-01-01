@@ -43,8 +43,8 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
             }
         }
         StorageCommands::Compact => {
-            let archive_report = agent_body::storage::archive_and_prune_events(
-                storage.provider().as_ref(),
+            let archive_report = agent_body::storage::archive_and_prune_events_for_storage(
+                &storage,
                 cfg,
             )?;
             if archive_report.events_archived > 0
@@ -80,6 +80,8 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
                     agent_body::storage::event_archive::SIEM_OUTBOX_MAX_ROWS,
                     agent_body::storage::event_archive::SIEM_OUTBOX_RETENTION_DAYS,
                 )?;
+            let (pruned_noise_assets, pruned_noise_segments, pruned_noise_links) =
+                provider.prune_noise_local_assets(&cfg.assets.ignore_patterns)?;
             let compact = provider.compact_legacy_storage()?;
             drop(provider);
             let after_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
@@ -96,6 +98,11 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
                 pruned_local_assets,
                 pruned_segments + compact.asset_segments_purged
             );
+            println!(
+                "  - 清理历史噪声资产: {} 条 (噪声切片 {} 条, 悬空边 {} 条)",
+                pruned_noise_assets, pruned_noise_segments, pruned_noise_links
+            );
+            println!("  - FTS5 optimize 优化: {} 张虚表", compact.fts_tables_optimized);
             println!("  - 裁剪 siem_outbox: {} 条", pruned_siem_outbox);
             println!(
                 "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB (回收 {} B)",

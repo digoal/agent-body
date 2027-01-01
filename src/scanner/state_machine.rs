@@ -164,7 +164,10 @@ impl ScanStateMachine {
             // 正式扫描新节点
             if is_dir {
                 job.scanned_dirs += 1;
-                if tier == "shallow" || self.matches_configured_ignore(path) {
+                if tier == "shallow"
+                    || self.matches_configured_ignore(path)
+                    || crate::scanner::importance::is_python_venv_dir(path)
+                {
                     it.skip_current_dir();
 
                     let metadata = entry.metadata().ok();

@@ -44,6 +44,36 @@ impl RuleBasedImportanceScorer {
     }
 }
 
+/// 判断目录本身是否为 Python 虚拟环境根目录（存在 `pyvenv.cfg` 文件）。
+pub fn is_python_venv_dir(dir: &Path) -> bool {
+    dir.join("pyvenv.cfg").is_file()
+}
+
+/// 判断路径是否位于 Python 虚拟环境目录内部（命中 `site-packages`/`dist-packages`/`.venv`/`venv` 组件，
+/// 或在本地存在的祖先目录 8 层内发现 `pyvenv.cfg`）。
+pub fn is_inside_python_venv(path: &Path) -> bool {
+    for comp in path.components() {
+        let s = comp.as_os_str().to_string_lossy();
+        if matches!(
+            s.as_ref(),
+            "site-packages" | "dist-packages" | ".venv" | "venv"
+        ) {
+            return true;
+        }
+    }
+    let mut cur = path.parent();
+    for _ in 0..8 {
+        let Some(dir) = cur else {
+            break;
+        };
+        if is_python_venv_dir(dir) {
+            return true;
+        }
+        cur = dir.parent();
+    }
+    false
+}
+
 /// 评估路径是否命中 `[assets].ignore_patterns` 忽略规则
 pub fn path_matches_ignore_pattern(path: &Path, pattern: &str) -> bool {
     let raw = pattern.trim();
@@ -119,7 +149,10 @@ impl ImportanceScorer for RuleBasedImportanceScorer {
         let hard_noise_name = matches!(
             file_name.as_str(),
             "cachedir.tag" | ".rustc_info.json" | ".ds_store" | "thumbs.db" | "desktop.ini"
-        ) || file_name.ends_with('~');
+        ) || file_name.ends_with('~')
+            || file_name.ends_with(".min.js")
+            || file_name.ends_with(".min.css")
+            || file_name.ends_with(".bundle.js");
         let hard_noise_dir = path_str.contains("/.git/")
             || path_str.contains("/node_modules/")
             || path_str.contains("/__pycache__/")
@@ -127,6 +160,15 @@ impl ImportanceScorer for RuleBasedImportanceScorer {
             || path_str.contains("/.state/")
             || path_str.contains("/target/debug/")
             || path_str.contains("/target/release/")
+            || path_str.contains("/site-packages/")
+            || path_str.contains("/dist-packages/")
+            || path_str.contains("/.venv/")
+            || path_str.contains("/venv/")
+            || path_str.contains("/.mypy_cache/")
+            || path_str.contains("/.ruff_cache/")
+            || path_str.contains("/.tox/")
+            || path_str.contains("/.next/")
+            || path_str.contains("/.nuxt/")
             || path_str.contains("/pg_wal/")
             || path_str.contains("/pg_xact/")
             || path_str.contains("/pg_multixact/")
@@ -135,7 +177,8 @@ impl ImportanceScorer for RuleBasedImportanceScorer {
             || path_str.contains("/.pytest_cache/")
             || path_str.contains("_wheel_extract/")
             || path_str.contains(".whl.extract/")
-            || is_pgdata_rel_file(&path_str, &file_name, &ext);
+            || is_pgdata_rel_file(&path_str, &file_name, &ext)
+            || is_inside_python_venv(path);
 
         if hard_noise_ext || hard_noise_name || hard_noise_dir {
             return ImportanceScore {
@@ -368,5 +411,38 @@ mod tests {
             None,
         );
         assert!(!rec_sub, "自定义子路径 build/generated/** 应被阻断");
+    }
+
+    #[test]
+    fn test_venv_and_minified_noise_filters() {
+        let filter = NoiseFilter::default();
+
+        // 1. site-packages 路径阻断
+        let (rec_sp, _) = filter.should_record(
+            Path::new("/root/new/work/proj/lib/python3.13/site-packages/pkg/mod.py"),
+            "script",
+            Some(512),
+            None,
+        );
+        assert!(!rec_sp, "site-packages 内文件必须被阻断");
+
+        // 2. 自定义命名的 Python venv（存在 pyvenv.cfg）
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let venv_root = tmp.path().join("h2venv");
+        let deep_file = venv_root.join("bin").join("helper.py");
+        std::fs::create_dir_all(deep_file.parent().unwrap()).expect("mkdir");
+        std::fs::write(venv_root.join("pyvenv.cfg"), "home = /usr/bin\n").expect("write pyvenv.cfg");
+        std::fs::write(&deep_file, "print(1)\n").expect("write helper.py");
+        assert!(is_python_venv_dir(&venv_root));
+        assert!(is_inside_python_venv(&deep_file));
+        let (rec_venv, _) = filter.should_record(&deep_file, "script", Some(16), None);
+        assert!(!rec_venv, "pyvenv.cfg 识别的自定义 venv 内文件必须被阻断");
+
+        // 3. minified JS/CSS/bundle 噪声阻断
+        for name in ["vendor.min.js", "app.min.css", "chunk.bundle.js"] {
+            let p = tmp.path().join(name);
+            let (rec, _) = filter.should_record(&p, "script", Some(1024), None);
+            assert!(!rec, "{} 必须被判定为噪声", name);
+        }
     }
 }

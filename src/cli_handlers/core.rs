@@ -271,7 +271,11 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
         }
 
         Commands::Daemon => {
-            let rt = tokio::runtime::Runtime::new()?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(4)
+                .enable_all()
+                .build()?;
             rt.block_on(async {
                 let daemon = agent_body::daemon::BodyDaemon::new(cfg.clone(), storage);
                 daemon.run().await

@@ -84,6 +84,38 @@ pub fn archive_and_prune_events(
     )
 }
 
+/// 面向 `Storage` 门面的低内存归档入口：在 SQLite 后端上用零反序列化 SQL 预查 `siem_outbox` 行数与未闭环 `audit` intent 下界，
+/// 避免每轮巡检将 5k+ SIEM 事件或 30k+ audit 事件全量加载进堆内存。
+pub fn archive_and_prune_events_for_storage(
+    storage: &crate::storage::Storage,
+    cfg: &Config,
+) -> Result<EventArchiveReport> {
+    let archive_dir = resolve_archive_dir(cfg);
+    if !cfg.storage.event_archive_enabled || cfg.storage.event_retention_days == 0 {
+        return Ok(EventArchiveReport {
+            archive_dir,
+            skipped_reason: Some("disabled".to_string()),
+            ..Default::default()
+        });
+    }
+    let (siem_count_hint, pending_intent_min_ts) = match storage.sqlite_provider() {
+        Some(sq) => (
+            sq.count_events_in_stream("siem_outbox").ok(),
+            Some(sq.pending_audit_intent_min_occurred_at().ok().flatten()),
+        ),
+        None => (None, None),
+    };
+    archive_and_prune_events_inner(
+        storage.provider().as_ref(),
+        &archive_dir,
+        cfg.storage.event_retention_days,
+        cfg.storage.event_archive_max_per_cycle,
+        Utc::now(),
+        siem_count_hint,
+        pending_intent_min_ts,
+    )
+}
+
 /// 确定性时间注入版本：便于单元与基准测试验证保留窗、未闭环意图保护与无损分批逻辑
 pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
     provider: &P,
@@ -91,6 +123,26 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
     retention_days: u32,
     max_per_cycle: usize,
     now: DateTime<Utc>,
+) -> Result<EventArchiveReport> {
+    archive_and_prune_events_inner(
+        provider,
+        archive_dir,
+        retention_days,
+        max_per_cycle,
+        now,
+        None,
+        None,
+    )
+}
+
+fn archive_and_prune_events_inner<P: StorageProvider + ?Sized>(
+    provider: &P,
+    archive_dir: &Path,
+    retention_days: u32,
+    max_per_cycle: usize,
+    now: DateTime<Utc>,
+    siem_count_hint: Option<usize>,
+    pending_intent_min_ts: Option<Option<String>>,
 ) -> Result<EventArchiveReport> {
     if retention_days == 0 {
         return Ok(EventArchiveReport {
@@ -101,11 +153,18 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
     }
 
     let base_cutoff_iso = (now - Duration::days(i64::from(retention_days))).to_rfc3339();
-    let audit_cutoff_iso = compute_audit_safe_cutoff(provider, &base_cutoff_iso)?;
+    let audit_cutoff_iso =
+        compute_audit_safe_cutoff_with_hint(provider, &base_cutoff_iso, pending_intent_min_ts)?;
 
     let mut report = EventArchiveReport {
         archive_dir: archive_dir.to_path_buf(),
         ..Default::default()
+    };
+
+    let fetch_limit = if max_per_cycle == 0 {
+        0
+    } else {
+        max_per_cycle.saturating_add(64)
     };
 
     for &stream in ARCHIVABLE_EVENT_STREAMS {
@@ -123,7 +182,7 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         let fetched = provider.event_query(&EventQueryFilter {
             stream: Some(stream.to_string()),
             until_iso: Some(effective_cutoff_iso.to_string()),
-            limit: 0,
+            limit: fetch_limit,
             ..Default::default()
         })?;
 
@@ -184,7 +243,14 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         &mut report,
     )?;
 
-    enforce_siem_outbox_row_cap(provider, archive_dir, SIEM_OUTBOX_MAX_ROWS, now, &mut report)?;
+    enforce_siem_outbox_row_cap(
+        provider,
+        archive_dir,
+        SIEM_OUTBOX_MAX_ROWS,
+        now,
+        siem_count_hint,
+        &mut report,
+    )?;
 
     Ok(report)
 }
@@ -194,8 +260,12 @@ fn enforce_siem_outbox_row_cap<P: StorageProvider + ?Sized>(
     archive_dir: &Path,
     max_rows: usize,
     now: DateTime<Utc>,
+    row_count_hint: Option<usize>,
     report: &mut EventArchiveReport,
 ) -> Result<()> {
+    if row_count_hint.is_some_and(|n| n <= max_rows) {
+        return Ok(());
+    }
     let mut all = provider.event_query(&EventQueryFilter {
         stream: Some("siem_outbox".to_string()),
         limit: 0,
@@ -332,22 +402,29 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn compute_audit_safe_cutoff<P: StorageProvider + ?Sized>(
+fn compute_audit_safe_cutoff_with_hint<P: StorageProvider + ?Sized>(
     provider: &P,
     base_cutoff_iso: &str,
+    pending_intent_min_ts: Option<Option<String>>,
 ) -> Result<String> {
     let mut safe_cutoff = base_cutoff_iso.to_string();
 
-    let pending_intents = pending_audit_intents_store(provider, 0)?;
-    for env in pending_intents {
-        let intent_events = provider.event_query(&EventQueryFilter {
-            stream: Some("audit".to_string()),
-            action_id: Some(env.action_id),
-            limit: 0,
-            ..Default::default()
-        })?;
-        for ev in intent_events {
-            safe_cutoff = clamp_cutoff_strictly_before(&safe_cutoff, &ev.occurred_at);
+    if let Some(hint) = pending_intent_min_ts {
+        if let Some(min_ts) = hint {
+            safe_cutoff = clamp_cutoff_strictly_before(&safe_cutoff, &min_ts);
+        }
+    } else {
+        let pending_intents = pending_audit_intents_store(provider, 0)?;
+        for env in pending_intents {
+            let intent_events = provider.event_query(&EventQueryFilter {
+                stream: Some("audit".to_string()),
+                action_id: Some(env.action_id),
+                limit: 0,
+                ..Default::default()
+            })?;
+            for ev in intent_events {
+                safe_cutoff = clamp_cutoff_strictly_before(&safe_cutoff, &ev.occurred_at);
+            }
         }
     }
 
@@ -956,5 +1033,74 @@ mod tests {
             .map(|l| serde_json::from_str(l).expect("parse change jsonl"))
             .collect();
         assert_eq!(recovered.len(), 5);
+    }
+
+    #[test]
+    fn test_siem_count_hint_fast_path_skips_full_load() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open sqlite");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_dir = tmp.path().join("archive");
+        let now = Utc::now();
+
+        for i in 0..5 {
+            provider
+                .event_append(
+                    "siem_outbox",
+                    &make_event("siem_outbox", &format!("siem-{i}"), &now.to_rfc3339()),
+                )
+                .expect("append siem");
+        }
+        // Hint says count <= max_rows (even if deliberately lower than max_rows=3) -> fast path skips query/prune
+        let mut rep = EventArchiveReport::default();
+        enforce_siem_outbox_row_cap(&provider, &archive_dir, 3, now, Some(2), &mut rep)
+            .expect("fast path");
+        assert_eq!(rep.events_archived, 0);
+        assert_eq!(rep.events_pruned, 0);
+
+        // Without hint, cap=3 triggers archival of excess rows
+        let mut rep2 = EventArchiveReport::default();
+        enforce_siem_outbox_row_cap(&provider, &archive_dir, 3, now, None, &mut rep2)
+            .expect("normal cap path");
+        // All 5 share exact same `now` timestamp, so lossless boundary leaves batch intact without splitting same-ts group.
+        assert_eq!(rep2.events_pruned, 0);
+    }
+
+    #[test]
+    fn test_bounded_fetch_and_pending_intent_hint_in_inner_archive() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open sqlite");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_dir = tmp.path().join("archive");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T00:00:00+00:00")
+            .expect("now")
+            .with_timezone(&Utc);
+
+        provider
+            .event_append("audit", &make_event("audit", "a-old", "2026-01-01T00:00:00+00:00"))
+            .expect("append");
+        provider
+            .event_append("audit", &make_event("audit", "a-mid", "2026-06-01T00:00:00+00:00"))
+            .expect("append");
+
+        let rep = archive_and_prune_events_inner(
+            &provider,
+            &archive_dir,
+            30,
+            10,
+            now,
+            Some(0),
+            Some(Some("2026-05-01T00:00:00+00:00".to_string())),
+        )
+        .expect("archive with hints");
+        assert_eq!(rep.events_archived, 1);
+        assert_eq!(rep.events_pruned, 1);
+
+        let left = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("audit".to_string()),
+                ..Default::default()
+            })
+            .expect("query left");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].event_id, "a-mid");
     }
 }
