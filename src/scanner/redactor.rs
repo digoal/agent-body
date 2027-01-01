@@ -584,6 +584,118 @@ impl PromptInjectionScanner {
     }
 }
 
+/// 企业 PII/工单号/敏感绝对路径脱敏统计（G3-1 统一入口）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnterprisePiiStats {
+    pub phones: usize,
+    pub tickets: usize,
+    pub paths: usize,
+}
+
+impl EnterprisePiiStats {
+    pub fn total(&self) -> usize {
+        self.phones + self.tickets + self.paths
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total() == 0
+    }
+}
+
+fn ticket_id_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\b(?:INC|JIRA|TICKET|CHG|SR|BUG)-\d{2,10}(?:-\d{2,10})?\b").ok()
+    })
+    .as_ref()
+}
+
+fn sensitive_local_path_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?:/root/|/home/|/Users/|/opt/|/etc/(?:ssl|pki|secrets)/)[^\s"'<>`,;)\]}]+|[^\s"'<>`,;()\[\]{}:=]+\.(?:pem|key|p12|pfx)\b"#,
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn mask_cn_mobile_phones(input: &str) -> (String, usize) {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    if len < 11 {
+        return (input.to_string(), 0);
+    }
+    let mut out = String::with_capacity(len);
+    let mut count = 0usize;
+    let mut i = 0usize;
+    let mut last_copied = 0usize;
+    while i + 11 <= len {
+        let prev_ok = i == 0
+            || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        let next_ok = i + 11 == len
+            || (!bytes[i + 11].is_ascii_alphanumeric() && bytes[i + 11] != b'_');
+        let matches_phone = prev_ok
+            && next_ok
+            && bytes[i] == b'1'
+            && matches!(bytes[i + 1], b'3'..=b'9')
+            && bytes[i + 2..i + 11].iter().all(|b| b.is_ascii_digit());
+        if matches_phone {
+            out.push_str(&input[last_copied..i]);
+            out.push_str("<CONTACT_PHONE>");
+            count += 1;
+            i += 11;
+            last_copied = i;
+        } else {
+            i += 1;
+        }
+    }
+    if count == 0 {
+        return (input.to_string(), 0);
+    }
+    out.push_str(&input[last_copied..]);
+    (out, count)
+}
+
+/// 统一脱敏企业 PII（中国大陆手机号、内部工单号、敏感本地/生产绝对路径与私钥证书路径）
+pub fn redact_enterprise_pii(text: &str) -> (String, EnterprisePiiStats) {
+    if text.is_empty() {
+        return (String::new(), EnterprisePiiStats::default());
+    }
+    let mut stats = EnterprisePiiStats::default();
+    let after_paths = if let Some(re) = sensitive_local_path_regex() {
+        let mut path_hits = 0usize;
+        let replaced = re.replace_all(text, |_: &regex::Captures<'_>| {
+            path_hits += 1;
+            "<LOCAL_PATH>"
+        });
+        stats.paths = path_hits;
+        replaced.into_owned()
+    } else {
+        text.to_string()
+    };
+    let after_tickets = if let Some(re) = ticket_id_regex() {
+        let mut ticket_hits = 0usize;
+        let replaced = re.replace_all(&after_paths, |_: &regex::Captures<'_>| {
+            ticket_hits += 1;
+            "<TICKET_ID>"
+        });
+        stats.tickets = ticket_hits;
+        replaced.into_owned()
+    } else {
+        after_paths
+    };
+    let (after_phones, phone_hits) = mask_cn_mobile_phones(&after_tickets);
+    stats.phones = phone_hits;
+    (after_phones, stats)
+}
+
+/// 仅探测文本中是否残留未脱敏的企业 PII/工单号/敏感绝对路径
+pub fn detect_enterprise_pii(text: &str) -> EnterprisePiiStats {
+    redact_enterprise_pii(text).1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +790,23 @@ mod tests {
         let redacted = SecretRedactor::redact_single_line(line);
         assert!(!redacted.contains("SECRET_TAIL"), "escaped quote leaked tail: {redacted}");
         assert!(redacted.contains("user=alice"), "must preserve trailing field: {redacted}");
+    }
+
+    #[test]
+    fn test_redact_enterprise_pii_bounds_and_idempotency() {
+        let sample = "联系人 13812345678，工单 INC-2026-88412 / JIRA-99201，路径 /root/prod/tls.key 与 /etc/ssl/private/a.pem；时间戳 1700000000000，UUID 550e8400-e29b-41d4-a716-446655440000，SHA abcdef138123456789012345";
+        let (out, stats) = redact_enterprise_pii(sample);
+        assert_eq!(stats.phones, 1, "must match only standalone CN phone: {out}");
+        assert_eq!(stats.tickets, 2, "must match INC and JIRA tickets: {out}");
+        assert_eq!(stats.paths, 2, "must match /root and /etc/ssl paths: {out}");
+        assert!(out.contains("<CONTACT_PHONE>"));
+        assert!(out.contains("<TICKET_ID>"));
+        assert!(out.contains("<LOCAL_PATH>"));
+        assert!(out.contains("1700000000000"));
+        assert!(out.contains("550e8400-e29b-41d4-a716-446655440000"));
+        assert!(out.contains("abcdef138123456789012345"));
+        let (out2, stats2) = redact_enterprise_pii(&out);
+        assert_eq!(out2, out);
+        assert!(stats2.is_empty());
     }
 }

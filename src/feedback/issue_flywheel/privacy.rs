@@ -362,7 +362,11 @@ pub fn skeletonize_text_unbounded(
     counts.email_masks += e_hits;
     let (after_ips, ip_hits) = mask_private_ips(&after_emails);
     counts.private_ip_masks += ip_hits;
-    (after_ips, counts)
+    let (after_pii, pii_stats) = crate::scanner::redactor::redact_enterprise_pii(&after_ips);
+    counts.phone_masks += pii_stats.phones;
+    counts.ticket_masks += pii_stats.tickets;
+    counts.path_masks += pii_stats.paths;
+    (after_pii, counts)
 }
 
 /// 确定性骨架化与多级脱敏（<= 180 字节）
@@ -399,7 +403,8 @@ pub fn verify_clean_for_outbound(text: &str, home: Option<&Path>) -> bool {
     if mask_emails(text).1 > 0 {
         return false;
     }
-    true
+    let pii = crate::scanner::redactor::detect_enterprise_pii(text);
+    pii.phones == 0 && pii.tickets == 0 && pii.paths == 0
 }
 
 /// 热路径轻量 0-Token 摩擦发射器（先骨架化再复用 `hook_telemetry`，零新表/测试进程默认跳过）

@@ -27,6 +27,10 @@ pub const ARCHIVABLE_EVENT_STREAMS: &[&str] = &[
 
 const LEGACY_BACKFILL_PROBE_GUARD: usize = 8;
 
+/// `siem_outbox` 流独立更紧的保留策略（避免未消费的 SIEMS 事件无限膨胀热库）
+pub const SIEM_OUTBOX_RETENTION_DAYS: u32 = 7;
+pub const SIEM_OUTBOX_MAX_ROWS: usize = 5_000;
+
 /// 单轮事件无损归档与裁剪报告
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EventArchiveReport {
@@ -105,8 +109,13 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
     };
 
     for &stream in ARCHIVABLE_EVENT_STREAMS {
+        let siem_cutoff_iso;
         let effective_cutoff_iso = if stream == "audit" {
             audit_cutoff_iso.as_str()
+        } else if stream == "siem_outbox" {
+            let siem_days = retention_days.min(SIEM_OUTBOX_RETENTION_DAYS);
+            siem_cutoff_iso = (now - Duration::days(i64::from(siem_days))).to_rfc3339();
+            siem_cutoff_iso.as_str()
         } else {
             base_cutoff_iso.as_str()
         };
@@ -175,7 +184,54 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         &mut report,
     )?;
 
+    enforce_siem_outbox_row_cap(provider, archive_dir, SIEM_OUTBOX_MAX_ROWS, now, &mut report)?;
+
     Ok(report)
+}
+
+fn enforce_siem_outbox_row_cap<P: StorageProvider + ?Sized>(
+    provider: &P,
+    archive_dir: &Path,
+    max_rows: usize,
+    now: DateTime<Utc>,
+    report: &mut EventArchiveReport,
+) -> Result<()> {
+    let mut all = provider.event_query(&EventQueryFilter {
+        stream: Some("siem_outbox".to_string()),
+        limit: 0,
+        ..Default::default()
+    })?;
+    if all.len() <= max_rows {
+        return Ok(());
+    }
+    all.sort_by(|a, b| {
+        compare_rfc3339_or_str(&a.occurred_at, &b.occurred_at)
+            .then_with(|| a.event_id.cmp(&b.event_id))
+    });
+    let excess = all.len() - max_rows;
+    let boundary_ts = all[excess].occurred_at.clone();
+    let split_idx = all.partition_point(|ev| {
+        compare_rfc3339_or_str(&ev.occurred_at, &boundary_ts).is_lt()
+    });
+    if split_idx == 0 {
+        return Ok(());
+    }
+    let batch: Vec<_> = all.into_iter().take(split_idx).collect();
+    ensure_private_archive_dir(archive_dir)?;
+    let archived_entry = write_atomic_archive_bundle(
+        archive_dir,
+        "siem_outbox",
+        &batch,
+        &boundary_ts,
+        now,
+    )?;
+    let pruned = provider.event_prune_before("siem_outbox", &boundary_ts)?;
+    report.streams_processed += 1;
+    report.files_written += 1;
+    report.events_archived += archived_entry.event_count;
+    report.events_pruned += pruned;
+    report.bytes_written += archived_entry.bytes_written;
+    Ok(())
 }
 
 fn archive_stale_changes<P: StorageProvider + ?Sized>(

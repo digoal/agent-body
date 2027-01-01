@@ -9,7 +9,7 @@
 //! - 可选将通过校验的 `corpus_items` 与 `exam_cases` 安全回写到目标岗位包目录
 //! - 零 Token 遥测写入 `hook_telemetry(kind="fde_role_pack")` 与 `agent_body_fde_plugin_runs_total{kind,outcome}`
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -91,6 +91,14 @@ pub struct FdePluginManifest {
     pub description: String,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub env_allowlist: Vec<String>,
+    #[serde(default = "default_true")]
+    pub read_only: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 经路径安全与 SHA-256 钉扎核验后的插件描述符。
@@ -105,6 +113,10 @@ pub struct FdePluginDescriptor {
     pub actual_sha256: String,
     pub pin_valid: bool,
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub env_allowlist: Vec<String>,
+    #[serde(default = "default_true")]
+    pub read_only: bool,
 }
 
 /// 插件输出的标准化语料条目。
@@ -303,6 +315,8 @@ fn load_plugin_descriptor(plugin_dir: &Path) -> Result<FdePluginDescriptor> {
         actual_sha256,
         pin_valid,
         timeout_ms: m.timeout_ms,
+        env_allowlist: m.env_allowlist,
+        read_only: m.read_only,
     })
 }
 
@@ -613,6 +627,11 @@ pub fn run_fde_plugin(
     })
     .context("序列化插件请求失败")?;
 
+    let iso_tmp = IsolatedTempDir::create().context("创建插件隔离临时目录失败")?;
+    let before_iso = snapshot_dir_state(iso_tmp.path());
+    let before_plugin = snapshot_dir_state(plugin_dir);
+    let before_pack = apply_pack_dir.map(snapshot_dir_state);
+
     let mut cmd = if entry_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("py")) {
         let mut c = Command::new("python3");
         c.arg(&entry_path);
@@ -620,7 +639,30 @@ pub fn run_fde_plugin(
     } else {
         Command::new(&entry_path)
     };
-    cmd.current_dir(plugin_dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.env_clear();
+    for key in ["PATH", "LANG", "LC_ALL"] {
+        if let Ok(val) = std::env::var(key) {
+            cmd.env(key, val);
+        }
+    }
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    cmd.env("TMPDIR", iso_tmp.path());
+    for key in &desc.env_allowlist {
+        let k = key.trim();
+        if !k.is_empty()
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !matches!(k, "PATH" | "LANG" | "LC_ALL" | "TMPDIR" | "PYTHONIOENCODING" | "PYTHONDONTWRITEBYTECODE")
+        {
+            if let Ok(val) = std::env::var(k) {
+                cmd.env(k, val);
+            }
+        }
+    }
+    cmd.current_dir(iso_tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|err| {
@@ -664,6 +706,28 @@ pub fn run_fde_plugin(
         Some(h) => h.join().map_err(|_| anyhow::anyhow!("插件 `{}` stderr 读取线程异常终止", desc.id))??,
         None => Vec::new(),
     };
+
+    if desc.read_only {
+        let mut violations = Vec::new();
+        if let Some(diff) = diff_dir_state("tmpdir", &before_iso, &snapshot_dir_state(iso_tmp.path())) {
+            violations.push(diff);
+        }
+        if let Some(diff) = diff_dir_state("plugin_dir", &before_plugin, &snapshot_dir_state(plugin_dir)) {
+            violations.push(diff);
+        }
+        if let (Some(dir), Some(before)) = (apply_pack_dir, before_pack.as_ref()) {
+            if let Some(diff) = diff_dir_state("pack_dir", before, &snapshot_dir_state(dir)) {
+                violations.push(diff);
+            }
+        }
+        if !violations.is_empty() {
+            drop(iso_tmp);
+            record_plugin_metric(&desc.kind, "error");
+            emit_fde_role_telemetry(storage, "role_plugin_run", "side_effect_blocked", role_id, &format!("plugin={} {}", desc.id, violations.join(";")));
+            bail!("插件 `{}` 触发只读沙箱违规：检测到未授权文件写入/修改 ({})", desc.id, violations.join(", "));
+        }
+    }
+    drop(iso_tmp);
     if !status.success() {
         let stderr_text = SecretRedactor::redact_preserving_newlines(&String::from_utf8_lossy(&stderr_bytes));
         record_plugin_metric(&desc.kind, "error");
@@ -728,6 +792,97 @@ pub fn run_fde_plugin(
         applied_exam_case_ids,
         executed_at: Utc::now().to_rfc3339(),
     })
+}
+
+struct IsolatedTempDir {
+    path: PathBuf,
+}
+
+impl IsolatedTempDir {
+    fn create() -> Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "ab-fde-plugin-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&path)?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for IsolatedTempDir {
+    fn drop(&mut self) {
+        if self.path.exists() {
+            if let Err(err) = fs::remove_dir_all(&self.path) {
+                eprintln!(
+                    "[fde_plugin][WARN] 清理隔离临时目录 {:?} 失败: {err}",
+                    self.path
+                );
+            }
+        }
+    }
+}
+
+fn snapshot_dir_state(root: &Path) -> BTreeMap<String, (u64, u128)> {
+    fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, (u64, u128)>) {
+        let Ok(entries) = fs::read_dir(cur) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if meta.is_dir() {
+                out.insert(format!("{rel}/"), (0, 0));
+                walk(base, &path, out);
+            } else {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                out.insert(rel, (meta.len(), mtime));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+fn diff_dir_state(
+    label: &str,
+    before: &BTreeMap<String, (u64, u128)>,
+    after: &BTreeMap<String, (u64, u128)>,
+) -> Option<String> {
+    if before == after {
+        return None;
+    }
+    let mut changed = Vec::new();
+    for (k, v) in after {
+        match before.get(k) {
+            None => changed.push(format!("{label}:+{k}")),
+            Some(old) if old != v => changed.push(format!("{label}:~{k}")),
+            _ => {}
+        }
+    }
+    for k in before.keys() {
+        if !after.contains_key(k) {
+            changed.push(format!("{label}:-{k}"));
+        }
+    }
+    changed.truncate(5);
+    Some(changed.join(", "))
 }
 
 #[cfg(test)]

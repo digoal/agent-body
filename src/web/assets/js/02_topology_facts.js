@@ -534,6 +534,10 @@ function applyTopoFilter() {
   const foldHint = folded.foldedCount > 0 ? ` · 已折叠 ${folded.foldedCount} 深层文件` : "";
   document.getElementById("topo-stats").innerText =
     `${depthDesc} · ${folded.nodes.length} 节点 · ${folded.edges.length} 边${foldHint}`;
+  const emptyHint = document.getElementById("topo-empty-hint");
+  if (emptyHint) {
+    emptyHint.classList.toggle("hidden", folded.nodes.length > 0 || folded.edges.length > 0);
+  }
 
   layoutGraph(folded.nodes, folded.edges);
   fitCamera();
@@ -1482,7 +1486,8 @@ async function runFactQuery() {
   try {
     const res = await apiGet(`/api/v1/facts/query?q=${encodeURIComponent(q)}&type=${encodeURIComponent(t)}`);
     mirrorBlackScreen(`agent-body fact "${q}" --fact-type ${t}`, "body_fact_query", { query: q, fact_type: t });
-    box.innerHTML = `<div class="item-top"><strong>🔍 事实图谱零幻觉回答</strong><button class="btn-icon" onclick="this.closest('.qa-box').classList.add('hidden')">✕</button></div><pre class="md-pre">${esc(res.answer)}</pre>`;
+    box.innerHTML = `<div class="item-top"><strong>🔍 事实图谱零幻觉回答</strong><button class="btn-icon qa-close-btn">✕</button></div><pre class="md-pre">${esc(res.answer)}</pre>`;
+    box.querySelector(".qa-close-btn")?.addEventListener("click", () => box.classList.add("hidden"));
   } catch (e) {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
@@ -1504,13 +1509,14 @@ async function runPortCheck() {
     box.innerHTML = `
       <div class="item-top">
         <strong>🛡️ 端口 :${port} 防撞诊断</strong>
-        <div><span class="badge ${occupied ? "badge-err" : "badge-ok"}">${occupied ? "已被占用 (防撞拦截)" : "空闲可用"}</span> <button class="btn-icon" onclick="this.closest('.qa-box').classList.add('hidden')">✕</button></div>
+        <div><span class="badge ${occupied ? "badge-err" : "badge-ok"}">${occupied ? "已被占用 (防撞拦截)" : "空闲可用"}</span> <button class="btn-icon qa-close-btn">✕</button></div>
       </div>
       <div style="margin-top:6px;">${esc(res.advice || "")}</div>
       ${conflictHtml}
       ${freePorts ? `<div class="mt-8"><strong>推荐安全空闲端口:</strong> ${freePorts}</div>` : ""}
       ${rawJsonDrawer(res, "查看端口探测原始 JSON")}
     `;
+    box.querySelector(".qa-close-btn")?.addEventListener("click", () => box.classList.add("hidden"));
   } catch (e) {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
@@ -1522,7 +1528,7 @@ function renderScanPoliciesPanel(el) {
     <div class="card" style="margin-bottom:12px;">
       <div class="card-header">
         <h3>📋 目录分级扫描策略 (白名单 deep / 浅层 shallow / 黑名单 restricted)</h3>
-        <button id="btn-sp-refresh" class="btn btn-ghost btn-xs" onclick="loadScanPoliciesList()">🔄 刷新列表</button>
+        <button id="btn-sp-refresh" class="btn btn-ghost btn-xs">🔄 刷新列表</button>
       </div>
       <div class="card-body">
         <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
@@ -1538,13 +1544,16 @@ function renderScanPoliciesPanel(el) {
           <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="sp-vec" type="checkbox" /> Vec</label>
           <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="sp-graph" type="checkbox" /> Graph</label>
           <input id="sp-notes" class="input" style="width:180px;" type="text" placeholder="备注说明..." />
-          <button id="btn-sp-save" class="btn btn-primary btn-xs" onclick="saveScanPolicyFromWeb()">💾 保存策略</button>
-          <button id="btn-sp-reset" class="btn btn-ghost btn-xs" onclick="resetScanPolicyForm()">清空</button>
+          <button id="btn-sp-save" class="btn btn-primary btn-xs">💾 保存策略</button>
+          <button id="btn-sp-reset" class="btn btn-ghost btn-xs">清空</button>
         </div>
         <div id="sp-list-out" class="mt-8"><div class="muted-text">正在加载扫描策略...</div></div>
       </div>
     </div>
   `;
+  document.getElementById("btn-sp-refresh")?.addEventListener("click", loadScanPoliciesList);
+  document.getElementById("btn-sp-save")?.addEventListener("click", saveScanPolicyFromWeb);
+  document.getElementById("btn-sp-reset")?.addEventListener("click", resetScanPolicyForm);
   loadScanPoliciesList();
 }
 
@@ -1599,11 +1608,17 @@ async function loadScanPoliciesList() {
           <td>${caps}</td>
           <td class="muted-text">${esc(p.notes || "-")}</td>
           <td style="white-space:nowrap;">
-            <button class="btn btn-ghost btn-xs" onclick="editScanPolicyRow(${idx})">✏️ 编辑</button>
-            <button class="btn btn-ghost btn-xs" style="color:var(--err);" onclick="deleteScanPolicyFromWeb(${idx})">🗑️ 删除</button>
+            <button class="btn btn-ghost btn-xs sp-edit-btn" data-sp-idx="${idx}">✏️ 编辑</button>
+            <button class="btn btn-ghost btn-xs sp-del-btn" data-sp-idx="${idx}" style="color:var(--err);">🗑️ 删除</button>
           </td>
         </tr>`;
       }).join("") + `</tbody></table>`;
+    out.querySelectorAll(".sp-edit-btn").forEach((btn) => {
+      btn.addEventListener("click", () => editScanPolicyRow(Number(btn.dataset.spIdx)));
+    });
+    out.querySelectorAll(".sp-del-btn").forEach((btn) => {
+      btn.addEventListener("click", () => deleteScanPolicyFromWeb(Number(btn.dataset.spIdx)));
+    });
   } catch (e) {
     out.innerHTML = `<div class="empty">加载扫描策略失败: ${esc(e.message)}</div>`;
   }

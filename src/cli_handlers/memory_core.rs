@@ -165,6 +165,8 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let is_tx_provider = cfg.memory.is_tx_provider();
+            let require_external_tx =
+                explicit_scope.is_some() || (is_tx_provider && !cfg.memory.fallback_to_sqlite);
             let tx_mode = if cfg.memory.provider.trim().eq_ignore_ascii_case("seekdb") {
                 "seekdb"
             } else {
@@ -177,33 +179,55 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
             }
             if as_of_epoch.is_some() || include_history || is_tx_provider {
                 let tx_prov_res = cfg.build_tx_memory_provider(storage.clone());
-                if explicit_scope.is_some() && tx_prov_res.is_err() {
+                if require_external_tx && tx_prov_res.is_err() {
                     let detail = tx_prov_res
                         .as_ref()
                         .err()
-                        .map(|e| format!(" ({e})"))
+                        .map(|e| {
+                            format!(
+                                " ({})",
+                                agent_body::scanner::SecretRedactor::redact_single_line(
+                                    &e.to_string()
+                                )
+                            )
+                        })
                         .unwrap_or_default();
-                    anyhow::bail!(
-                        "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，拒绝静默降级至 SQLite{detail}"
-                    );
+                    let reason = if explicit_scope.is_some() {
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")"
+                    } else {
+                        "事务记忆后端不可用且 fallback_to_sqlite=false"
+                    };
+                    anyhow::bail!("{reason}，拒绝静默降级至 SQLite{detail}");
                 }
                 if let Ok(tx_prov) = tx_prov_res {
                     let scope = explicit_scope
                         .unwrap_or_else(|| cfg.memory.effective_tx_tenant_scope())
                         .to_string();
-                    let snap = tx_prov.search_tx(
-                        &query,
-                        &agent_body::memory::TxSearchOptions {
-                            tenant_scope: scope,
-                            as_of_epoch,
-                            include_history,
-                            limit,
-                        },
-                    )?;
-                    if explicit_scope.is_some() && snap.fallback_active {
-                        anyhow::bail!(
-                            "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")，当前检测到后端回退，拒绝静默降级至 SQLite"
-                        );
+                    let snap = tx_prov
+                        .search_tx(
+                            &query,
+                            &agent_body::memory::TxSearchOptions {
+                                tenant_scope: scope,
+                                as_of_epoch,
+                                include_history,
+                                limit,
+                            },
+                        )
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "事务记忆后端 ({tx_mode}) 查询失败: {}",
+                                agent_body::scanner::SecretRedactor::redact_single_line(
+                                    &e.to_string()
+                                )
+                            )
+                        })?;
+                    if require_external_tx && snap.fallback_active {
+                        let reason = if explicit_scope.is_some() {
+                            "tenant_scope 多租户隔离要求连通 PostgreSQL/SeekDB 事务记忆后端 (memory.provider=\"pg_tx\"|\"seekdb\")"
+                        } else {
+                            "事务记忆后端不可用且 fallback_to_sqlite=false"
+                        };
+                        anyhow::bail!("{reason}，当前检测到后端回退，拒绝静默降级至 SQLite");
                     }
                     if !snap.fallback_active || as_of_epoch.is_some() || include_history {
                         let hit_count = snap.hits.len();

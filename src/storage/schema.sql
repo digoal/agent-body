@@ -121,7 +121,6 @@ CREATE INDEX IF NOT EXISTS idx_assets_owner ON assets(owner);
 CREATE INDEX IF NOT EXISTS idx_assets_security_level ON assets(security_level);
 CREATE INDEX IF NOT EXISTS idx_assets_scan_tier ON assets(scan_tier);
 CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
-CREATE INDEX IF NOT EXISTS idx_assets_path ON assets(path);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
     path,
@@ -634,8 +633,6 @@ CREATE TABLE IF NOT EXISTS asset_segments (
     updated_at       TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     UNIQUE(asset_path, segment_index)
 );
-
-CREATE INDEX IF NOT EXISTS idx_asset_segments_path ON asset_segments(asset_path, segment_index);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS asset_segments_fts USING fts5(
     title,

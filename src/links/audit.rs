@@ -81,6 +81,41 @@ fn is_in_ephemeral_temp_root(path: &str) -> bool {
     })
 }
 
+/// 扩展判断是否为显式 Markdown 文件链接，兼容裸相对文件链接（如 `[ghost](missing_file.py)` 或 `[doc](dir/file.md)`）。
+pub(crate) fn is_explicit_markdown_link_or_bare_file(snippet: Option<&str>) -> bool {
+    if crate::links::is_explicit_markdown_link(snippet) {
+        return true;
+    }
+    let Some(s) = snippet else {
+        return false;
+    };
+    let mut rest = s;
+    while let Some(pos) = rest.find("](") {
+        let after = &rest[pos + 2..];
+        let Some(end) = after.find(')') else {
+            break;
+        };
+        let raw_target = after[..end].trim();
+        let target = raw_target
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c| c == '<' || c == '>' || c == '"' || c == '\'');
+        let clean = target.split('#').next().unwrap_or(target).split('?').next().unwrap_or(target);
+        if !clean.is_empty() && !clean.contains("://") && !clean.starts_with("mailto:") && !clean.starts_with('#') {
+            let has_ext = Path::new(clean)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()));
+            if has_ext || clean.contains('/') {
+                return true;
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    false
+}
+
 impl LinkAuditor {
     pub fn new(storage: Arc<Storage>) -> Self {
         Self { storage }
@@ -101,9 +136,13 @@ impl LinkAuditor {
         for link in &all_links {
             // 过滤早期版本遗留的模板/占位符/临时日志/纯数据 JSON 端口等假阳性边
             // 注意：当 source 与 target 同处于系统临时沙盒目录 (/tmp、temp_dir 或 allowed_temp_roots) 时保留审计
+            // 注意：显式 Markdown 链接 (provenance == "markdown_link") 绝不作为假阳性过滤
+            let is_md_link = link.provenance.as_deref() == Some("markdown_link");
             let both_in_sys_tmp = is_in_ephemeral_temp_root(&link.source_id)
                 && is_in_ephemeral_temp_root(&link.target_id);
-            let is_false_positive = if link.target_type == "asset" {
+            let is_false_positive = if is_md_link && link.target_type == "asset" {
+                false
+            } else if link.target_type == "asset" {
                 (!both_in_sys_tmp && crate::links::is_non_static_link_target(&link.target_id, None))
                     || (both_in_sys_tmp
                         && crate::links::is_non_static_link_target(&link.target_id, None)
@@ -117,7 +156,7 @@ impl LinkAuditor {
                     || (!is_in_ephemeral_temp_root(&link.source_id)
                         && link.source_id.ends_with(".md")
                         && !Path::new(&link.target_id).exists()
-                        && !crate::links::is_explicit_markdown_link(link.snippet.as_deref()))
+                        && !is_explicit_markdown_link_or_bare_file(link.snippet.as_deref()))
             } else if link.target_type == "service" {
                 crate::links::is_pure_data_file(&link.source_id)
                     || link.source_id.ends_with(".md")

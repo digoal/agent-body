@@ -124,7 +124,10 @@ async function loadWorkforceHrPanel() {
     svgBox.innerHTML = `<svg viewBox="0 0 430 ${Math.max(130, stages.length * 24 + 14)}" width="100%" style="max-width:460px;height:auto;display:block;">${bars}</svg>`;
 
     if (metaBox) {
-      metaBox.innerHTML = `总编制 <strong>${esc(r.total_employees)}</strong> · 360 考评覆盖率 <strong>${Number(r.review_coverage_pct || 0).toFixed(1)}%</strong> · 进行中 PIP <strong>${esc(r.active_pip_count)}</strong>（达标待批 ${esc(r.pip_ready_count)}）· 校准告警 <strong>${esc(r.calibration_alert_count)}</strong>`;
+      const reviewCovText = (Number(r.total_employees || 0) === 0 || r.review_coverage_applicable === false)
+        ? "N/A (0/0)"
+        : `${Number(r.review_coverage_pct || 0).toFixed(1)}%`;
+      metaBox.innerHTML = `总编制 <strong>${esc(r.total_employees)}</strong> · 360 考评覆盖率 <strong>${esc(reviewCovText)}</strong> · 进行中 PIP <strong>${esc(r.active_pip_count)}</strong>（达标待批 ${esc(r.pip_ready_count)}）· 校准告警 <strong>${esc(r.calibration_alert_count)}</strong>`;
     }
 
     const items = Array.isArray(r.items) ? r.items : [];

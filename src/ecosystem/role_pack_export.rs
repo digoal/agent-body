@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ecosystem::role_pack::{has_secret_leak, RolePackBundle};
-use crate::scanner::SecretRedactor;
 
 const PRIVATE_IPV4_RE: &str = r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b";
 const INTERNAL_DOMAIN_RE: &str =
@@ -302,7 +301,7 @@ fn extract_ddl_table_names(bundle: &RolePackBundle) -> Vec<String> {
 }
 
 fn sanitize_text(input: &str, aliases: &[(String, String)], literals: &[String]) -> String {
-    let mut out = SecretRedactor::redact_preserving_newlines(input);
+    let mut out = crate::ecosystem::role_pack_sanitize::sanitize_secret_and_enterprise_pii(input);
     if let Ok(re_ip) = Regex::new(PRIVATE_IPV4_RE) {
         out = re_ip.replace_all(&out, "<PRIVATE_IP>").into_owned();
     }
@@ -835,6 +834,9 @@ pub fn export_sanitized_role_pack(
     )?;
     exported_files.push("exam.toml".to_string());
 
+    // 5.5. Enterprise PII / ticket / path / auto customer alias / sops/*.md pass
+    super::role_pack_sanitize::finalize_staging_sanitization(role_dir, &staging_dir, &bundle, &aliases, &forbidden_literals, PRIVATE_IPV4_RE, INTERNAL_DOMAIN_RE, EMAIL_RE, &mut exported_files)?;
+
     // 6. Mandatory post-export leak self-audit (fail-closed)
     let mut audit_findings = audit_sanitized_export_dir(&staging_dir, &forbidden_literals)?;
     if !aliases.is_empty() {
@@ -948,6 +950,7 @@ pub fn audit_sanitized_export_dir(
             }
         }
     }
+    findings.extend(super::role_pack_sanitize::audit_enterprise_pii_in_dir(out_dir)?);
     Ok(findings)
 }
 

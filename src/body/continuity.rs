@@ -102,6 +102,82 @@ impl ContinuityManager {
         out
     }
 
+    fn contains_destructive_command(input: &str) -> bool {
+        static RULES: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
+        let regexes = RULES.get_or_init(|| {
+            [
+                r"(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$|\*)",
+                r"(?i)\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+/(?:\s|$|\*)",
+                r"(?i)\bmkfs(?:\.[a-z0-9]+)?\b",
+                r"(?i)\bdd\s+if=",
+                r"(?i)\b(?:curl|wget)\b[^\n|]*\|\s*(?:sh|bash|zsh)\b",
+                r"(?i)\bdrop\s+(?:database|table|schema)\b",
+                r"(?i)\btruncate\s+table\b",
+                r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;",
+            ]
+            .iter()
+            .filter_map(|p| regex::Regex::new(p).ok())
+            .collect()
+        });
+        regexes.iter().any(|re| re.is_match(input))
+    }
+
+    fn clean_next_step_hint(raw: &str, max_chars: usize) -> String {
+        let redacted = SecretRedactor::redact_single_line(raw);
+        let scan = PromptInjectionScanner::scan_and_sanitize(&redacted);
+        if scan.suspected || Self::contains_destructive_command(&redacted) {
+            return "[BLOCKED_UNSAFE_HINT]".to_string();
+        }
+        let trimmed = scan.sanitized.trim();
+        let mut out: String = trimmed.chars().take(max_chars).collect();
+        if trimmed.chars().count() > max_chars {
+            out.push_str("...");
+        }
+        out
+    }
+
+    fn collect_dirty_git_files(workspace_root: Option<&str>, max_items: usize) -> Vec<String> {
+        let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Vec::new();
+        };
+        let ws_path = std::path::Path::new(ws);
+        if !ws_path.is_dir() {
+            return Vec::new();
+        }
+        let Ok(out) = std::process::Command::new("git")
+            .args(["-C", ws, "status", "--porcelain"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut files = Vec::new();
+        for line in text.lines() {
+            if line.len() < 4 {
+                continue;
+            }
+            let raw_entry = line[3..].trim();
+            let path_part = raw_entry
+                .rsplit(" -> ")
+                .next()
+                .unwrap_or(raw_entry)
+                .trim()
+                .trim_matches('"');
+            if !path_part.is_empty() {
+                files.push(SecretRedactor::redact_single_line(path_part));
+                if files.len() >= max_items {
+                    break;
+                }
+            }
+        }
+        files
+    }
+
     fn clean_text(raw: &str, max_chars: usize) -> String {
         let redacted = SecretRedactor::redact_single_line(raw);
         let scan = PromptInjectionScanner::scan_and_sanitize(&redacted);
@@ -110,7 +186,12 @@ impl ContinuityManager {
         } else {
             scan.sanitized
         };
-        let trimmed = neutralized.trim();
+        let safe = if Self::contains_destructive_command(&neutralized) {
+            "[BLOCKED_UNSAFE_CONTENT]".to_string()
+        } else {
+            neutralized
+        };
+        let trimmed = safe.trim();
         let mut out: String = trimmed.chars().take(max_chars).collect();
         if trimmed.chars().count() > max_chars {
             out.push_str("...");
@@ -209,8 +290,17 @@ impl ContinuityManager {
         );
         let session_id = Self::clean_text(&input.session_id, 64);
         let goal_summary = Self::clean_text(&input.goal_summary, 180);
-        let next_step_hint = Self::clean_text(&input.next_step_hint, 160);
-        let active_files = Self::clean_vec(input.active_files, 5, 120);
+        let next_step_hint = Self::clean_next_step_hint(&input.next_step_hint, 160);
+        let workspace_root_preview = input
+            .workspace_root
+            .as_deref()
+            .and_then(Self::resolve_workspace_root);
+        let active_files = if input.active_files.is_empty() {
+            let dirty = Self::collect_dirty_git_files(workspace_root_preview.as_deref(), 20);
+            Self::clean_vec(dirty, 20, 120)
+        } else {
+            Self::clean_vec(input.active_files, 20, 120)
+        };
         let mut active_locks = Self::clean_vec(input.active_locks, 4, 80);
         if active_locks.is_empty() {
             if let Ok(locks) = storage.list_coordination_locks(None) {
@@ -240,10 +330,7 @@ impl ContinuityManager {
             .or(auto_fw_model);
 
         let now = Utc::now().to_rfc3339();
-        let workspace_root = input
-            .workspace_root
-            .as_deref()
-            .and_then(Self::resolve_workspace_root);
+        let workspace_root = workspace_root_preview;
         let checkpoint_id = if from_brain.starts_with("hook:") && !session_id.is_empty() {
             let deterministic_id = format!("cp-auto-{}", &sha256_hex(&session_id)[..16]);
             // 若该确定性自动胶囊已被消费（resumed）或退位（superseded），不可再被同 session 后续 Stop 复活为 active

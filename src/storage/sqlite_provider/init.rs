@@ -47,7 +47,17 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
             |row| row.get(0),
         )
         .unwrap_or(0);
-    has_workspace_root == 1
+    if has_workspace_root != 1 {
+        return false;
+    }
+    let dup_indexes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_assets_path', 'idx_asset_segments_path')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    dup_indexes == 0
 }
 
 fn is_sqlite_busy_error(err: &anyhow::Error) -> bool {

@@ -122,15 +122,19 @@ pub fn validate_outbound_markdown(
         && counts.secret_redactions == 0
         && counts.path_masks == 0
         && counts.private_ip_masks == 0
-        && counts.email_masks == 0;
+        && counts.email_masks == 0
+        && counts.phone_masks == 0
+        && counts.ticket_masks == 0;
     if !clean {
         record_submission_metric("validate_outbound", "privacy_blocked");
         bail!(
-            "二次外发隐私门禁 fail-closed 拦截：检测到未脱敏残留 (secrets={}, paths={}, ips={}, emails={})",
+            "二次外发隐私门禁 fail-closed 拦截：检测到未脱敏残留 (secrets={}, paths={}, ips={}, emails={}, phones={}, tickets={})",
             counts.secret_redactions,
             counts.path_masks,
             counts.private_ip_masks,
-            counts.email_masks
+            counts.email_masks,
+            counts.phone_masks,
+            counts.ticket_masks
         );
     }
     Ok(OutboundValidationReport {

@@ -41,11 +41,44 @@ pub fn matches_category_filter(filter: &str, candidate_category: &str) -> bool {
     }
 }
 
-/// 分母调用基线（消除幸存者偏差）
+/// 分母调用基线（消除幸存者偏差与纯报错组件 10000 bps 分母倒置）
 #[derive(Debug, Default)]
 pub struct ComponentDenominators {
     pub total_calls: usize,
     by_component: BTreeMap<String, usize>,
+    success_by_component: BTreeMap<String, usize>,
+}
+
+fn is_error_only_synthetic_component(component: &str) -> bool {
+    matches!(
+        component.trim().to_ascii_lowercase().as_str(),
+        "cli_parse"
+            | "cli"
+            | "self_fault"
+            | "issue_friction"
+            | "dx_friction"
+            | "dx_contract_ambiguity"
+            | "guard_fp"
+            | "prescription_miss"
+            | "waste_signal"
+            | "fde_gap"
+            | "self_retro"
+            | "shadow_ab"
+            | "feedback"
+    )
+}
+
+fn is_error_only_telemetry_kind(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "self_fault"
+            | "guard_fp"
+            | "distill_reread"
+            | "recall_waste"
+            | "dx_friction"
+            | "dx_contract_ambiguity"
+            | "issue_friction"
+    )
 }
 
 impl ComponentDenominators {
@@ -53,54 +86,164 @@ impl ComponentDenominators {
         let mut out = Self::default();
         for ev in audits {
             out.total_calls += 1;
+            let outcome_ok = matches!(
+                ev.outcome.trim().to_ascii_lowercase().as_str(),
+                "success" | "ok" | "allow" | "allowed" | "recovered" | "verified"
+            );
             let comp = if ev.action.is_empty() {
                 ev.category.as_str()
             } else {
                 ev.action.as_str()
             };
             if !comp.is_empty() {
-                *out.by_component
-                    .entry(comp.to_ascii_lowercase())
-                    .or_insert(0) += 1;
+                let k = comp.to_ascii_lowercase();
+                *out.by_component.entry(k.clone()).or_insert(0) += 1;
+                if outcome_ok {
+                    *out.success_by_component.entry(k).or_insert(0) += 1;
+                }
             }
             if !ev.category.is_empty() {
-                *out.by_component
-                    .entry(ev.category.to_ascii_lowercase())
-                    .or_insert(0) += 1;
+                let k = ev.category.to_ascii_lowercase();
+                *out.by_component.entry(k.clone()).or_insert(0) += 1;
+                if outcome_ok {
+                    *out.success_by_component.entry(k).or_insert(0) += 1;
+                }
             }
         }
         for st in telemetry {
             out.total_calls += 1;
+            let kind = st.event.kind.trim().to_ascii_lowercase();
+            let outcome = st.event.outcome.trim().to_ascii_lowercase();
+            let ok = !is_error_only_telemetry_kind(&kind)
+                && !matches!(
+                    outcome.as_str(),
+                    "failed" | "error" | "fail" | "blocked" | "denied" | "cli_arg_error"
+                );
             let tool = st.event.tool_name.trim().to_ascii_lowercase();
             if !tool.is_empty() {
-                *out.by_component.entry(tool).or_insert(0) += 1;
+                *out.by_component.entry(tool.clone()).or_insert(0) += 1;
+                if ok {
+                    *out.success_by_component.entry(tool).or_insert(0) += 1;
+                }
             }
-            let kind = st.event.kind.trim().to_ascii_lowercase();
             if !kind.is_empty() {
-                *out.by_component.entry(kind).or_insert(0) += 1;
+                *out.by_component.entry(kind.clone()).or_insert(0) += 1;
+                if ok {
+                    *out.success_by_component.entry(kind).or_insert(0) += 1;
+                }
             }
         }
         out
     }
 
+    /// 叠加来自 `effectiveness_ledger` 等全局账本的总调用基线（取 max 避免重复计数）。
+    pub fn with_extra_total_calls(&mut self, extra_total_calls: usize) {
+        self.total_calls = self.total_calls.max(extra_total_calls);
+    }
+
     pub fn denominator_for(&self, component: &str, category: &str, occurrences: usize) -> (usize, u32) {
         let key = component.trim().to_ascii_lowercase();
-        let raw_denom = self
-            .by_component
-            .get(&key)
-            .copied()
-            .filter(|&v| v > 0)
-            .or_else(|| {
+        let cat_key = category.trim().to_ascii_lowercase();
+        let raw_denom = if is_error_only_synthetic_component(&key) {
+            self.total_calls
+        } else {
+            let comp_has_success = self.success_by_component.get(&key).copied().unwrap_or(0) > 0;
+            let cat_has_success = self.success_by_component.get(&cat_key).copied().unwrap_or(0) > 0;
+            if comp_has_success {
                 self.by_component
-                    .get(&category.to_ascii_lowercase())
+                    .get(&key)
                     .copied()
                     .filter(|&v| v > 0)
-            })
-            .unwrap_or(self.total_calls);
+                    .unwrap_or(self.total_calls)
+            } else if cat_has_success && !is_error_only_synthetic_component(&cat_key) {
+                self.by_component
+                    .get(&cat_key)
+                    .copied()
+                    .filter(|&v| v > 0)
+                    .unwrap_or(self.total_calls)
+            } else {
+                self.total_calls
+            }
+        };
         let denom = raw_denom.max(occurrences).max(1);
         let bps = ((occurrences as u64).saturating_mul(10_000) / (denom as u64)).min(10_000) as u32;
         (denom, bps)
     }
+}
+
+/// 判断事件/信号是否属于“预期内的 Fail-Closed 安全拦截”而非 `agent-body` 软件缺陷。
+///
+/// 当 `fde_role_pack`（`role_ingest`、`role_export`、`role_clone`、`role_plugin_run` 等）
+/// 或安全护栏按设计拦截明文密钥、未解析占位符、提示注入或越权动作时，
+/// 豁免为预期安全行为，绝不计入 `P0` / `Harmful` / `redline_breach` 缺陷。
+pub fn is_expected_security_block(
+    component: &str,
+    action_or_outcome: &str,
+    detail: &str,
+) -> bool {
+    let comp = component.trim().to_ascii_lowercase();
+    let act = action_or_outcome.trim().to_ascii_lowercase();
+    let det = detail.trim().to_ascii_lowercase();
+    let combined = format!("{act} {det}");
+
+    const SECURITY_BLOCK_MARKERS: &[&str] = &[
+        "injection_blocked",
+        "secret_blocked",
+        "secret_detected",
+        "plaintext_secret",
+        "unresolved_placeholder",
+        "placeholder_unresolved",
+        "missing_placeholder",
+        "fail_closed",
+        "fail-closed",
+        "unauthorized_blocked",
+        "permission_denied",
+        "policy_blocked",
+        "security_block",
+        "redline_blocked",
+        "blocked_secret",
+        "blocked_injection",
+        "blocked_placeholder",
+        "明文密钥",
+        "未解析占位符",
+        "提示注入",
+        "安全拦截",
+        "越权",
+    ];
+
+    if SECURITY_BLOCK_MARKERS.iter().any(|m| combined.contains(m)) {
+        return true;
+    }
+
+    let is_fde_pack = comp.contains("fde_role_pack")
+        || comp.contains("role_ingest")
+        || comp.contains("role_export")
+        || comp.contains("role_clone")
+        || comp.contains("role_plugin_run")
+        || comp.contains("role_pack")
+        || act.contains("role_ingest")
+        || act.contains("role_export")
+        || act.contains("role_clone")
+        || act.contains("role_plugin_run");
+
+    if is_fde_pack {
+        const FDE_EXPECTED_BLOCK_TOKENS: &[&str] = &[
+            "secret",
+            "placeholder",
+            "injection",
+            "unauthorized",
+            "forbidden",
+            "denied",
+            "blocked",
+            "rejected",
+            "tampered",
+            "signature",
+            "redline",
+        ];
+        return FDE_EXPECTED_BLOCK_TOKENS.iter().any(|t| combined.contains(t));
+    }
+
+    false
 }
 
 /// 静态组件 -> 仓内源码模块路径提示（严禁返回任何宿主机绝对路径）

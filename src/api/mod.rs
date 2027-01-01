@@ -3,6 +3,7 @@ pub mod mcp_gateway;
 mod mcp_gateway_calls;
 pub mod mcp_gateway_transport;
 pub(crate) mod mcp_gateway_post;
+pub(crate) mod mcp_annotations;
 pub mod mcp_schemas;
 pub(crate) mod mcp_schemas_domains;
 pub(crate) mod mcp_schemas_ops;

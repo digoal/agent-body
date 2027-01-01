@@ -496,7 +496,7 @@ pub(crate) fn build_ab_report(
     }
     if cfg.effective_mcp_profile() == McpToolProfile::Full {
         recommendations.push(
-            "当前 MCP Profile 为 `full`（43 工具全量 Schema）；建议切换 `mcp_profile = \"core\"` 削减 ~92% 工具定义上下文税。"
+            "当前 MCP Profile 为 `full`（47 工具全量 Schema）；建议切换 `mcp_profile = \"core\"` 削减 ~94% 工具定义上下文税。"
                 .to_string(),
         );
     }

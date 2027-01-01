@@ -29,7 +29,7 @@ async function loadDemoTheater() {
     const btnWrap = document.getElementById("demo-scene-buttons");
     if (btnWrap) {
       btnWrap.innerHTML = demoScenariosCache.map((s, idx) =>
-        `<button class="scene-card-btn ${idx === demoCurrentIdx ? "active" : ""}" data-scene="${esc(s.id)}" onclick="runDemoScenario(this.dataset.scene, ${idx})">
+        `<button class="scene-card-btn ${idx === demoCurrentIdx ? "active" : ""}" data-scene="${esc(s.id)}" data-scene-idx="${idx}">
           <div class="scene-card-top">
             <span class="badge">第 ${s.order} 幕</span>
             <span class="muted-text mono" style="font-size:10px;">${esc(s.category)}</span>
@@ -38,6 +38,11 @@ async function loadDemoTheater() {
           <div class="scene-card-sub" title="${esc(s.intent_summary || s.tagline)}">${esc(s.intent_summary || s.tagline)}</div>
         </button>`
       ).join("");
+      btnWrap.querySelectorAll(".scene-card-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          runDemoScenario(btn.dataset.scene, Number(btn.dataset.sceneIdx || 0));
+        });
+      });
     }
     if (demoScenariosCache.length > 0 && !document.getElementById("demo-stage")?.dataset.loaded) {
       runDemoScenario(demoScenariosCache[0].id, 0);
@@ -827,11 +832,14 @@ async function loadAuditWorkbench() {
               <td><code>${esc(ev.category)}.${esc(ev.action)}</code></td>
               <td><code>${esc(ev.target_id || "-")}</code></td>
               <td>${esc(ev.concurrency_mode || "-")} / <strong>${esc(ev.outcome)}</strong></td>
-              <td><a href="javascript:void(0)" data-trace-id="${esc(ev.trace_id)}" onclick="filterAuditByTrace(this.dataset.traceId)" title="按此 trace_id 钻取因果链路"><code>${esc(traceShort)}</code></a></td>
+              <td><button type="button" class="btn-link audit-trace-link" data-trace-id="${esc(ev.trace_id)}" title="按此 trace_id 钻取因果链路" style="background:none;border:none;padding:0;color:var(--blue);cursor:pointer;"><code>${esc(traceShort)}</code></button></td>
               <td><details><summary><code>${esc(shortDelta)}</code></summary><pre style="max-width:460px;overflow:auto;font-size:11px;">${esc(JSON.stringify(ev.before_after_delta || {}, null, 2))}\nSHA256: ${esc(ev.evidence_sha256 || "")}</pre></details></td>
             </tr>`;
           }).join("") +
           `</tbody></table>`;
+        evBox.querySelectorAll(".audit-trace-link").forEach((el) => {
+          el.addEventListener("click", () => filterAuditByTrace(el.dataset.traceId || ""));
+        });
       }
     }
   } catch (e) {
@@ -962,4 +970,28 @@ async function loadAgentTrace() {
     box.innerHTML = `<div class="empty">查询 Agent Trace 失败: ${esc(e.message)}</div>`;
   }
 }
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("btn-hooks-token-audit")?.addEventListener("click", () => {
+    if (typeof runHooksTokenAudit === "function") runHooksTokenAudit();
+  });
+  document.getElementById("btn-hooks-replay-bench")?.addEventListener("click", () => {
+    if (typeof runHooksReplayBench === "function") runHooksReplayBench();
+  });
+  document.getElementById("btn-hooks-cross-digests")?.addEventListener("click", () => {
+    if (typeof loadCrossSessionDigests === "function") loadCrossSessionDigests();
+  });
+  document.getElementById("btn-hooks-prune-stale")?.addEventListener("click", () => {
+    if (typeof pruneStaleCrossSessionDigests === "function") pruneStaleCrossSessionDigests();
+  });
+  document.getElementById("btn-hooks-sovereign-ledger")?.addEventListener("click", () => {
+    if (typeof runSovereignLedger === "function") runSovereignLedger();
+  });
+  document.getElementById("btn-bench-reset")?.addEventListener("click", () => {
+    if (typeof resetBenchmarkLedger === "function") resetBenchmarkLedger();
+  });
+  document.getElementById("btn-audit-chain-verify")?.addEventListener("click", () => loadAuditChainVerify(false));
+  document.getElementById("btn-audit-chain-proj")?.addEventListener("click", () => loadAuditChainVerify(true));
+  document.getElementById("btn-agent-trace-query")?.addEventListener("click", () => loadAgentTrace());
+});
 

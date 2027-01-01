@@ -438,6 +438,7 @@ pub(super) async fn handle_connection(
     let is_bench_run = req.method == Method::Post && req.path == "/api/v1/benchmark/run";
     let demo_path = req.path.clone();
     let im_cfg_for_route = im_gateway_config.clone();
+    let oidc_enabled = oidc_verifier.as_ref().is_some_and(|v| v.is_enabled());
     let mut resp = tokio::task::spawn_blocking(move || {
         WebServer::route_request_storage_with_policy_and_port_and_principal_and_im(
             &req,
@@ -448,6 +449,7 @@ pub(super) async fn handle_connection(
             bound_port,
             verified_principal,
             im_cfg_for_route.as_ref(),
+            oidc_enabled,
         )
     })
     .await?;

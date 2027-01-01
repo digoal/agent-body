@@ -106,6 +106,78 @@ fn daemon_log(level: &str, component: &str, msg: &str) {
     }
 }
 
+/// 守护进程数据目录单实例排他文件锁（基于 OS 建议锁 `File::try_lock`，退出或 Drop 自动释放）
+pub struct DaemonInstanceLock {
+    _file: std::fs::File,
+    path: std::path::PathBuf,
+}
+
+impl DaemonInstanceLock {
+    pub fn acquire(data_dir: &std::path::Path) -> Result<Self> {
+        std::fs::create_dir_all(data_dir)?;
+        let lock_path = data_dir.join("daemon.lock");
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&lock_path)
+            .map_err(|e| anyhow::anyhow!("打开 daemon 锁文件失败 ({:?}): {}", lock_path, e))?;
+        crate::config::restrict_private_permissions(&lock_path, false);
+
+        match file.try_lock() {
+            Ok(()) => {
+                use std::io::Write;
+                file.set_len(0)?;
+                let content = format!(
+                    "pid={}\nstarted_at={}\n",
+                    std::process::id(),
+                    chrono::Utc::now().to_rfc3339()
+                );
+                file.write_all(content.as_bytes())?;
+                file.flush()?;
+                Ok(Self {
+                    _file: file,
+                    path: lock_path,
+                })
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut holder_raw = String::new();
+                if let Err(e) = file.seek(SeekFrom::Start(0)) {
+                    holder_raw = format!("unknown(seek_err={})", e);
+                } else if let Err(e) = file.read_to_string(&mut holder_raw) {
+                    holder_raw = format!("unknown(read_err={})", e);
+                }
+                let holder = holder_raw
+                    .lines()
+                    .find_map(|l| l.strip_prefix("pid="))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        let t = holder_raw.trim();
+                        if t.is_empty() { "unknown" } else { t }
+                    });
+                anyhow::bail!(
+                    "拒绝重复启动：当前数据目录已有运行中的 agent-body daemon 实例 (lock={:?}, holder_pid={})",
+                    lock_path,
+                    holder
+                );
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                anyhow::bail!("获取 daemon 单实例锁失败 ({:?}): {}", lock_path, e);
+            }
+        }
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
 pub struct BodyDaemon {
     config: Config,
     storage: Storage,
@@ -118,6 +190,13 @@ impl BodyDaemon {
 
     /// 启动常驻后台守护进程主循环
     pub async fn run(&self) -> Result<()> {
+        let lock_dir = self
+            .config
+            .db_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let _instance_lock = DaemonInstanceLock::acquire(lock_dir)?;
+
         if crate::body::obs_log::is_json_log_mode() {
             emit_obs_log(
                 "INFO",
@@ -284,18 +363,36 @@ impl BodyDaemon {
             });
         }
 
-        // 2. 按需拉起后台 Web 监控大屏，并桥接 EventBus -> SSE 实时事件流
+        // 2. 初始化 HA 协调器（独立于 Web 开关，确保 web.enabled=false 也维持选主与独立心跳）
+        let ha_coord = if self.config.mesh.ha.enabled {
+            let bind_hint = if self.config.web.enabled {
+                Some(format!("{}:{}", self.config.web.host, self.config.web.port))
+            } else {
+                None
+            };
+            Some(crate::mesh::ha::build_ha_coordinator_with_endpoint(
+                &self.config.mesh,
+                bind_hint.as_deref(),
+                self.storage.provider().clone(),
+            ))
+        } else {
+            None
+        };
+        let mut _ha_heartbeat_tx = None;
+
+        // 2b. 按需拉起后台 Web 监控大屏，并桥接 EventBus -> SSE 实时事件流
         let sse_broadcaster = if self.config.web.enabled {
             let web_config = crate::web::WebConfig {
                 host: self.config.web.host.clone(),
                 port: self.config.web.port,
                 auth_token: self.config.web.auth_token.clone(),
             };
-            let ha = crate::mesh::ha::build_ha_coordinator(&self.config.mesh, self.storage.provider().clone());
-            let server = crate::web::WebServer::from_storage(web_config, self.storage.clone())
+            let mut server = crate::web::WebServer::from_storage(web_config, self.storage.clone())
                 .with_oidc(self.config.web.oidc.clone())
-                .with_im_gateway(self.config.web.im_gateway.clone())
-                .with_ha(ha);
+                .with_im_gateway(self.config.web.im_gateway.clone());
+            if let Some(ha) = ha_coord.clone() {
+                server = server.with_ha(ha);
+            }
             let broadcaster = server.event_broadcaster();
             crate::hooks::bridge_event_bus_to_sse(event_bus.subscribe(), broadcaster.clone());
 
@@ -314,6 +411,14 @@ impl BodyDaemon {
             );
             Some(broadcaster)
         } else {
+            if let Some(ha) = ha_coord.as_ref() {
+                let ha_init = Arc::clone(ha);
+                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || ha_init.tick_election()).await {
+                    daemon_log("WARN", "ha", &format!("HA 初始选主失败: {e}"));
+                }
+                _ha_heartbeat_tx = Some(ha.spawn_heartbeat());
+                daemon_log("INFO", "ha", "HA 独立心跳已启动 (web.enabled=false)");
+            }
             None
         };
 

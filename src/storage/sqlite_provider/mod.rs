@@ -33,6 +33,8 @@ impl SqliteStorageProvider {
         if let Err(e) = conn.busy_timeout(std::time::Duration::from_millis(effective_timeout_ms)) {
             eprintln!("[SQLite][WARN] 设置 busy_timeout 失败: {}", e);
         }
+        // 在任何写入 PRAGMA、权限修改或 Schema DDL 前先只读校验迁移版本，防止降级误写高版本库
+        schema_reconcile::ensure_compatible_migration_version(&conn, &path.display().to_string())?;
         // 在 init 前先设置只读会话 PRAGMA 与页缓存收敛参数，防止跳过 SCHEMA_SQL 快路径时丢失外键与内存约束
         if let Err(e) = conn.execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -106,6 +108,12 @@ impl SqliteStorageProvider {
             report.missing_assets_purged =
                 tx.execute("DELETE FROM assets WHERE status = 'missing'", [])?;
 
+            // 清理孤立 asset_segments（走常规行 DELETE 以保持 asset_segments_fts 触发器一致）
+            report.asset_segments_purged = tx.execute(
+                "DELETE FROM asset_segments WHERE asset_path NOT IN (SELECT path FROM assets)",
+                [],
+            )?;
+
             report.assets_converted = compact_table_text_embeddings(
                 &tx,
                 "SELECT path, embedding FROM assets WHERE typeof(embedding) = 'text'",
@@ -129,6 +137,97 @@ impl SqliteStorageProvider {
 
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
         Ok(report)
+    }
+
+    /// 供 `storage compact` CLI 调用：清理磁盘已删除的真实本地文件 `assets` 与关联 `asset_segments`
+    /// （常规 DELETE 保持 FTS5 外部内容触发器一致），并按保留天数/行数上限裁剪 `siem_outbox`。
+    /// 保留虚拟/非本地路径资产（含 URI 或 `/virtual/` 前缀）。
+    pub fn prune_deleted_local_assets_and_outbox(
+        &self,
+        max_siem_rows: usize,
+        siem_retention_days: u32,
+    ) -> Result<(usize, usize, usize)> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let mut stale_paths: Vec<String> = Vec::new();
+        {
+            let mut stmt = tx.prepare("SELECT path FROM assets")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let p = row?;
+                if p.starts_with('/')
+                    && !p.contains("://")
+                    && !p.starts_with("/virtual/")
+                    && !Path::new(&p).exists()
+                {
+                    stale_paths.push(p);
+                }
+            }
+        }
+
+        let mut segments_deleted = 0usize;
+        let mut assets_deleted = 0usize;
+        if !stale_paths.is_empty() {
+            let mut del_seg = tx.prepare("DELETE FROM asset_segments WHERE asset_path = ?1")?;
+            let mut del_asset = tx.prepare("DELETE FROM assets WHERE path = ?1")?;
+            for p in &stale_paths {
+                segments_deleted += del_seg.execute(rusqlite::params![p])?;
+                assets_deleted += del_asset.execute(rusqlite::params![p])?;
+            }
+        }
+
+        let mut siem_pruned = 0usize;
+        let cutoff = (chrono::Utc::now()
+            - chrono::Duration::days(i64::from(siem_retention_days)))
+        .to_rfc3339();
+        let old_ids: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT epoch_seq, occurred_at FROM kernel_event_log WHERE stream = 'siem_outbox'",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (seq, ts) = row?;
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ts, &cutoff).is_lt() {
+                    ids.push(seq);
+                }
+            }
+            ids
+        };
+        if !old_ids.is_empty() {
+            let mut del_ev =
+                tx.prepare("DELETE FROM kernel_event_log WHERE stream = 'siem_outbox' AND epoch_seq = ?1")?;
+            for seq in old_ids {
+                siem_pruned += del_ev.execute(rusqlite::params![seq])?;
+            }
+        }
+
+        let total_siem: usize = tx
+            .query_row(
+                "SELECT COUNT(*) FROM kernel_event_log WHERE stream = 'siem_outbox'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            .max(0) as usize;
+        if total_siem > max_siem_rows {
+            let excess = total_siem - max_siem_rows;
+            siem_pruned += tx.execute(
+                "DELETE FROM kernel_event_log
+                 WHERE stream = 'siem_outbox'
+                   AND epoch_seq IN (
+                       SELECT epoch_seq FROM kernel_event_log
+                       WHERE stream = 'siem_outbox'
+                       ORDER BY occurred_at ASC, epoch_seq ASC
+                       LIMIT ?1
+                   )",
+                rusqlite::params![excess as i64],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok((assets_deleted, segments_deleted, siem_pruned))
     }
 
     /// 轻量级周期元数据回收：清理超期 (`min_age_hours` 小时前已标记为 `missing`；`0` 表示立即全清) 的幽灵资产墓碑，
@@ -166,6 +265,7 @@ pub struct StorageCompactReport {
     pub facts_converted: usize,
     pub archived_memories_cleared: usize,
     pub missing_assets_purged: usize,
+    pub asset_segments_purged: usize,
 }
 
 fn compact_table_text_embeddings(

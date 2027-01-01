@@ -63,7 +63,8 @@
 **向后兼容与废弃窗口**：
 - `v1.5.x` 期间保留 `body_state` 作为 **Thin Facade**（隐藏在 `tools/list` 之外或仅在 `legacy` 开关下暴露），并在 `tools/call` 入口按 `action` 零拷贝转发到上述 4 个新工具，同时在响应头/注解追加 deprecation 提示。
 - `core10` 保持精简 10 工具不变（`tools/list < 4 KiB`）；若需新增，须单独走 RFC 与 `m3_conformance_kit` 评审。
-- `v1.6.0` 评估下线 `body_state` 转发层（前提：`hook_telemetry` 连续 30 天零外部 `body_state` 调用）。
+- **`v1.7.0` (`removal_target = "v1.7.0"`)** 评估下线 `body_state` 转发层（前提：`hook_telemetry` 连续 30 天零外部 `body_state` 调用）。
+- **Wave 8 更新注记（`v1.6.0`）**：随着 RFC 39–41 并入，当前 `ALL_BODY_STATE_ACTIONS` 为 **`101` 个 action**（`dev` `74` 个），`47/47` 工具均已附带标准 MCP `annotations`；`core` 为 **`4,024 B`**（`< 4,096 B`），4 个领域工具在 `dev`/`ops` 档均 **`<= 4,042 B <= 4,075 B`**（`body_handoff` 16a、`body_governance` 35a、`body_fact_write` 11a、`body_ops_state` 39a）。
 
 ---
 

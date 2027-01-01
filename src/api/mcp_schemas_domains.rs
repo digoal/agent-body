@@ -13,7 +13,7 @@ pub const DOMAIN_BODY_STATE_TOOL_NAMES: &[&str] = &[
     "body_ops_state",
 ];
 
-/// Domain 1 (14 actions): continuity handoff, locks, task claims/delegation, ephemeral session resources, digital employee card/shifts.
+/// Domain 1 (16 actions): continuity handoff, locks, task claims/delegation, ephemeral session resources, digital employee card/shifts & self-retrospective.
 pub const BODY_HANDOFF_ACTIONS: &[&str] = &[
     "handoff_save",
     "handoff_resume",
@@ -33,7 +33,7 @@ pub const BODY_HANDOFF_ACTIONS: &[&str] = &[
     "emp_retro_commit",
 ];
 
-/// Domain 2 (31 actions): memory governance, undo/preflight, taint guard, HITL approvals, sagas, change window, receipts, idempotency, roles & evolution candidates.
+/// Domain 2 (35 actions): memory governance, undo/preflight, taint guard, HITL approvals, sagas, change window, receipts, idempotency, roles, evolution candidates & CEO/HR summaries.
 pub const BODY_GOVERNANCE_ACTIONS: &[&str] = &[
     "memory_trust_update",
     "memory_quarantine",
@@ -183,6 +183,7 @@ const BODY_GOVERNANCE_PROPS: &[&str] = &[
     "dry_run",
     "snapshot_id",
     "group_id",
+    "check_action",
     "target",
     "session_id",
     "window",
@@ -428,7 +429,8 @@ fn domain_prop_short_desc(key: &str) -> Option<&'static str> {
         "dry_run" => Some("演练"),
         "group_id" => Some("分组ID"),
         "session_id" => Some("会话ID"),
-        "target" => Some("目标"),
+        "check_action" => Some("审批动作名"),
+        "target" => Some("目标/资源"),
         "window" => Some("窗口"),
         "receipt_id" => Some("回执ID"),
         "ticket_ref" => Some("工单号"),

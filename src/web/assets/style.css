@@ -480,14 +480,21 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 10px;
+  padding: 10px 4px 2px 4px;
   border-top: 1px solid var(--border);
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
 }
 .sidenav-link {
   text-decoration: none;
   justify-content: flex-start;
-  padding: 5px 10px;
+  padding: 5px 8px;
   color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ─── Main Stage & Views ─────────────────────────────────────────────── */
@@ -1300,14 +1307,53 @@ body.presenter-mode .kpi-strip,
 body.presenter-mode .demo-origin-banner { display: none !important; }
 
 /* ─── Responsive Breakpoints ─────────────────────────────────────────── */
+.topo-empty-hint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 440px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-hi);
+  background: var(--panel);
+  color: var(--text);
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  z-index: 6;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.topo-empty-hint p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.topo-empty-hint code {
+  background: var(--blue-soft);
+  color: var(--blue);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
 @media (max-width: 1620px) {
   .subtitle { display: none; }
 }
+@media (max-width: 1440px) {
+  .topbar { padding: 0 10px; gap: 8px; }
+  .kpi-strip { gap: 4px; }
+  .kpi-pill { padding: 3px 6px; gap: 3px; }
+  .k-label { font-size: 10px; }
+  .kpi-pill strong { font-size: 10.5px; max-width: 84px; }
+  #k-host, #k-hw, #k-os { max-width: 64px; }
+  .topbar-actions { gap: 4px; }
+  .topbar-actions .btn-sm { padding: 4px 6px; }
+  .sse-pill { padding: 3px 7px; font-size: 10px; }
+}
 @media (max-width: 1360px) {
-  .kpi-pill strong { max-width: 112px; }
+  .brand .ver-badge { display: none; }
+  .kpi-pill strong { max-width: 72px; }
+  #k-host, #k-hw, #k-os { max-width: 52px; }
+  .topbar-actions .btn-label { display: none; }
 }
 @media (max-width: 1240px) {
-  .kpi-pill { padding: 3px 8px; gap: 4px; }
+  .kpi-pill { padding: 3px 5px; gap: 3px; }
   .demo-scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1100px) {

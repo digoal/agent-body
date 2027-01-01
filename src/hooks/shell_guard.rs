@@ -139,6 +139,9 @@ pub(super) fn analyze_shell_snippet(
     seen_targets: &mut HashSet<String>,
 ) {
     let mut vars = HashMap::new();
+    if depth <= 1 && out.destructive_reason.is_none() {
+        out.destructive_reason = super::destructive_sql_script::detect_same_line_write_and_exec(cmd, cwd);
+    }
     analyze_recursive(cmd, cwd, depth, &mut vars, out, seen_targets);
 }
 
@@ -935,7 +938,7 @@ fn analyze_pipeline_stage(
         }
     }
 
-    analyze_cmd_with_port(&cmd_bin, args, env_port, cwd, depth, out, seen_targets);
+    analyze_cmd_with_port(&cmd_tokens[0].text, args, env_port, cwd, depth, out, seen_targets);
     super::shell_guard_script::collect_piped_items(&cmd_bin, args)
 }
 
@@ -946,15 +949,12 @@ pub(super) fn analyze_resolved_tokens(
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
-    if depth > 3 || cmd_tokens.is_empty() {
-        return;
-    }
-    let cmd_bin = cmd_basename(&cmd_tokens[0].text);
-    analyze_cmd_with_port(&cmd_bin, &cmd_tokens[1..], None, cwd, depth, out, seen_targets);
+    if depth > 3 || cmd_tokens.is_empty() { return; }
+    analyze_cmd_with_port(&cmd_tokens[0].text, &cmd_tokens[1..], None, cwd, depth, out, seen_targets);
 }
 
 fn analyze_cmd_with_port(
-    cmd_bin: &str,
+    raw_cmd: &str,
     args: &[&ShellToken],
     env_port: Option<u16>,
     cwd: Option<&str>,
@@ -962,6 +962,8 @@ fn analyze_cmd_with_port(
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
+    let cmd_bin = cmd_basename(raw_cmd);
+    let cmd_bin = cmd_bin.as_str();
     if matches!(cmd_bin, "sh" | "bash" | "zsh" | "dash") {
         if let Some(pos) = args.iter().position(|a| {
             let t = a.text.as_str();
@@ -973,6 +975,10 @@ fn analyze_cmd_with_port(
         }
     }
 
+    if out.destructive_reason.is_none() {
+        let arg_strs: Vec<&str> = args.iter().map(|a| a.text.as_str()).collect();
+        out.destructive_reason = super::destructive_sql_script::inspect_local_script_targets_static(raw_cmd, &arg_strs, cwd, depth);
+    }
     super::shell_guard_extract::check_segment_destructive(cmd_bin, args, out);
     super::shell_guard_extract::extract_segment_write_targets(cmd_bin, args, cwd, depth, out, seen_targets);
 

@@ -21,8 +21,13 @@ pub(super) fn parse_optional_json_or<T: serde::de::DeserializeOwned>(
 
 pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Option<HttpResponse> {
     if let Some(expected_token) = auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let auth_header = req.headers.get("authorization").cloned().unwrap_or_default();
-        let token = auth_header.strip_prefix("Bearer ").unwrap_or(&auth_header);
+        let auth_header = req.headers.get("authorization").map(String::as_str).unwrap_or("");
+        let Some(token) = crate::web::server::extract_bearer_token(auth_header) else {
+            return Some(WebResponse::error(
+                StatusCode::UNAUTHORIZED,
+                "Unauthorized: invalid auth token",
+            ));
+        };
         if !crate::mesh::auth::constant_time_eq(token, expected_token) {
             return Some(WebResponse::error(
                 StatusCode::UNAUTHORIZED,

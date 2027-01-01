@@ -200,18 +200,21 @@ fn has_psql_meta_escape(joined: &str, cmd: &str) -> bool {
 
 pub(super) fn check_psql_high_risk(args: &[String]) -> Option<BusVerdict> {
     let joined = args.join(" ");
+    if let Some(reason) = crate::hooks::destructive_sql_script::detect_destructive_sql(&joined) {
+        return Some(BusVerdict::Deny {
+            code: "SHIM_PSQL_DESTRUCTIVE_SQL".to_string(),
+            reason: format!("Shell Shim 拦截高危 PostgreSQL 语句: {reason}"),
+            recovery_hint: "Verify target database with read-only `SELECT current_database()` and take a `pg_dump` backup before running destructive DDL/DML.".to_string(),
+        });
+    }
     let cleaned = strip_sql_comments(&joined);
     let upper = cleaned.to_ascii_uppercase();
-    let dangerous_sql = [
-        ("DROP DATABASE", "删除整个数据库"),
-        ("DROP SCHEMA", "删除整个 Schema"),
-        ("DROP TABLE", "删除数据表"),
-        ("TRUNCATE ", "清空整张表数据"),
+    let dangerous_pg_ops = [
         ("ALTER SYSTEM", "修改 PostgreSQL 全局系统参数"),
         ("TO PROGRAM", "通过 COPY TO PROGRAM 执行宿主 Shell 命令"),
         ("FROM PROGRAM", "通过 COPY FROM PROGRAM 执行宿主 Shell 命令"),
     ];
-    for (pat, desc) in dangerous_sql {
+    for (pat, desc) in dangerous_pg_ops {
         if upper.contains(pat) {
             return Some(BusVerdict::Deny {
                 code: "SHIM_PSQL_DESTRUCTIVE_SQL".to_string(),

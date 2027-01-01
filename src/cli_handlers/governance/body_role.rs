@@ -501,6 +501,9 @@ pub(super) fn handle_body_role(
                     println!("  [WARN] {w}");
                 }
             }
+            if !report.overall_ok || !report.blockers.is_empty() {
+                std::process::exit(1);
+            }
         }
         RoleCommands::Diff {
             base_dir,

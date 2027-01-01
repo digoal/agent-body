@@ -431,7 +431,7 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             if let Some(esc) = crate::hooks::session_taint::evaluate_pre_command_taint_escalation(
                 cfg, sid, cmd,
             ) {
-                return Some(decision_ask(esc.reason));
+                return Some(if esc.high_risk_dual_taint { decision_deny(esc.reason) } else { decision_ask(esc.reason) });
             }
             // Reflex Bus：若启用了冻结窗口/时序策略/数字员工绑定/角色包红线，交由带 storage 的慢路径校验
             if crate::hooks::reflex_bus::has_active_mutating_policy(cfg, cwd) {
@@ -737,7 +737,7 @@ pub(super) fn handle_pre_tool_with_storage(
             eff_session,
             cmd,
         ) {
-            return decision_ask(esc.reason);
+            return if esc.high_risk_dual_taint { decision_deny(esc.reason) } else { decision_ask(esc.reason) };
         }
         if let Some(d) = check_mutating_reflex_decision(
             cfg, storage, payload, eff_session, &lower, &args, cwd, caller_agent.unwrap_or("hook"),

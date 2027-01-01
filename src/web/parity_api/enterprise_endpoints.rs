@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::body::approval::{
-    decide_approval, list_pending_approvals, request_approval, ApprovalQueueInput,
-    ApprovalRequestStatus,
+    decide_approval, list_pending_approvals, request_approval, validate_human_approver_identity,
+    ApprovalQueueInput, ApprovalRequestStatus,
 };
 use crate::config::Config;
 use crate::coordination::delegation::list_delegations;
@@ -99,6 +99,7 @@ pub fn handle_body_approvals_decide(
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
     verified_principal: Option<&VerifiedPrincipal>,
+    oidc_enabled: bool,
 ) -> HttpResponse {
     if verified_principal.is_none() {
         if let Some(resp) = check_auth(req, auth_token) {
@@ -109,6 +110,44 @@ pub fn handle_body_approvals_decide(
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}")),
     };
+    let status = match body.decision.trim().to_ascii_lowercase().as_str() {
+        "approved" | "approve" => ApprovalRequestStatus::Approved,
+        "rejected" | "reject" => ApprovalRequestStatus::Rejected,
+        "revoked" | "revoke" => ApprovalRequestStatus::Revoked,
+        other => {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!("Invalid decision: {other}"),
+            )
+        }
+    };
+    if status == ApprovalRequestStatus::Approved {
+        let has_agent_session = req
+            .headers
+            .get("x-agent-body-session")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        let has_agent_caller = req
+            .headers
+            .get("x-agent-caller")
+            .map(|v| {
+                let t = v.trim();
+                !t.is_empty() && !t.eq_ignore_ascii_case("human")
+            })
+            .unwrap_or(false);
+        if has_agent_session || has_agent_caller {
+            return WebResponse::error(
+                StatusCode::FORBIDDEN,
+                "Forbidden: agent session or caller header cannot approve HITL requests",
+            );
+        }
+        if oidc_enabled && verified_principal.is_none() {
+            return WebResponse::error(
+                StatusCode::FORBIDDEN,
+                "Forbidden: OIDC human strong authentication is required to approve HITL requests",
+            );
+        }
+    }
     let effective_decided_by = if let Some(principal) = verified_principal {
         if !principal.role.has_at_least(RbacRole::Approver) {
             record_oidc_auth_metric(&principal.method, "forbidden");
@@ -133,6 +172,22 @@ pub fn handle_body_approvals_decide(
             }
         }
         actor.to_string()
+    } else if status == ApprovalRequestStatus::Approved {
+        let Some(supplied) = body
+            .decided_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                "decided_by is required when approving without OIDC principal",
+            );
+        };
+        if let Err(err) = validate_human_approver_identity(supplied, None, None) {
+            return WebResponse::error(StatusCode::BAD_REQUEST, &err.to_string());
+        }
+        supplied.to_string()
     } else {
         body.decided_by
             .as_deref()
@@ -149,17 +204,6 @@ pub fn handle_body_approvals_decide(
     if env.level == crate::body::envelope::AutonomyLevel::L3Forbidden {
         return WebResponse::error(StatusCode::FORBIDDEN, &env.reason);
     }
-    let status = match body.decision.trim().to_ascii_lowercase().as_str() {
-        "approved" | "approve" => ApprovalRequestStatus::Approved,
-        "rejected" | "reject" => ApprovalRequestStatus::Rejected,
-        "revoked" | "revoke" => ApprovalRequestStatus::Revoked,
-        other => {
-            return WebResponse::error(
-                StatusCode::BAD_REQUEST,
-                &format!("Invalid decision: {other}"),
-            )
-        }
-    };
     match decide_approval(
         storage.as_ref(),
         &body.request_id,

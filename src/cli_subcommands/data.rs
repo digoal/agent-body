@@ -38,6 +38,15 @@ pub(crate) enum StorageCommands {
         #[arg(long, help = "输出 JSON 格式报告")]
         json: bool,
     },
+    #[command(about = "校验冷快照与伴生审计链清单并原子恢复至目标目录")]
+    Restore {
+        #[arg(value_name = "FILE", help = "源冷快照文件路径 (*.sqlite)")]
+        input: PathBuf,
+        #[arg(long, help = "目标数据目录（默认使用当前配置 data_dir）")]
+        target_dir: Option<PathBuf>,
+        #[arg(long, help = "输出 JSON 格式报告")]
+        json: bool,
+    },
     #[command(about = "从规范事件日志重建或检查审计投影")]
     Projections {
         #[command(subcommand)]

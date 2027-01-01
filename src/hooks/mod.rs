@@ -22,6 +22,7 @@ pub mod connectors;
 pub mod diagnoser;
 mod diagnoser_helpers;
 mod diagnoser_rules;
+pub(crate) mod destructive_sql_script;
 pub mod dispatcher;
 pub mod distill;
 pub(crate) mod distill_profiles;

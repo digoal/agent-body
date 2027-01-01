@@ -368,7 +368,9 @@ fn is_external_untrusted_file(path: &str, cwd: Option<&str>) -> bool {
     let lower = resolved.to_ascii_lowercase();
     let in_external_zone = lower.starts_with("/tmp/")
         || lower.starts_with("/var/tmp/")
-        || lower.contains("/downloads/");
+        || lower.starts_with("/var/log/")
+        || lower.contains("/downloads/")
+        || lower.ends_with(".log");
     if !in_external_zone {
         return false;
     }
@@ -391,11 +393,30 @@ fn is_sensitive_context_file(path: &str, cwd: Option<&str>) -> bool {
     {
         return true;
     }
-    file_name == "config.toml"
+    file_name == ".env"
+        || (file_name.starts_with(".env.")
+            && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
+        || file_name.ends_with(".pem")
+        || file_name.ends_with(".key")
+        || file_name.starts_with("id_rsa")
+        || file_name.starts_with("id_ed25519")
+        || matches!(file_name, ".npmrc" | ".netrc" | "config.toml")
         || file_name.contains("secret")
         || file_name.contains("credential")
         || file_name.contains("token")
         || file_name.contains("passwd")
+}
+
+fn is_external_mcp_tool(tool_lower: &str, args: &Value) -> bool {
+    if tool_lower == "call_mcp_tool" {
+        let srv = args.get("ServerName").or_else(|| args.get("server_name"))
+            .and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+        return srv != "agent-body" && srv != "agent_body";
+    }
+    (tool_lower.starts_with("mcp_") || tool_lower.starts_with("mcp__"))
+        && !tool_lower.starts_with("mcp_agent-body_")
+        && !tool_lower.starts_with("mcp__agent-body__")
+        && !tool_lower.starts_with("mcp_agent_body_")
 }
 
 /// 纯内存快速分类出站外发/远端写命令，命中时返回外发类型说明，否则返回 `None`（零磁盘 I/O）。
@@ -555,6 +576,8 @@ pub fn observe_post_tool_taint(
             .and_then(|v| v.as_str())
             .unwrap_or(&tool_lower);
         add_untrusted = Some(format!("{tool_lower}:{src}"));
+    } else if is_external_mcp_tool(&tool_lower, args) {
+        add_untrusted = Some(format!("external_mcp:{tool_lower}"));
     } else if matches!(
         tool_lower.as_str(),
         "run_command" | "bash" | "shell" | "exec" | "execute_command"
@@ -565,7 +588,20 @@ pub fn observe_post_tool_taint(
                 add_untrusted = Some(seg.clone());
             }
             if add_sensitive.is_none() && is_sensitive_env_segment(&seg) {
-                add_sensitive = Some(seg);
+                add_sensitive = Some(seg.clone());
+            }
+            let toks = segment_tokens(&seg);
+            if let Some(bin) = toks.first().map(|t| bin_basename(t).to_ascii_lowercase()) {
+                if matches!(bin.as_str(), "cat" | "head" | "tail" | "less" | "more" | "grep" | "rg" | "awk" | "sed" | "strings" | "jq") {
+                    for arg in toks.iter().skip(1).filter(|a| !a.starts_with('-')) {
+                        if add_untrusted.is_none() && is_external_untrusted_file(arg, cwd) {
+                            add_untrusted = Some((*arg).to_string());
+                        }
+                        if add_sensitive.is_none() && is_sensitive_context_file(arg, cwd) {
+                            add_sensitive = Some((*arg).to_string());
+                        }
+                    }
+                }
             }
         }
     } else if matches!(tool_lower.as_str(), "read_file" | "view_file" | "read") {
@@ -811,7 +847,7 @@ pub fn evaluate_pre_command_taint_escalation(
             .map(|e| format!("{}({})", e.tool_name, e.source))
             .unwrap_or_else(|| "敏感上下文".to_string());
         format!(
-            "[agent-body CaMeL 高危污点提级 | L2_SUPERVISED] 当前会话同时接触外部不可信输入 [{}] 与敏感上下文 [{}]，拟执行 `{}`；请人工确认不存在提示注入或数据外泄风险。",
+            "[agent-body CaMeL 双污点外发阻断 | L3_FORBIDDEN] 当前会话同时接触外部不可信输入 [{}] 与敏感上下文 [{}]，拟执行 `{}`；已阻断外发以防提示注入或数据外泄。",
             untrusted_src, sens_src, egress_kind
         )
     } else {
@@ -821,14 +857,25 @@ pub fn evaluate_pre_command_taint_escalation(
         )
     };
 
-    record_feature_event_best_effort(
-        "session_taint",
-        &current_client_label(),
-        "run_command",
-        "pre_command_escalate",
-        "ask",
-        &format!("kind={egress_kind} dual={high_risk_dual_taint}"),
-    );
+    if high_risk_dual_taint {
+        record_feature_event_best_effort(
+            "session_taint",
+            &current_client_label(),
+            "run_command",
+            "pre_command_block",
+            "deny",
+            &format!("kind={egress_kind} dual=true"),
+        );
+    } else {
+        record_feature_event_best_effort(
+            "session_taint",
+            &current_client_label(),
+            "run_command",
+            "pre_command_escalate",
+            "ask",
+            &format!("kind={egress_kind} dual=false"),
+        );
+    }
 
     Some(TaintEscalationDecision {
         egress_kind,
@@ -986,7 +1033,7 @@ mod tests {
         )
         .expect("dual taint escalated");
         assert!(dual.high_risk_dual_taint);
-        assert!(dual.reason.contains("高危污点提级"));
+        assert!(dual.reason.contains("双污点外发阻断"));
 
         // 普通命令不误报（echo/rg/cargo）
         assert!(evaluate_pre_command_taint_escalation(&cfg, "t-sess", "cargo test --quiet").is_none());

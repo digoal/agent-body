@@ -10,7 +10,7 @@ use agent_body::body::approval::{
 use agent_body::config::Config;
 use agent_body::coordination::delegation::{issue_delegation, DelegationIssueRequest};
 use agent_body::coordination::task_claim::AtomicTaskClaimRegistry;
-use agent_body::ecosystem::saga_lifecycle::{execute_saga_compensation, list_sagas};
+use agent_body::ecosystem::saga_lifecycle::{execute_registered_saga_compensation, list_sagas};
 use agent_body::hooks::change_window::{evaluate_change_window_at, parse_freeze_windows_checked};
 use agent_body::storage::Storage;
 
@@ -44,15 +44,21 @@ pub(super) fn try_handle_body_enterprise(
             Ok(None)
         }
         BodyCommands::ApprovalDecide(args) => {
+            let env_session = std::env::var("AGENT_BODY_SESSION_ID")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+            let env_agent_caller = std::env::var("AGENT_BODY_CALLER_KIND")
+                .map(|v| v.trim().eq_ignore_ascii_case("agent"))
+                .unwrap_or(false);
+            if env_session || env_agent_caller {
+                bail!(
+                    "安全红线拦截：检测到 Agent 会话环境 (AGENT_BODY_SESSION_ID / AGENT_BODY_CALLER_KIND=agent)，禁止在 Agent 进程内执行审批裁决"
+                );
+            }
             let decision = parse_decision(&args.decision)?;
             let actor = args.decided_by.trim();
             if actor.is_empty() {
                 bail!("--decided-by 不能为空（需显式指定裁决人标识）");
-            }
-            if decision == ApprovalRequestStatus::Approved
-                && matches!(actor.to_ascii_lowercase().as_str(), "cli-agent" | "agent")
-            {
-                bail!("禁止以 Agent 身份 ({actor}) 自签发 Approved 审批裁决");
             }
             let req = decide_approval(
                 storage.provider().as_ref(),
@@ -92,7 +98,7 @@ pub(super) fn try_handle_body_enterprise(
             Ok(None)
         }
         BodyCommands::SagaCompensate(args) => {
-            let res = execute_saga_compensation(storage, &args.saga_id, &args.client, |_step| Ok(()))?;
+            let res = execute_registered_saga_compensation(storage, &args.saga_id, &args.client)?;
             print_value(&serde_json::to_value(res)?, args.json, "saga compensated")?;
             Ok(None)
         }

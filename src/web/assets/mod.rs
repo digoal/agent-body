@@ -5,6 +5,11 @@ use crate::web::http::{HttpResponse, StatusCode};
 
 pub static INDEX_HTML: &str = include_str!("index.html");
 pub static STYLE_CSS: &str = include_str!("style.css");
+pub static THEME_INIT_JS: &str = r#"try {
+  var savedTheme = localStorage.getItem("agent_body_ui_theme") || "light";
+  document.documentElement.setAttribute("data-theme", savedTheme === "dark" ? "dark" : "light");
+} catch (e) {}
+"#;
 pub static JS_CORE: &str = include_str!("js/01_core.js");
 pub static JS_TOPOLOGY_FACTS: &str = include_str!("js/02_topology_facts.js");
 pub static JS_LOCKS_ECO_GOV: &str = include_str!("js/03_locks_eco_gov.js");
@@ -57,6 +62,9 @@ pub fn serve_css() -> HttpResponse {
 }
 pub fn serve_js() -> HttpResponse {
     HttpResponse::js(app_js())
+}
+pub fn serve_theme_init_js() -> HttpResponse {
+    HttpResponse::js(THEME_INIT_JS)
 }
 
 #[cfg(feature = "embedded-decks")]

@@ -684,19 +684,24 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | GET/POST | `/api/v1/body/employees/:id/self-retro` | RFC 40 拉取自省证据包 / 提交证据锚定自省（`emp_self_retro` / `emp_retro_commit`） |
 | GET/POST | `/api/v1/body/employees/:id/pip` | RFC 40 查看 PIP 达标验真 / 发起 PIP 计划 |
 | POST | `/api/v1/body/employees/:id/pip/close` | RFC 40 结案 PIP 计划 |
-| GET | `/api/v1/body/issues/candidates` | RFC 41 0-Token 扫描 8 类硬摩擦候选与 `self_observability` |
-| GET | `/api/v1/body/issues/draft` | RFC 41 单题脱敏 Issue 草案与 `<= 2 KiB` 隔离润色包（`llm_bundle=true`） |
-| POST | `/api/v1/body/issues/mark` | RFC 41 写入指纹冷却/静默/重置状态账本（`issue_flywheel_state`） |
-| POST | `/api/v1/body/issues/submit` | RFC 41 二次隐私 fail-closed 验毒 + `gh` 去重提单器（默认 `confirm=false` dry-run） |
+| GET | `/api/v1/body/issues/candidates` | RFC 41 0-Token 扫描 8 类硬摩擦候选与 `self_observability`（须 Bearer 鉴权） |
+| GET | `/api/v1/body/issues/draft` | RFC 41 单题脱敏 Issue 草案与 `<= 2 KiB` 隔离润色包（`llm_bundle=true`，须 Bearer 鉴权） |
+| POST | `/api/v1/body/issues/mark` | RFC 41 写入指纹冷却/静默/重置状态账本（`issue_flywheel_state`，须 Bearer 鉴权） |
+| POST | `/api/v1/body/issues/submit` | RFC 41 二次隐私 fail-closed 验毒 + `gh` 去重提单器（默认 `confirm=false` dry-run，须 Bearer 鉴权） |
+| GET | `/api/v1/benchmark/compare?a=<ID>&b=<ID>` | 实证基准两次运行对比（参数名为 `a` 与 `b`，非 `run_a`/`run_b`） |
 
-### REST 错误格式
+> **Wave 8 兼容别名与响应头注记**：REST 层额外保留 `/api/v1/status`、`/api/v1/env`、`/api/v1/memory/search`、`POST /api/v1/memory`、`/api/v1/asset/search`、`POST /api/v1/asset/scan` 兼容别名，并对所有响应默认下发 `Content-Security-Policy`。早期草图中的 `/audit/trace/:id` 与 `/audit/olap` 已下线/合并至 `/api/v1/audit/*` 查询族。
+
+### REST 错误格式（向后兼容超集）
 
 ```json
 {
+  "code": "NOT_FOUND",
+  "message": "Memory with id 'uuid' not found",
+  "data": null,
   "error": {
     "code": "NOT_FOUND",
-    "message": "Memory with id 'uuid' not found",
-    "details": {}
+    "message": "Memory with id 'uuid' not found"
   }
 }
 ```

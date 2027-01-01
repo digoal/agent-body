@@ -4,7 +4,7 @@
 //! - 聚合 `agent-body` 原生工具与 `[gateway.upstreams]` 第三方 MCP（`<upstream>__<tool>` 命名空间）；
 //! - 上游 `tools/list` 强制经由 M3 供应链投毒扫描与 SHA-256 `CapabilityPin`（`fail_closed`）；
 //! - 上游 `tools/call` 强制经由脑体神经总线（`Pre`: PDP/IFC/Trajectory -> 上游 RPC -> `Post`: IFC 脱敏/Distill -> `Observe`: 双域审计）；
-//! - 支持 `minimal`（10 核心前门 + 上游 `defer_loading` + 错误即导航）与 `full`（43 原生全量）两档认知面。
+//! - 支持 `minimal`（10 核心前门 + 上游 `defer_loading` + 错误即导航）与 `full`（47 原生全量）两档认知面。
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

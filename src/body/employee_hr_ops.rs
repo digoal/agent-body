@@ -18,7 +18,8 @@ use uuid::Uuid;
 
 use crate::benchmark::provenance::sha256_hex;
 use crate::body::employee_identity::{
-    list_employees, require_employee, DigitalEmployeeProfile, EmployeeLifecycle,
+    list_employees, require_employee, transition_employee_lifecycle, DigitalEmployeeProfile,
+    EmployeeLifecycle,
 };
 use crate::body::employee_monthly::{build_monthly_retro, BrainAttributionSplit};
 use crate::body::employee_okr_kpi::{compute_employee_kpi, default_time_window};
@@ -142,6 +143,7 @@ pub struct HrFunnelReport {
     pub items: Vec<HrPipelineItem>,
     pub total_employees: usize,
     pub review_coverage_pct: f64,
+    pub review_coverage_applicable: bool,
     pub active_pip_count: usize,
     pub pip_ready_count: usize,
     pub calibration_alert_count: usize,
@@ -331,6 +333,20 @@ pub fn create_pip_plan(
 
     let payload = serde_json::to_value(&record).context("序列化 PipPlanRecord 失败")?;
     append_pip_event(storage, &profile.deid, EVENT_PIP_CREATED, &created_at, payload)?;
+    // 若员工处于 Probation 或 Active，自动流转为 PipRestricted；若已是 PipRestricted 则避免重复流转。
+    if matches!(
+        profile.lifecycle,
+        EmployeeLifecycle::Probation | EmployeeLifecycle::Active
+    ) {
+        transition_employee_lifecycle(
+            storage,
+            &profile.deid,
+            EmployeeLifecycle::PipRestricted,
+            Some(&format!("pip_started:{pip_id}")),
+            Some(&owner),
+            Some(&pip_id),
+        )?;
+    }
     emit_hr_pip_telemetry(
         storage,
         &profile.deid,
@@ -339,6 +355,13 @@ pub fn create_pip_plan(
         &format!("pip_id={pip_id} owner={owner} due_days={due_days}"),
     );
     Ok(record)
+}
+
+/// 快速判断数字员工是否存在 `status == "open"` 的活跃 PIP 计划（供 CEO 风险敞口与漏斗双重兜底）。
+pub fn has_open_pip_plan(storage: &Storage, deid: &str) -> bool {
+    replay_pip_plans(storage, deid)
+        .map(|plans| plans.iter().any(|p| p.status == "open"))
+        .unwrap_or(false)
 }
 
 /// 查询数字员工全部 PIP 计划（最新创建在前）
@@ -370,7 +393,11 @@ pub fn get_active_pip_evaluation(
     let current_followup_improved = improved_followup_count(storage, &profile.deid, window);
 
     let current_kpi = kpi.overall_score;
-    let current_redlines = kpi.safety.redline_breaches;
+    let shadow_policy_breaches =
+        summarize_shadow_probation(storage, &profile.deid, &ShadowReadinessPolicy::default())
+            .map(|s| s.policy_breach_count)
+            .unwrap_or(0);
+    let current_redlines = kpi.safety.redline_breaches.saturating_add(shadow_policy_breaches);
     let current_closed_tickets = kpi.delivery.closed_tickets;
 
     let mut blockers = Vec::new();
@@ -547,7 +574,7 @@ pub fn build_hr_funnel_report(storage: &Storage, window: &str) -> Result<HrFunne
         let mut active_pip_id = None;
         let mut pip_ready_to_restore = false;
 
-        let stage_key: &'static str = match emp.lifecycle {
+        let mut stage_key: &'static str = match emp.lifecycle {
             EmployeeLifecycle::Probation => match summarize_shadow_probation(storage, &emp.deid, &shadow_policy) {
                 Ok(summary) if summary.ready_to_graduate => "shadow_ready",
                 Ok(summary) => {
@@ -568,6 +595,9 @@ pub fn build_hr_funnel_report(storage: &Storage, window: &str) -> Result<HrFunne
             active_pip_count += 1;
             active_pip_id = Some(pip_eval.plan.pip_id.clone());
             pip_ready_to_restore = pip_eval.criteria_met;
+            if stage_key != "retired" {
+                stage_key = "pip_restricted";
+            }
             if pip_eval.criteria_met {
                 pip_ready_count += 1;
             } else {
@@ -576,8 +606,8 @@ pub fn build_hr_funnel_report(storage: &Storage, window: &str) -> Result<HrFunne
         }
 
         let review_coverage_ok = match emp.lifecycle {
-            EmployeeLifecycle::Probation | EmployeeLifecycle::Retired => true,
-            EmployeeLifecycle::Active | EmployeeLifecycle::PipRestricted => {
+            EmployeeLifecycle::Probation | EmployeeLifecycle::Retired if active_pip_id.is_none() => true,
+            EmployeeLifecycle::Active | EmployeeLifecycle::PipRestricted | EmployeeLifecycle::Probation | EmployeeLifecycle::Retired => {
                 review_required_count += 1;
                 let has_review = list_performance_reviews(storage, &emp.deid, None, Some("manager"))
                     .map(|list| !list.is_empty())
@@ -639,8 +669,9 @@ pub fn build_hr_funnel_report(storage: &Storage, window: &str) -> Result<HrFunne
         })
         .collect();
 
-    let review_coverage_pct = if review_required_count == 0 {
-        100.0
+    let review_coverage_applicable = review_required_count > 0;
+    let review_coverage_pct = if !review_coverage_applicable {
+        0.0
     } else {
         round2((review_covered_count as f64 / review_required_count as f64) * 100.0)
     };
@@ -653,6 +684,7 @@ pub fn build_hr_funnel_report(storage: &Storage, window: &str) -> Result<HrFunne
         items,
         total_employees: employees.len(),
         review_coverage_pct,
+        review_coverage_applicable,
         active_pip_count,
         pip_ready_count,
         calibration_alert_count,

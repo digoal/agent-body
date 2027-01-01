@@ -93,6 +93,10 @@ pub struct PrivacyCounts {
     pub private_ip_masks: usize,
     pub email_masks: usize,
     pub url_masks: usize,
+    #[serde(default)]
+    pub phone_masks: usize,
+    #[serde(default)]
+    pub ticket_masks: usize,
 }
 
 impl PrivacyCounts {
@@ -102,6 +106,8 @@ impl PrivacyCounts {
         self.private_ip_masks = self.private_ip_masks.saturating_add(other.private_ip_masks);
         self.email_masks = self.email_masks.saturating_add(other.email_masks);
         self.url_masks = self.url_masks.saturating_add(other.url_masks);
+        self.phone_masks = self.phone_masks.saturating_add(other.phone_masks);
+        self.ticket_masks = self.ticket_masks.saturating_add(other.ticket_masks);
     }
 }
 
@@ -112,6 +118,10 @@ pub struct IssuePrivacyAudit {
     pub private_ip_masks: usize,
     pub email_masks: usize,
     pub url_masks: usize,
+    #[serde(default)]
+    pub phone_masks: usize,
+    #[serde(default)]
+    pub ticket_masks: usize,
     pub verified_clean: bool,
 }
 
@@ -123,6 +133,8 @@ impl IssuePrivacyAudit {
             private_ip_masks: c.private_ip_masks,
             email_masks: c.email_masks,
             url_masks: c.url_masks,
+            phone_masks: c.phone_masks,
+            ticket_masks: c.ticket_masks,
             verified_clean,
         }
     }
@@ -261,8 +273,8 @@ pub mod submitter;
 pub use privacy::*;
 pub use signals_v2::{
     collect_fde_gap_category_counts, collect_self_retro_regressed_categories,
-    crate_module_hints_for_component, matches_category_filter, parse_issue_friction_kind,
-    ComponentDenominators, CANONICAL_ISSUE_CATEGORIES,
+    crate_module_hints_for_component, is_expected_security_block, matches_category_filter,
+    parse_issue_friction_kind, ComponentDenominators, CANONICAL_ISSUE_CATEGORIES,
 };
 pub use state_ledger::{
     classify_candidate_report_state, compute_post_upgrade_decay, load_latest_issue_states,
@@ -434,6 +446,7 @@ impl IssueFlywheelEngine {
 
             if matches!(cat, "mcp_call" | "web_api" | "daemon" | "storage" | "config_warn")
                 && matches!(outcome, "failed" | "error")
+                && !is_expected_security_block(comp, outcome, &delta_str)
             {
                 let key = format!("{cat}:{comp}:{outcome}");
                 Self::record_signal(
@@ -523,13 +536,22 @@ impl IssueFlywheelEngine {
             }
         }
 
-        // 扫描 hook_telemetry 实时发射的摩擦事件（同步计算分母基线）
+        // 扫描 hook_telemetry 实时发射的摩擦事件（同步计算分母基线，并叠加 effectiveness_ledger 全局调用数）
         let telemetry_events =
             load_recent_hook_telemetry_events(storage, None, Some(&since_iso), MAX_TELEMETRY_SCAN);
-        let denoms = ComponentDenominators::from_window(&audits, &telemetry_events);
+        let mut denoms = ComponentDenominators::from_window(&audits, &telemetry_events);
+        if let Ok(eff) = storage.provider().query_effectiveness_ledger(window, None, 1) {
+            denoms.with_extra_total_calls(eff.total_events);
+        }
         let total_events_scanned = audits.len() + telemetry_events.len();
         for st in &telemetry_events {
             let ev = &st.event;
+            let comp = if ev.tool_name.is_empty() { ev.action_kind.as_str() } else { ev.tool_name.as_str() };
+            if is_expected_security_block(comp, &ev.action_kind, &ev.detail)
+                || is_expected_security_block(&ev.kind, &ev.outcome, &ev.detail)
+            {
+                continue;
+            }
             let (cat, sev) = match ev.kind.as_str() {
                 "self_fault" => ("self_fault", "P0"),
                 "guard_fp" => ("guard_fp", "P1"),
@@ -539,7 +561,6 @@ impl IssueFlywheelEngine {
                 "issue_friction" => parse_issue_friction_kind(&ev.detail, &ev.action_kind),
                 _ => continue,
             };
-            let comp = if ev.tool_name.is_empty() { ev.action_kind.as_str() } else { ev.tool_name.as_str() };
             Self::record_signal(
                 &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
                 cat, sev, comp, &format!("{}:{}:{}", ev.kind, comp, ev.action_kind),
@@ -572,6 +593,9 @@ impl IssueFlywheelEngine {
         }
         for sc in &evo.feature_scorecards {
             if sc.verdict == FeatureVerdict::Harmful {
+                if is_expected_security_block(&sc.id, "", &sc.rationale) {
+                    continue;
+                }
                 Self::record_signal(
                     &mut buckets, &mut counts, home.as_deref(), &workspaces, version, opts.tier,
                     "feature_harmful_or_dead", "P0", &sc.id, &format!("harmful:{}", sc.id),

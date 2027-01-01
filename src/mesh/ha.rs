@@ -471,10 +471,11 @@ impl HaCoordinator {
                 return Ok(self.status_snapshot());
             }
             let next_rec = self.decide_next_lease(existing, now, ttl);
-            if next_rec.leader_id == self.node_id {
+            let is_leader = next_rec.leader_id == self.node_id && !self.has_endpoint_mismatch(&next_rec);
+            if is_leader {
                 write_lease_file_atomic(path, &next_rec)?;
             }
-            let role = if next_rec.leader_id == self.node_id {
+            let role = if is_leader {
                 ClusterRole::Leader
             } else {
                 ClusterRole::Follower
@@ -494,10 +495,11 @@ impl HaCoordinator {
             return Ok(self.status_snapshot());
         }
         let next_rec = self.decide_next_lease(existing, now, ttl);
-        if next_rec.leader_id == self.node_id {
+        let is_leader = next_rec.leader_id == self.node_id && !self.has_endpoint_mismatch(&next_rec);
+        if is_leader {
             self.write_lease_to_storage(&next_rec)?;
         }
-        let role = if next_rec.leader_id == self.node_id {
+        let role = if is_leader {
             ClusterRole::Leader
         } else {
             ClusterRole::Follower
@@ -512,6 +514,12 @@ impl HaCoordinator {
         }))
     }
 
+    fn has_endpoint_mismatch(&self, rec: &ClusterLeaseRecord) -> bool {
+        !rec.advertise_url.is_empty()
+            && !self.config.advertise_url.is_empty()
+            && rec.advertise_url != self.config.advertise_url
+    }
+
     fn decide_next_lease(
         &self,
         existing: Option<ClusterLeaseRecord>,
@@ -520,6 +528,13 @@ impl HaCoordinator {
     ) -> ClusterLeaseRecord {
         match existing {
             Some(cur) if cur.expires_at_ms > now && cur.leader_id == self.node_id => {
+                if self.has_endpoint_mismatch(&cur) {
+                    eprintln!(
+                        "[HA][WARN] 检测到相同 node_id 但不同 advertise_url 的活跃租约，拒绝双主覆盖 (node_id={}, cur_url={}, self_url={})",
+                        self.node_id, cur.advertise_url, self.config.advertise_url
+                    );
+                    return cur;
+                }
                 // 本节点仍是有效 Leader：原地续租，不递增 fencing_epoch
                 ClusterLeaseRecord {
                     cluster_id: self.config.cluster_id.clone(),
@@ -579,7 +594,8 @@ impl HaCoordinator {
             Some(rec)
                 if rec.leader_id == self.node_id
                     && rec.fencing_epoch == cached.fencing_epoch
-                    && rec.expires_at_ms > now =>
+                    && rec.expires_at_ms > now
+                    && !self.has_endpoint_mismatch(&rec) =>
             {
                 Ok(cached.fencing_epoch)
             }
@@ -884,9 +900,24 @@ impl HaCoordinator {
     }
 }
 
-/// 若配置了 `ha.enabled == true`，从 `MeshConfig` 与默认主机名构建 `HaCoordinator`
-pub fn build_ha_coordinator(
+fn sanitize_endpoint_token(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let without_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    without_scheme
+        .split('/')
+        .next()
+        .unwrap_or(without_scheme)
+        .trim()
+        .to_string()
+}
+
+/// 若配置了 `ha.enabled == true`，从 `MeshConfig`、可选监听端点提示与默认主机名构建 `HaCoordinator`
+pub fn build_ha_coordinator_with_endpoint(
     mesh: &crate::config::MeshConfig,
+    bind_hint: Option<&str>,
     storage: Arc<dyn StorageProvider>,
 ) -> Arc<HaCoordinator> {
     let node_id = mesh
@@ -896,9 +927,32 @@ pub fn build_ha_coordinator(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .unwrap_or_else(|| {
-            sysinfo::System::host_name().unwrap_or_else(|| "unknown-node".to_string())
+            let host = sysinfo::System::host_name().unwrap_or_else(|| "unknown-node".to_string());
+            if mesh.ha.enabled {
+                let ep = Some(sanitize_endpoint_token(mesh.ha.advertise_url.as_str()))
+                    .filter(|s| !s.is_empty() && !s.ends_with(":0"))
+                    .or_else(|| {
+                        bind_hint
+                            .map(sanitize_endpoint_token)
+                            .filter(|s| !s.is_empty() && !s.ends_with(":0"))
+                    });
+                match ep {
+                    Some(endpoint) => format!("{host}@{endpoint}"),
+                    None => format!("{host}-pid{}", std::process::id()),
+                }
+            } else {
+                host
+            }
         });
     Arc::new(HaCoordinator::new(mesh.ha.clone(), node_id, storage))
+}
+
+/// 若配置了 `ha.enabled == true`，从 `MeshConfig` 与默认主机名构建 `HaCoordinator`
+pub fn build_ha_coordinator(
+    mesh: &crate::config::MeshConfig,
+    storage: Arc<dyn StorageProvider>,
+) -> Arc<HaCoordinator> {
+    build_ha_coordinator_with_endpoint(mesh, None, storage)
 }
 
 #[cfg(test)]

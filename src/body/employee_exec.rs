@@ -15,13 +15,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::approval::list_pending_approvals;
 use crate::body::employee_fleet::{compute_fleet_summary, FleetEmployeeRow, FleetQueryOptions};
-use crate::body::employee_identity::{list_employees, EmployeeLifecycle};
+use crate::body::employee_hr_ops::has_open_pip_plan;
+use crate::body::employee_identity::{
+    employee_match_identifiers, list_employees, EmployeeLifecycle,
+};
 use crate::body::employee_lease::evaluate_effective_autonomy;
 use crate::body::employee_okr_kpi::{
-    compute_employee_kpi, default_time_window, evaluate_employee_okr, load_latest_okr_contract,
-    OkrVerdict,
+    compute_employee_kpi, default_time_window, evaluate_employee_okr, in_window,
+    load_latest_okr_contract, OkrVerdict,
 };
 use crate::body::employee_self_retro::{build_fleet_self_retro_summary, parse_window_hours};
+use crate::body::work_receipt::list_work_receipts;
 use crate::hooks::prescription::truncate_utf8_bytes;
 use crate::hooks::telemetry_sink::{
     record_hook_telemetry_with_storage_best_effort, HookTelemetryEvent,
@@ -33,11 +37,18 @@ pub const TELEMETRY_KIND_EXEC_BRIEF: &str = "emp_exec_brief";
 
 const DEFAULT_HUMAN_HOUR_RATE_USD: f64 = 65.0;
 const DEFAULT_EST_HUMAN_MINS_PER_TICKET: f64 = 35.0;
+const DEFAULT_HUMAN_REVIEW_MINS_PER_TICKET: f64 = 5.0;
+const DEFAULT_HUMAN_REVIEW_MINS_PER_HITL: f64 = 5.0;
+const DEFAULT_REWORK_MINS_PER_FAILURE: f64 = 15.0;
 const DEFAULT_USD_PER_1M_TOKENS: f64 = 6.0;
 const CONCENTRATION_WARN_THRESHOLD_PCT: f64 = 70.0;
 const LEASE_EXPIRING_SECS_24H: i64 = 86_400;
 const CONSERVATIVE_TOKENS_PER_TICKET_FALLBACK: u64 = 4_000;
 const MAX_TELEMETRY_DETAIL_BYTES: usize = 240;
+
+pub const EVIDENCE_MODE_MEASURED: &str = "measured";
+pub const EVIDENCE_MODE_ESTIMATED: &str = "estimated";
+pub const EVIDENCE_MODE_INSUFFICIENT: &str = "insufficient_evidence";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecEconomicsAssumptions {
@@ -91,8 +102,14 @@ pub struct ExecBrainEconomicsRow {
     pub brain_ref: String,
     pub employee_count: usize,
     pub closed_tickets: usize,
+    pub verified_tickets_count: usize,
+    pub evidence_mode: String,
     pub est_tokens_used: u64,
+    pub measured_tokens_used: u64,
+    pub estimated_tokens_used: u64,
     pub est_token_cost_usd: f64,
+    pub est_human_review_cost_usd: f64,
+    pub est_rework_penalty_usd: f64,
     pub est_value_saved_usd: f64,
     pub net_roi_usd: f64,
     pub cost_per_ticket_usd: f64,
@@ -121,9 +138,15 @@ pub struct ExecSummaryReport {
     pub total_employees: usize,
     pub active_employees: usize,
     pub total_closed_tickets: usize,
+    pub verified_tickets_count: usize,
+    pub evidence_mode: String,
+    pub measured_tokens_used: u64,
+    pub estimated_tokens_used: u64,
     pub est_human_hours_saved: f64,
     pub est_value_saved_usd: f64,
     pub est_token_cost_usd: f64,
+    pub est_human_review_cost_usd: f64,
+    pub est_rework_penalty_usd: f64,
     pub net_roi_usd: f64,
     pub roi_multiple: f64,
     pub cost_per_ticket_usd: f64,
@@ -166,14 +189,41 @@ fn is_high_autonomy_tier(tier: &str) -> bool {
 
 /// 估算单个大脑的 token 消耗代理值（确定性、零 LLM 调用）：
 /// - 若存在实测 `est_tokens_saved > 0`，按保守系数 `2x` 推算总消耗；
-/// - 否则若有闭环工单，按每单 `4,000` tokens 保守估算；
+/// - 否则若有**已验证**闭环工单，按每单 `4,000` tokens 保守估算；
 /// - 均为空时返回 `0`。
-fn estimate_brain_tokens_used(est_tokens_saved: u64, closed_tickets: usize) -> u64 {
+#[cfg(test)]
+fn estimate_brain_tokens_used(est_tokens_saved: u64, verified_tickets: usize) -> u64 {
     if est_tokens_saved > 0 {
         est_tokens_saved.saturating_mul(2)
     } else {
-        (closed_tickets as u64).saturating_mul(CONSERVATIVE_TOKENS_PER_TICKET_FALLBACK)
+        (verified_tickets as u64).saturating_mul(CONSERVATIVE_TOKENS_PER_TICKET_FALLBACK)
     }
+}
+
+fn classify_evidence_mode(verified_tickets: usize, measured_tokens: u64) -> &'static str {
+    if verified_tickets == 0 {
+        EVIDENCE_MODE_INSUFFICIENT
+    } else if measured_tokens > 0 {
+        EVIDENCE_MODE_MEASURED
+    } else {
+        EVIDENCE_MODE_ESTIMATED
+    }
+}
+
+fn receipt_has_substantive_evidence(r: &crate::body::work_receipt::WorkOrderReceipt) -> bool {
+    r.tool_calls_summary.total > 0
+        || !r.modified_files_hashes.is_empty()
+        || !r.approvals_used.is_empty()
+        || !r.failure_classes.is_empty()
+}
+
+#[derive(Default)]
+struct BrainEvidenceAcc {
+    verified_tickets: usize,
+    measured_tokens: u64,
+    estimated_tokens: u64,
+    hitl_approvals: usize,
+    rework_incidents: usize,
 }
 
 struct GoalAcc {
@@ -234,32 +284,132 @@ pub fn build_exec_summary(
     let active_employees = fleet.totals.active_count;
     let total_closed_tickets = fleet.totals.total_closed_tickets;
 
-    // ── 1. 跨大脑经济学对比 ──────────────────────────────────────────────
+    // ── 1. 核验工单真实证据与跨大脑诚实单位经济学 ──────────────────────────
+    let window_receipts: Vec<_> = list_work_receipts(storage, 0)
+        .into_iter()
+        .filter(|r| in_window(&r.generated_at, win_start, win_end))
+        .collect();
+
+    let mut brain_ev_acc: BTreeMap<String, BrainEvidenceAcc> = BTreeMap::new();
+    let mut emp_open_pip: BTreeMap<String, bool> = BTreeMap::new();
+    for emp in &live_employees {
+        let brain_ref = emp
+            .current_brain
+            .as_ref()
+            .map(|b| b.brain_ref.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "unbound".to_string());
+        let fleet_row = row_by_deid.get(&emp.deid).copied();
+        let emp_tokens_saved = fleet_row.map(|r| r.est_tokens_saved).unwrap_or(0);
+        let emp_redlines = fleet_row.map(|r| r.redline_breaches).unwrap_or(0);
+        let ids = employee_match_identifiers(emp);
+
+        let mut emp_rcpt_count = 0usize;
+        let mut emp_verified_rcpts = 0usize;
+        let mut emp_hitl_approvals = 0usize;
+        let mut emp_failed_rcpts = 0usize;
+        for r in &window_receipts {
+            let matched = r
+                .agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| ids.contains(&s.to_ascii_lowercase()))
+                .unwrap_or(false);
+            if !matched {
+                continue;
+            }
+            emp_rcpt_count += 1;
+            if receipt_has_substantive_evidence(r) {
+                emp_verified_rcpts += 1;
+            }
+            emp_hitl_approvals += r.approvals_used.len();
+            if r.tool_calls_summary.failed > 0 {
+                emp_failed_rcpts += 1;
+            }
+        }
+
+        // 0-tool 空工单仅在存在实测 token 证据时视为可核算工单，否则严格计 0。
+        let emp_verified_tickets = if emp_verified_rcpts > 0 {
+            emp_verified_rcpts
+        } else if emp_rcpt_count > 0 && emp_tokens_saved > 0 {
+            emp_rcpt_count
+        } else {
+            0
+        };
+
+        let acc = brain_ev_acc.entry(brain_ref).or_default();
+        acc.verified_tickets += emp_verified_tickets;
+        if emp_tokens_saved > 0 {
+            acc.measured_tokens =
+                acc.measured_tokens.saturating_add(emp_tokens_saved.saturating_mul(2));
+        } else if emp_verified_tickets > 0 {
+            acc.estimated_tokens = acc.estimated_tokens.saturating_add(
+                (emp_verified_tickets as u64).saturating_mul(CONSERVATIVE_TOKENS_PER_TICKET_FALLBACK),
+            );
+        }
+        acc.hitl_approvals += emp_hitl_approvals;
+        acc.rework_incidents += emp_failed_rcpts.saturating_add(emp_redlines);
+
+        emp_open_pip.insert(emp.deid.clone(), has_open_pip_plan(storage, &emp.deid));
+    }
+
+    let review_cost_per_min = assumptions.human_hour_rate_usd / 60.0;
     let mut brain_economics = Vec::with_capacity(fleet.by_brain.len());
-    let mut sum_tokens_used: u64 = 0;
+    let mut sum_verified_tickets: usize = 0;
+    let mut sum_measured_tokens: u64 = 0;
+    let mut sum_estimated_tokens: u64 = 0;
+    let mut sum_human_review_cost_raw: f64 = 0.0;
+    let mut sum_rework_penalty_raw: f64 = 0.0;
 
     for b in &fleet.by_brain {
-        let est_tokens_used =
-            estimate_brain_tokens_used(b.total_est_tokens_saved, b.total_closed_tickets);
-        sum_tokens_used = sum_tokens_used.saturating_add(est_tokens_used);
+        let ev = brain_ev_acc.get(&b.brain_ref);
+        let verified_tickets = ev.map(|a| a.verified_tickets).unwrap_or(0);
+        let measured_tokens = ev.map(|a| a.measured_tokens).unwrap_or(0);
+        let estimated_tokens = ev.map(|a| a.estimated_tokens).unwrap_or(0);
+        let hitl_approvals = ev.map(|a| a.hitl_approvals).unwrap_or(0);
+        let rework_incidents = ev.map(|a| a.rework_incidents).unwrap_or(0);
+        let total_tokens = measured_tokens.saturating_add(estimated_tokens);
+
+        sum_verified_tickets += verified_tickets;
+        sum_measured_tokens = sum_measured_tokens.saturating_add(measured_tokens);
+        sum_estimated_tokens = sum_estimated_tokens.saturating_add(estimated_tokens);
+
         let est_token_cost_usd =
-            (est_tokens_used as f64 / 1_000_000.0) * assumptions.usd_per_1m_tokens;
-        let human_hours =
-            (b.total_closed_tickets as f64) * (assumptions.est_human_mins_per_ticket / 60.0);
-        let est_value_saved_usd = human_hours * assumptions.human_hour_rate_usd;
-        let net_roi_usd = est_value_saved_usd - est_token_cost_usd;
-        let cost_per_ticket_usd = if b.total_closed_tickets == 0 {
-            0.0
+            (total_tokens as f64 / 1_000_000.0) * assumptions.usd_per_1m_tokens;
+        let est_human_review_cost_usd = ((verified_tickets as f64)
+            * DEFAULT_HUMAN_REVIEW_MINS_PER_TICKET
+            + (hitl_approvals as f64) * DEFAULT_HUMAN_REVIEW_MINS_PER_HITL)
+            * review_cost_per_min;
+        let est_rework_penalty_usd =
+            (rework_incidents as f64) * DEFAULT_REWORK_MINS_PER_FAILURE * review_cost_per_min;
+        sum_human_review_cost_raw += est_human_review_cost_usd;
+        sum_rework_penalty_raw += est_rework_penalty_usd;
+
+        let total_cost_usd =
+            est_token_cost_usd + est_human_review_cost_usd + est_rework_penalty_usd;
+        let (est_value_saved_usd, net_roi_usd, cost_per_ticket_usd) = if verified_tickets == 0 {
+            (0.0, -total_cost_usd, 0.0)
         } else {
-            est_token_cost_usd / b.total_closed_tickets as f64
+            let human_hours =
+                (verified_tickets as f64) * (assumptions.est_human_mins_per_ticket / 60.0);
+            let value = human_hours * assumptions.human_hour_rate_usd;
+            (value, value - total_cost_usd, total_cost_usd / verified_tickets as f64)
         };
+        let evidence_mode = classify_evidence_mode(verified_tickets, measured_tokens);
 
         brain_economics.push(ExecBrainEconomicsRow {
             brain_ref: b.brain_ref.clone(),
             employee_count: b.employee_count,
             closed_tickets: b.total_closed_tickets,
-            est_tokens_used,
+            verified_tickets_count: verified_tickets,
+            evidence_mode: evidence_mode.to_string(),
+            est_tokens_used: total_tokens,
+            measured_tokens_used: measured_tokens,
+            estimated_tokens_used: estimated_tokens,
             est_token_cost_usd: round2(est_token_cost_usd),
+            est_human_review_cost_usd: round2(est_human_review_cost_usd),
+            est_rework_penalty_usd: round2(est_rework_penalty_usd),
             est_value_saved_usd: round2(est_value_saved_usd),
             net_roi_usd: round2(net_roi_usd),
             cost_per_ticket_usd: round2(cost_per_ticket_usd),
@@ -274,22 +424,32 @@ pub fn build_exec_summary(
             .then_with(|| a.brain_ref.cmp(&b.brain_ref))
     });
 
-    let est_human_hours_saved_raw =
-        (total_closed_tickets as f64) * (assumptions.est_human_mins_per_ticket / 60.0);
-    let est_value_saved_usd_raw = est_human_hours_saved_raw * assumptions.human_hour_rate_usd;
+    let sum_tokens_used = sum_measured_tokens.saturating_add(sum_estimated_tokens);
     let est_token_cost_usd_raw =
         (sum_tokens_used as f64 / 1_000_000.0) * assumptions.usd_per_1m_tokens;
-    let net_roi_usd_raw = est_value_saved_usd_raw - est_token_cost_usd_raw;
-    let roi_multiple_raw = if est_token_cost_usd_raw <= 0.0 {
-        0.0
-    } else {
-        est_value_saved_usd_raw / est_token_cost_usd_raw
-    };
-    let cost_per_ticket_usd_raw = if total_closed_tickets == 0 {
-        0.0
-    } else {
-        est_token_cost_usd_raw / total_closed_tickets as f64
-    };
+    let total_cost_usd_raw =
+        est_token_cost_usd_raw + sum_human_review_cost_raw + sum_rework_penalty_raw;
+    let evidence_mode = classify_evidence_mode(sum_verified_tickets, sum_measured_tokens);
+    let (est_human_hours_saved_raw, est_value_saved_usd_raw, net_roi_usd_raw, roi_multiple_raw, cost_per_ticket_usd_raw) =
+        if sum_verified_tickets == 0 {
+            (0.0, 0.0, -total_cost_usd_raw, 0.0, 0.0)
+        } else {
+            let hours =
+                (sum_verified_tickets as f64) * (assumptions.est_human_mins_per_ticket / 60.0);
+            let value = hours * assumptions.human_hour_rate_usd;
+            let roi = if total_cost_usd_raw > 0.0 {
+                value / total_cost_usd_raw
+            } else {
+                0.0
+            };
+            (
+                hours,
+                value,
+                value - total_cost_usd_raw,
+                roi,
+                total_cost_usd_raw / sum_verified_tickets as f64,
+            )
+        };
 
     // ── 2. 目标汇聚（按 team_goal_ref）与风险敞口 ─────────────────────────
     let mut goal_acc: BTreeMap<String, GoalAcc> = BTreeMap::new();
@@ -310,7 +470,8 @@ pub fn build_exec_summary(
 
         let fleet_row = row_by_deid.get(&emp.deid).copied();
         let row_vetoed = fleet_row.map(|r| r.veto_flagged).unwrap_or(false);
-        if emp.lifecycle == EmployeeLifecycle::PipRestricted || row_vetoed {
+        let has_open_pip = emp_open_pip.get(&emp.deid).copied().unwrap_or(false);
+        if emp.lifecycle == EmployeeLifecycle::PipRestricted || has_open_pip || row_vetoed {
             vetoed_or_pip_count += 1;
         }
 
@@ -438,9 +599,15 @@ pub fn build_exec_summary(
             risk_exposure.unverified_self_retro_count
         ));
     }
+    if total_closed_tickets > 0 && sum_verified_tickets == 0 {
+        top_recommendations.push(format!(
+            "窗口内 {} 张闭环工单均无工具调用/实测 token/非空回执证据，已按 insufficient_evidence 计 0.0x ROI。",
+            total_closed_tickets
+        ));
+    }
     if let Some(best) = brain_economics
         .iter()
-        .find(|b| b.net_roi_usd > 0.0 || b.closed_tickets > 0)
+        .find(|b| b.net_roi_usd > 0.0 || b.verified_tickets_count > 0)
     {
         top_recommendations.push(format!(
             "当前净 ROI 最优大脑为 {}（净收益 ${:.2}，单均成本 ${:.2}），可优先承接高价值工单。",
@@ -459,9 +626,15 @@ pub fn build_exec_summary(
         total_employees,
         active_employees,
         total_closed_tickets,
+        verified_tickets_count: sum_verified_tickets,
+        evidence_mode: evidence_mode.to_string(),
+        measured_tokens_used: sum_measured_tokens,
+        estimated_tokens_used: sum_estimated_tokens,
         est_human_hours_saved: round2(est_human_hours_saved_raw),
         est_value_saved_usd: round2(est_value_saved_usd_raw),
         est_token_cost_usd: round2(est_token_cost_usd_raw),
+        est_human_review_cost_usd: round2(sum_human_review_cost_raw),
+        est_rework_penalty_usd: round2(sum_rework_penalty_raw),
         net_roi_usd: round2(net_roi_usd_raw),
         roi_multiple: round2(roi_multiple_raw),
         cost_per_ticket_usd: round2(cost_per_ticket_usd_raw),

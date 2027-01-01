@@ -1,10 +1,111 @@
 use std::sync::{Arc, Mutex};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use postgres::{Client, NoTls};
 use crate::storage::models::*;
 use crate::storage::spi::StorageProvider;
 
 pub const PG_SCHEMA_SQL: &str = include_str!("../pg_schema.sql");
+
+fn redact_uri_query_secrets(tail: &str) -> String {
+    let Some(q_pos) = tail.find('?') else {
+        return tail.to_string();
+    };
+    let path = &tail[..q_pos];
+    let after_q = &tail[q_pos + 1..];
+    let (query, frag) = match after_q.find('#') {
+        Some(f_pos) => (&after_q[..f_pos], &after_q[f_pos..]),
+        None => (after_q, ""),
+    };
+    let masked_parts: Vec<String> = query
+        .split('&')
+        .map(|part| {
+            if let Some((k, _v)) = part.split_once('=') {
+                if k.eq_ignore_ascii_case("password") || k.eq_ignore_ascii_case("passfile") {
+                    return format!("{k}=***");
+                }
+            }
+            part.to_string()
+        })
+        .collect();
+    format!("{path}?{}{frag}", masked_parts.join("&"))
+}
+
+fn redact_kv_secrets(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let at_word_start = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        if at_word_start {
+            let rest = &input[i..];
+            let matched_key = ["password=", "passfile="]
+                .iter()
+                .find(|k| rest.len() >= k.len() && rest[..k.len()].eq_ignore_ascii_case(k))
+                .copied();
+            if let Some(key) = matched_key {
+                out.push_str(&rest[..key.len()]);
+                out.push_str("***");
+                i += key.len();
+                if i < bytes.len() && bytes[i] == b'\'' {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'\'' {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    }
+                } else {
+                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+        }
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// 对 PostgreSQL 连接串（URI 与 libpq KV 两种形态）中的口令与 passfile 进行脱敏。
+pub fn redact_postgres_dsn(dsn: &str) -> String {
+    let trimmed = dsn.trim();
+    if let Some(scheme_pos) = trimmed.find("://") {
+        let scheme = &trimmed[..scheme_pos];
+        if scheme.eq_ignore_ascii_case("postgres") || scheme.eq_ignore_ascii_case("postgresql") {
+            let after_scheme = &trimmed[scheme_pos + 3..];
+            let auth_end = after_scheme
+                .find(['/', '?', '#'])
+                .unwrap_or(after_scheme.len());
+            let authority = &after_scheme[..auth_end];
+            let tail = &after_scheme[auth_end..];
+            let masked_authority = if let Some(at_pos) = authority.rfind('@') {
+                let userinfo = &authority[..at_pos];
+                let hostpart = &authority[at_pos..];
+                if let Some(colon_pos) = userinfo.find(':') {
+                    format!("{}:***{hostpart}", &userinfo[..colon_pos])
+                } else {
+                    authority.to_string()
+                }
+            } else {
+                authority.to_string()
+            };
+            let masked_tail = redact_uri_query_secrets(tail);
+            return format!("{scheme}://{masked_authority}{masked_tail}");
+        }
+    }
+    redact_kv_secrets(trimmed)
+}
 
 #[derive(Clone)]
 pub struct PgStorageProvider {
@@ -14,13 +115,22 @@ pub struct PgStorageProvider {
 impl PgStorageProvider {
     /// 连接到 PostgreSQL 数据库并自动执行 Schema 初始化
     pub fn connect(url: &str) -> Result<Self> {
-        let url_owned = url.to_string();
-        let client = std::thread::spawn(move || {
-            Client::connect(&url_owned, NoTls)
-        })
-        .join()
-        .map_err(|_| anyhow::anyhow!("连接 PostgreSQL 线程异常退出"))?
-        .with_context(|| format!("连接 PostgreSQL 数据库失败: {}", url))?;
+        let redacted_url = redact_postgres_dsn(url);
+        let mut pg_cfg: postgres::Config = url
+            .parse()
+            .map_err(|_| anyhow::anyhow!("解析 PostgreSQL 连接串失败: {redacted_url}"))?;
+        if pg_cfg.get_connect_timeout().is_none() {
+            pg_cfg.connect_timeout(std::time::Duration::from_secs(5));
+        }
+        let client = std::thread::spawn(move || pg_cfg.connect(NoTls))
+            .join()
+            .map_err(|_| anyhow::anyhow!("连接 PostgreSQL 线程异常退出 ({redacted_url})"))?
+            .map_err(|e| {
+                let safe_err = crate::scanner::redactor::SecretRedactor::redact_single_line(
+                    &redact_postgres_dsn(&e.to_string()),
+                );
+                anyhow::anyhow!("连接 PostgreSQL 数据库失败 ({redacted_url}): {safe_err}")
+            })?;
 
         let provider = Self {
             client: Arc::new(Mutex::new(client)),

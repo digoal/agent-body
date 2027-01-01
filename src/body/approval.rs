@@ -174,6 +174,79 @@ fn emit_approval_telemetry(
     }
 }
 
+/// 校验人类审批人/签发人身份（职责分离 SoD 与反 Agent 冒充 Fail-Closed）。
+///
+/// 拒绝：空值、常见 Agent/自动化身份（精确与前缀/后缀匹配）、以及与 `requester` 或 `bound_agent` 相同的自审。
+pub fn validate_human_approver_identity(
+    actor: &str,
+    requester: Option<&str>,
+    bound_agent: Option<&str>,
+) -> Result<()> {
+    let trimmed = actor.trim();
+    if trimmed.is_empty() {
+        bail!("职责分离(SoD)阻断: 审批人/签发人身份不能为空");
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    if let Some(req_by) = requester.map(str::trim).filter(|s| !s.is_empty()) {
+        if lower == req_by.to_ascii_lowercase() {
+            bail!(
+                "职责分离(SoD)阻断: 申请人 '{}' 不可审批自身提交的请求",
+                trimmed
+            );
+        }
+    }
+    if let Some(agent_id) = bound_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        if lower == agent_id.to_ascii_lowercase() {
+            bail!(
+                "职责分离(SoD)阻断: 绑定代理 '{}' 不可自签发审批令牌",
+                trimmed
+            );
+        }
+    }
+
+    const FORBIDDEN_EXACT: &[&str] = &[
+        "agent",
+        "cli-agent",
+        "mcp-agent",
+        "subagent",
+        "claude",
+        "claude-code",
+        "gemini",
+        "codex",
+        "cursor",
+        "antigravity",
+        "agy",
+        "bot",
+        "daemon",
+        "hook",
+        "system",
+        "anonymous",
+        "unknown",
+    ];
+    const FORBIDDEN_PREFIXES: &[&str] = &[
+        "agent-",
+        "subagent-",
+        "bot-",
+        "mcp-",
+        "claude-",
+        "gemini-",
+        "codex-",
+    ];
+    const FORBIDDEN_SUFFIXES: &[&str] = &["-agent", "-subagent", "-bot"];
+
+    let is_machine = FORBIDDEN_EXACT.contains(&lower.as_str())
+        || FORBIDDEN_PREFIXES.iter().any(|p| lower.starts_with(p))
+        || FORBIDDEN_SUFFIXES.iter().any(|s| lower.ends_with(s));
+    if is_machine {
+        bail!(
+            "职责分离(SoD)阻断: 禁止以 Agent/自动化身份 '{}' 签发或放行审批",
+            trimmed
+        );
+    }
+    Ok(())
+}
+
 fn issue_with_exact_ttl_bound(
     provider: &dyn EventLogStore,
     action: &str,
@@ -191,6 +264,7 @@ fn issue_with_exact_ttl_bound(
     if issuer.is_empty() {
         bail!("approval issued_by 不能为空");
     }
+    validate_human_approver_identity(issuer, None, bind.bound_agent.as_deref())?;
     let payload_sha256 = normalize_sha256_opt(bind.payload_sha256.as_deref(), true)?;
     let ticket_ref = normalize_opt_str(bind.ticket_ref.as_deref());
     let risk_summary = normalize_opt_str(bind.risk_summary.as_deref());
@@ -807,21 +881,17 @@ pub fn decide_approval_at(
         );
     }
 
-    if decision == ApprovalRequestStatus::Approved
-        && actor.eq_ignore_ascii_case(req.requested_by.trim())
-    {
-        emit_hitl_telemetry(
-            provider,
-            &req.action,
-            "hitl_resolve",
-            "rejected_sod",
-            &format!("req={request_id} self_approve={actor}"),
-        );
-        bail!(
-            "职责分离(SoD)阻断: 申请人 '{}' 不可审批自身提交的请求 {}",
-            actor,
-            req.request_id
-        );
+    if decision == ApprovalRequestStatus::Approved {
+        if let Err(err) = validate_human_approver_identity(actor, Some(&req.requested_by), None) {
+            emit_hitl_telemetry(
+                provider,
+                &req.action,
+                "hitl_resolve",
+                "rejected_sod",
+                &format!("req={request_id} blocked_actor={actor}"),
+            );
+            return Err(anyhow::anyhow!("{}（请求 {}）", err, req.request_id));
+        }
     }
 
     req.status = decision;

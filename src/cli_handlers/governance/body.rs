@@ -428,12 +428,15 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             risk_summary,
             json,
         } => {
-            if std::env::var("AGENT_BODY_SESSION_ID")
+            let env_session = std::env::var("AGENT_BODY_SESSION_ID")
                 .map(|v| !v.trim().is_empty())
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            let env_agent_caller = std::env::var("AGENT_BODY_CALLER_KIND")
+                .map(|v| v.trim().eq_ignore_ascii_case("agent"))
+                .unwrap_or(false);
+            if env_session || env_agent_caller {
                 anyhow::bail!(
-                    "安全红线拦截：检测到活跃 Agent 会话环境变量 (AGENT_BODY_SESSION_ID)，禁止在 Agent 进程内自签发带外 L2 审批令牌；请在人工终端执行 `agent-body body approve`"
+                    "安全红线拦截：检测到活跃 Agent 会话环境变量 (AGENT_BODY_SESSION_ID / AGENT_BODY_CALLER_KIND=agent)，禁止在 Agent 进程内自签发带外 L2 审批令牌；请在人工终端执行 `agent-body body approve`"
                 );
             }
             let env_user = std::env::var("USER")

@@ -54,10 +54,18 @@ pub fn path_matches_ignore_pattern(path: &Path, pattern: &str) -> bool {
     let lower_path = norm_path.to_lowercase();
     let lower_pat = raw.replace('\\', "/").to_lowercase();
 
-    // 文件扩展通配: *.log / *.tmp / *.bak
+    // 文件扩展/目录后缀通配: *.log / *.tmp / *_wheel_extract / *.whl.extract
     if let Some(ext_suffix) = lower_pat.strip_prefix('*') {
         if !ext_suffix.is_empty() && !ext_suffix.contains('/') {
-            return lower_path.ends_with(ext_suffix);
+            if lower_path.ends_with(ext_suffix) {
+                return true;
+            }
+            return path.components().any(|comp| {
+                comp.as_os_str()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .ends_with(ext_suffix)
+            });
         }
     }
 
@@ -124,6 +132,9 @@ impl ImportanceScorer for RuleBasedImportanceScorer {
             || path_str.contains("/pg_multixact/")
             || path_str.contains("/pg_subtrans/")
             || path_str.contains("/pg_stat/")
+            || path_str.contains("/.pytest_cache/")
+            || path_str.contains("_wheel_extract/")
+            || path_str.contains(".whl.extract/")
             || is_pgdata_rel_file(&path_str, &file_name, &ext);
 
         if hard_noise_ext || hard_noise_name || hard_noise_dir {

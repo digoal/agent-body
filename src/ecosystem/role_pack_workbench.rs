@@ -174,28 +174,54 @@ pub fn diff_role_packs(base_dir: &Path, target_dir: &Path) -> Result<RolePackDif
     let target = RolePackBundle::load_from_dir(target_dir)
         .with_context(|| format!("加载目标岗位包失败: {}", target_dir.display()))?;
 
-    let base_corpus: BTreeMap<String, String> = base
-        .corpus
-        .sources
-        .iter()
-        .map(|s| {
-            (
+    let read_corpus_map_and_bodies = |bundle: &RolePackBundle| {
+        let mut map = BTreeMap::<String, String>::new();
+        let mut bodies = BTreeMap::<String, String>::new();
+        let mut registered_rel = BTreeSet::<String>::new();
+        for s in &bundle.corpus.sources {
+            let rel = s.path.trim().replace('\\', "/");
+            registered_rel.insert(rel.clone());
+            let disk_path = bundle.pack_dir.join(&s.path);
+            let body_hash = match fs::read_to_string(&disk_path) {
+                Ok(raw) => {
+                    let norm = normalize_lf(&raw);
+                    let h = sha256_hex(norm.as_bytes());
+                    bodies.insert(s.id.clone(), norm);
+                    h
+                }
+                Err(_) => "missing".to_string(),
+            };
+            map.insert(
                 s.id.clone(),
-                serde_json::to_string(s).unwrap_or_default(),
-            )
-        })
-        .collect();
-    let target_corpus: BTreeMap<String, String> = target
-        .corpus
-        .sources
-        .iter()
-        .map(|s| {
-            (
-                s.id.clone(),
-                serde_json::to_string(s).unwrap_or_default(),
-            )
-        })
-        .collect();
+                format!(
+                    "{}|body_sha256={body_hash}",
+                    serde_json::to_string(s).unwrap_or_default()
+                ),
+            );
+        }
+        let sops_dir = bundle.pack_dir.join("sops");
+        if let Ok(entries) = fs::read_dir(&sops_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
+                    if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+                        let rel = format!("sops/{fname}");
+                        if !registered_rel.contains(&rel) {
+                            if let Ok(raw) = fs::read_to_string(&p) {
+                                let norm = normalize_lf(&raw);
+                                let h = sha256_hex(norm.as_bytes());
+                                bodies.insert(rel.clone(), norm);
+                                map.insert(rel, format!("unregistered_sop|body_sha256={h}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (map, bodies)
+    };
+    let (base_corpus, base_bodies) = read_corpus_map_and_bodies(&base);
+    let (target_corpus, target_bodies) = read_corpus_map_and_bodies(&target);
     let (corpus_added, corpus_removed, corpus_modified) = diff_maps(&base_corpus, &target_corpus);
 
     let base_conn = connector_map(&base.connectors);
@@ -300,10 +326,33 @@ pub fn diff_role_packs(base_dir: &Path, target_dir: &Path) -> Result<RolePackDif
         }
     }
 
+    // 退化检测 5：新增或变更的 SOP/语料正文引入未解析占位符 `{{PLACEHOLDER}}`
+    for id in corpus_added.iter().chain(corpus_modified.iter()) {
+        let Some(target_body) = target_bodies.get(id) else {
+            continue;
+        };
+        let base_ph: BTreeSet<String> = base_bodies
+            .get(id)
+            .map(|b| scan_placeholders(b).into_iter().collect())
+            .unwrap_or_default();
+        for ph in scan_placeholders(target_body) {
+            if !base_ph.contains(&ph) {
+                breaking_risks.push(format!(
+                    "语料/SOP {id} 引入未解析占位符: {{{{{ph}}}}}"
+                ));
+            }
+        }
+    }
+
+    let changed = base.pack_sha256 != target.pack_sha256
+        || !corpus_added.is_empty()
+        || !corpus_removed.is_empty()
+        || !corpus_modified.is_empty();
+
     Ok(RolePackDiffReport {
         base_dir: base.pack_dir.display().to_string(),
         target_dir: target.pack_dir.display().to_string(),
-        changed: base.pack_sha256 != target.pack_sha256,
+        changed,
         base_sha256: base.pack_sha256,
         target_sha256: target.pack_sha256,
         corpus_added,

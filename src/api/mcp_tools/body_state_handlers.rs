@@ -784,15 +784,23 @@ impl McpToolRegistry {
                 pretty_json(&contract)
             }
             "approval_request" => {
-                let Some(target_action) = arg_str_any_trimmed(args, &["target", "name"]) else {
-                    bail!("action=approval_request 必须提供 target (待审批动作名)");
+                let explicit_action = arg_str_any_trimmed(
+                    args,
+                    &["check_action", "request_action", "approval_action", "name"],
+                );
+                let (target_action, target_ref) = if let Some(act) = explicit_action {
+                    (act, arg_str_any_trimmed(args, &["target", "ticket_ref"]))
+                } else if let Some(legacy_act) = arg_str_trimmed(args, "target") {
+                    (legacy_act, arg_str_trimmed(args, "ticket_ref"))
+                } else {
+                    bail!("action=approval_request 必须提供 check_action (或兼容字段 target) 作为待审批动作名");
                 };
                 let requested_by = arg_str_any_trimmed(args, &["requested_by", "agent_id"]).unwrap_or("mcp-agent");
                 let req = crate::body::approval::request_approval(
                     self.storage.provider().as_ref(),
                     &crate::body::approval::ApprovalQueueInput {
                         action: target_action.to_string(),
-                        target: arg_str_trimmed(args, "ticket_ref").map(str::to_string),
+                        target: target_ref.map(str::to_string),
                         requested_by: requested_by.to_string(),
                         reason: arg_str_trimmed(args, "reason").unwrap_or("").to_string(),
                         payload_sha256: arg_str_trimmed(args, "payload_sha256").map(str::to_string),
@@ -842,11 +850,10 @@ impl McpToolRegistry {
                 let Some(saga_id) = arg_str_any_trimmed(args, &["saga_id", "target"]) else {
                     bail!("action=saga_compensate 必须提供 saga_id");
                 };
-                let res = crate::ecosystem::saga_lifecycle::execute_saga_compensation(
+                let res = crate::ecosystem::saga_lifecycle::execute_registered_saga_compensation(
                     &self.storage,
                     saga_id,
                     "mcp",
-                    |_step| Ok(()),
                 )?;
                 pretty_json(&res)
             }

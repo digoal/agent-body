@@ -790,6 +790,146 @@ pub(crate) fn meets_adaptive_distill_roi(
         && raw_lines.saturating_sub(out_lines) >= 8
 }
 
+/// 判断日志行是否包含高危故障锚点（供 `auto`/`generic` 在 `exit_code == 0` 时也触发保真蒸馏）
+pub(crate) fn has_critical_log_anchor(lines: &[&str]) -> bool {
+    const MARKERS: [&str; 8] = [
+        "[FATAL]",
+        "FATAL:",
+        "PANIC",
+        "panicked at",
+        "Segmentation fault",
+        "CRITICAL",
+        "ERROR:",
+        "Out of memory",
+    ];
+    lines
+        .iter()
+        .any(|line| MARKERS.iter().any(|m| line.contains(m)))
+}
+
+fn utf8_prefix_at_line(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    if let Some(nl) = text[..end].rfind('\n') {
+        if nl > end / 2 {
+            return &text[..nl];
+        }
+    }
+    &text[..end]
+}
+
+fn utf8_suffix_at_line(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut start = text.len().saturating_sub(max_bytes);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 && text.as_bytes().get(start - 1) != Some(&b'\n') {
+        if let Some(rel_nl) = text[start..].find('\n') {
+            let candidate = start + rel_nl + 1;
+            if candidate < text.len() {
+                start = candidate;
+            }
+        }
+    }
+    &text[start..]
+}
+
+/// 保锚点 UTF-8 字节截断：确保 `[FATAL]` / `PANIC` / `ERROR:` 等关键故障行不会在首尾字节裁剪时被静默丢弃
+pub(crate) fn cap_bytes_preserving_anchors(
+    distilled: &str,
+    max_bytes: usize,
+    is_anchor: fn(&str) -> bool,
+) -> String {
+    if distilled.len() <= max_bytes {
+        return distilled.to_string();
+    }
+    let tail_sep = "\n... [省略] ...\n";
+    let anchor_sep = "\n... [保留高危故障锚点] ...\n";
+
+    // 先收集去重后的候选锚点（预算上限为 max_bytes * 2 / 5）
+    let anchor_budget = max_bytes.saturating_mul(2) / 5;
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut anchors: Vec<&str> = Vec::new();
+    let mut used_anchor_bytes = 0usize;
+    for line in distilled.lines() {
+        let t = line.trim();
+        if t.is_empty() || !is_anchor(line) || !seen.insert(line) {
+            continue;
+        }
+        let add_len = if anchors.is_empty() {
+            line.len()
+        } else {
+            line.len() + 1
+        };
+        if used_anchor_bytes + add_len > anchor_budget {
+            if anchors.is_empty() && line.len() <= anchor_budget {
+                anchors.push(line);
+                used_anchor_bytes = line.len();
+            }
+            continue;
+        }
+        anchors.push(line);
+        used_anchor_bytes += add_len;
+    }
+
+    // 若无锚点或预算连分隔符都不足，退回普通首尾截断
+    if max_bytes <= tail_sep.len() + 32 {
+        return utf8_prefix_at_line(distilled, max_bytes).to_string();
+    }
+    let avail_no_anchor = max_bytes - tail_sep.len();
+    let h0_budget = (avail_no_anchor * 55) / 100;
+    let t0_budget = avail_no_anchor.saturating_sub(h0_budget);
+    let h0 = utf8_prefix_at_line(distilled, h0_budget);
+    let t0 = utf8_suffix_at_line(distilled, t0_budget);
+    let missing: Vec<&str> = anchors
+        .iter()
+        .copied()
+        .filter(|a| !h0.lines().any(|l| l == *a) && !t0.lines().any(|l| l == *a))
+        .collect();
+    if missing.is_empty() {
+        let combined = format!("{h0}{tail_sep}{t0}");
+        return if combined.len() <= max_bytes {
+            combined
+        } else {
+            utf8_prefix_at_line(&combined, max_bytes).to_string()
+        };
+    }
+
+    let overhead = anchor_sep.len() + tail_sep.len();
+    if max_bytes <= overhead + 16 {
+        return utf8_prefix_at_line(distilled, max_bytes).to_string();
+    }
+    let anchors_block = missing.join("\n");
+    let capped_anchors = if anchors_block.len() > anchor_budget {
+        utf8_prefix_at_line(&anchors_block, anchor_budget)
+    } else {
+        anchors_block.as_str()
+    };
+    let rem = max_bytes.saturating_sub(capped_anchors.len() + overhead);
+    let head_budget = (rem * 55) / 100;
+    let tail_budget = rem.saturating_sub(head_budget);
+    let head = utf8_prefix_at_line(distilled, head_budget);
+    let tail = utf8_suffix_at_line(distilled, tail_budget);
+    let combined = format!("{head}{anchor_sep}{capped_anchors}{tail_sep}{tail}");
+    if combined.len() <= max_bytes {
+        combined
+    } else {
+        utf8_prefix_at_line(&combined, max_bytes).to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

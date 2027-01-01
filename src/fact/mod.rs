@@ -45,6 +45,40 @@ use anyhow::Result;
 pub struct FactFacade;
 
 impl FactFacade {
+    /// 获取带 5s TTL 内存缓存的 `CapabilityEngine`（按 `PATH` 分桶，避免热路径反复派生 `--version` 子进程）
+    fn cached_capability_query(query: &str) -> String {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+
+        const CAP_CACHE_TTL: Duration = Duration::from_secs(5);
+        static CACHE: OnceLock<Mutex<Option<(Instant, String, CapabilityEngine)>>> =
+            OnceLock::new();
+
+        let path_key = std::env::var("PATH").unwrap_or_default();
+        let lock = CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = lock.lock() {
+            let needs_refresh = match guard.as_ref() {
+                Some((ts, cached_path, _)) => {
+                    ts.elapsed() >= CAP_CACHE_TTL || cached_path != &path_key
+                }
+                None => true,
+            };
+            if needs_refresh {
+                let mut engine = CapabilityEngine::new();
+                engine.scan_host();
+                *guard = Some((Instant::now(), path_key, engine));
+            }
+            if let Some((_, _, engine)) = guard.as_ref() {
+                let res = engine.query(query);
+                return engine.format_for_agent(&res);
+            }
+        }
+        let mut engine = CapabilityEngine::new();
+        engine.scan_host();
+        let res = engine.query(query);
+        engine.format_for_agent(&res)
+    }
+
     /// 统一入口：根据类型与自然语言/关键词查询宿主机物理事实
     pub fn query_facts(fact_type: &str, query: &str) -> Result<String> {
         let trimmed_query = query.trim();
@@ -58,12 +92,7 @@ impl FactFacade {
         };
 
         match resolved_type.as_str() {
-            "capability" | "tool" => {
-                let mut engine = CapabilityEngine::new();
-                engine.scan_host();
-                let res = engine.query(trimmed_query);
-                Ok(engine.format_for_agent(&res))
-            }
+            "capability" | "tool" => Ok(Self::cached_capability_query(trimmed_query)),
             "port" => {
                 // 如果是纯数字，按端口诊断
                 if let Ok(port) = trimmed_query.parse::<u16>() {
@@ -223,13 +252,7 @@ impl FactFacade {
 
                 Ok(out)
             }
-            _ => {
-                // 默认兜底尝试能力匹配
-                let mut engine = CapabilityEngine::new();
-                engine.scan_host();
-                let res = engine.query(trimmed_query);
-                Ok(engine.format_for_agent(&res))
-            }
+            _ => Ok(Self::cached_capability_query(trimmed_query)),
         }
     }
 

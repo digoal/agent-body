@@ -5,12 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agent Body 2.0 — 宿主环境全景指挥舱</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%231F5D6E'/%3E%3Ctext x='16' y='21' font-size='16' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
-  <script>
-    try {
-      var savedTheme = localStorage.getItem("agent_body_ui_theme") || "light";
-      document.documentElement.setAttribute("data-theme", savedTheme === "dark" ? "dark" : "light");
-    } catch (e) {}
-  </script>
+  <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -184,6 +179,10 @@
           </div>
           <div class="topology-stage" id="topology-stage">
             <canvas id="topology-canvas"></canvas>
+            <div id="topo-empty-hint" class="topo-empty-hint hidden">
+              <strong>当前图谱暂无节点</strong>
+              <p>首次使用请先在终端执行 <code>agent-body asset scan</code> 建立宿主机资产与依赖拓扑，完成后刷新页面。</p>
+            </div>
             <div id="topo-focus-banner" class="topo-focus-banner hidden">
               <span id="topo-focus-label">🎯 当前中心: -</span>
               <button id="btn-topo-clear-focus" class="btn btn-ghost btn-xs">✕ 取消聚焦</button>
@@ -569,7 +568,7 @@
                     <input id="hooks-ta-session" class="input flex-1" type="text" placeholder="session_id (选填，留空查最新)" />
                     <input id="hooks-ta-latest" class="input input-sm" type="number" value="1" min="1" max="20" style="width:68px;" title="latest" />
                     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-ta-compact" type="checkbox" /> compact_only</label>
-                    <button id="btn-hooks-token-audit" class="btn btn-primary btn-xs" onclick="runHooksTokenAudit()">🔍 运行 Token Audit</button>
+                    <button id="btn-hooks-token-audit" class="btn btn-primary btn-xs">🔍 运行 Token Audit</button>
                   </div>
                   <div id="hooks-token-audit-box" class="mt-8"><div class="empty">点击按钮分析最近会话的 Tool Output Token 归因</div></div>
                 </div>
@@ -597,7 +596,7 @@
                     <input id="hooks-rb-session" class="input flex-1" type="text" placeholder="session_id (选填，留空回放最近)" />
                     <input id="hooks-rb-latest" class="input input-sm" type="number" value="3" min="1" max="20" style="width:68px;" title="latest" />
                     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-rb-compact" type="checkbox" /> compact_only</label>
-                    <button id="btn-hooks-replay-bench" class="btn btn-primary btn-xs" onclick="runHooksReplayBench()">▶ 运行 Replay Bench</button>
+                    <button id="btn-hooks-replay-bench" class="btn btn-primary btn-xs">▶ 运行 Replay Bench</button>
                   </div>
                   <div id="hooks-replay-bench-box" class="mt-8"><div class="empty">点击按钮对比开启/关闭 Token Guard 的离线回放收益（含跨会话摘要复用净省 ROI）</div></div>
                 </div>
@@ -625,8 +624,8 @@
                     <option value="ttl_expired">TTL 已过期 (ttl_expired)</option>
                   </select>
                   <input id="hooks-csd-workspace" class="input flex-1" type="text" placeholder="工作区/路径过滤关键词 (选填)" />
-                  <button id="btn-hooks-cross-digests" class="btn btn-primary btn-xs" onclick="loadCrossSessionDigests()">🔄 刷新摘要缓存统计</button>
-                  <button id="btn-hooks-prune-stale" class="btn btn-ghost btn-xs hidden" onclick="pruneStaleCrossSessionDigests()" title="仅在已配置右上角 Web Bearer Token 时开放，二次点击确认后仅淘汰已失效摘要">🧹 清理已失效条目</button>
+                  <button id="btn-hooks-cross-digests" class="btn btn-primary btn-xs">🔄 刷新摘要缓存统计</button>
+                  <button id="btn-hooks-prune-stale" class="btn btn-ghost btn-xs hidden" title="仅在已配置右上角 Web Bearer Token 时开放，二次点击确认后仅淘汰已失效摘要">🧹 清理已失效条目</button>
                 </div>
                 <div id="hooks-cross-digests-box" class="mt-8"><div class="empty">切换至此子页签自动加载，或点击按钮实时只读巡检共享摘要缓存水位、跨端复用与物理新鲜度</div></div>
               </div>
@@ -645,7 +644,7 @@
                     <option value="codex">codex</option>
                   </select>
                   <input id="hooks-sl-latest" class="input input-sm" type="number" value="12" min="1" max="30" style="width:68px;" title="latest" />
-                  <button id="btn-hooks-sovereign-ledger" class="btn btn-primary btn-xs" onclick="runSovereignLedger()">⚖️ 运行主权护城河账本</button>
+                  <button id="btn-hooks-sovereign-ledger" class="btn btn-primary btn-xs">⚖️ 运行主权护城河账本</button>
                 </div>
                 <div id="hooks-sovereign-ledger-box" class="mt-8"><div class="empty">点击按钮跨 Antigravity / Claude Code / Codex 同口径聚合象限 B（反商业利益）与象限 C（物理硬限）实测账本</div></div>
               </div>
@@ -737,7 +736,7 @@
                   <option value="all">全部历史</option>
                 </select>
                 <button id="btn-bench-refresh" class="btn btn-ghost btn-xs">🔄 刷新账本</button>
-                <button id="btn-bench-reset" class="btn btn-sm btn-warn btn-xs" onclick="resetBenchmarkLedger()">🗑️ 重置账本</button>
+                <button id="btn-bench-reset" class="btn btn-sm btn-warn btn-xs">🗑️ 重置账本</button>
               </div>
               <div class="toolbar-right">
                 <span id="bench-sha-badge" class="badge">SHA-256: 待运行</span>
@@ -857,8 +856,8 @@
                 <div class="item-top">
                   <strong>🔐 审计链 SHA-256 验签</strong>
                   <div class="toolbar-left" style="gap:6px;">
-                    <button class="btn btn-primary btn-xs" onclick="loadAuditChainVerify(false)">🔐 立即验签</button>
-                    <button class="btn btn-ghost btn-xs" onclick="loadAuditChainVerify(true)">⚖️ 验签+投影对账</button>
+                    <button id="btn-audit-chain-verify" class="btn btn-primary btn-xs">🔐 立即验签</button>
+                    <button id="btn-audit-chain-proj" class="btn btn-ghost btn-xs">⚖️ 验签+投影对账</button>
                   </div>
                 </div>
                 <div id="audit-chain-box" class="mt-8"><div class="empty">点击按钮校验审计事件哈希链完整性</div></div>
@@ -869,7 +868,7 @@
                   <div class="toolbar-left">
                     <input id="agent-trace-id" class="input" type="text" placeholder="agent_id (选填)" style="width:160px;" />
                     <input id="agent-trace-limit" class="input" type="number" value="50" min="5" max="200" style="width:70px;" />
-                    <button class="btn btn-primary btn-xs" onclick="loadAgentTrace()">🔍 查询</button>
+                    <button id="btn-agent-trace-query" class="btn btn-primary btn-xs">🔍 查询</button>
                   </div>
                 </div>
                 <div id="agent-trace-box" class="mt-8"><div class="empty">输入 agent_id 或留空查询最近行为链</div></div>

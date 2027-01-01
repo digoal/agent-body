@@ -4,6 +4,32 @@ use agent_body::config::Config;
 use agent_body::storage::Storage;
 use crate::cli_args::*;
 
+pub fn handle_storage_restore(
+    input: &std::path::Path,
+    target_dir: Option<&std::path::Path>,
+    cfg: &Config,
+    json: bool,
+) -> Result<()> {
+    let dest = target_dir.unwrap_or(&cfg.data_dir);
+    let report = agent_body::storage::restore_cold_snapshot(input, dest)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "♻️ 冷快照恢复完成: {} -> {} ({} B, integrity_ok={}, manifest_verified={}, audit_chain_ok={}, entries={}, config_relocated={})",
+            input.display(),
+            report.db_path.display(),
+            report.db_bytes,
+            report.integrity_ok,
+            report.manifest_verified,
+            report.audit_chain_ok,
+            report.audit_chain_entries,
+            report.config_relocated
+        );
+    }
+    Ok(())
+}
+
 pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -> Result<()> {
     match action {
         StorageCommands::Info => {
@@ -49,20 +75,33 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
             drop(storage);
             let before_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
             let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
+            let (pruned_local_assets, pruned_segments, pruned_siem_outbox) = provider
+                .prune_deleted_local_assets_and_outbox(
+                    agent_body::storage::event_archive::SIEM_OUTBOX_MAX_ROWS,
+                    agent_body::storage::event_archive::SIEM_OUTBOX_RETENTION_DAYS,
+                )?;
             let compact = provider.compact_legacy_storage()?;
             drop(provider);
             let after_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+            let reclaimed_bytes = before_bytes.saturating_sub(after_bytes);
             println!("🗜️ SQLite 存储压缩与 VACUUM 完成:");
             println!(
                 "  - 转换向量记录:   assets={} | memories={} | facts={}",
                 compact.assets_converted, compact.memories_converted, compact.facts_converted
             );
             println!("  - 清理归档记忆向量: {} 条", compact.archived_memories_cleared);
-            println!("  - 清理失效资产记录: {} 条", compact.missing_assets_purged);
             println!(
-                "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB",
+                "  - 清理失效资产记录: {} 条 (已删本地文件 {} 条, 关联/孤立切片 {} 条)",
+                compact.missing_assets_purged,
+                pruned_local_assets,
+                pruned_segments + compact.asset_segments_purged
+            );
+            println!("  - 裁剪 siem_outbox: {} 条", pruned_siem_outbox);
+            println!(
+                "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB (回收 {} B)",
                 before_bytes as f64 / (1024.0 * 1024.0),
-                after_bytes as f64 / (1024.0 * 1024.0)
+                after_bytes as f64 / (1024.0 * 1024.0),
+                reclaimed_bytes
             );
         }
         StorageCommands::Projections { action } => {
@@ -81,6 +120,10 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
             } else {
                 println!("🧊 SQLite 冷快照导出完成: {} ({} B, tables={}, sha256={})", report.output_path.display(), report.bytes, report.table_count, report.sha256);
             }
+        }
+        StorageCommands::Restore { input, target_dir, json } => {
+            drop(storage);
+            handle_storage_restore(&input, target_dir.as_deref(), cfg, json)?;
         }
         StorageCommands::Migrate { from, from_url, to, to_url } => {
             println!("🚀 正在准备执行跨引擎数据迁移: {} -> {} ...", from, to);

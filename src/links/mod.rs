@@ -193,7 +193,7 @@ pub(crate) fn is_test_or_example_link(
     if source_path.ends_with(".md")
         && std::path::Path::new(source_path).exists()
         && !std::path::Path::new(target_path).exists()
-        && !is_explicit_markdown_link(snippet)
+        && !crate::links::audit::is_explicit_markdown_link_or_bare_file(snippet)
     {
         return true;
     }

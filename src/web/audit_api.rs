@@ -1156,13 +1156,14 @@ mod tests {
             body: Vec::new(),
         };
 
-        // 1. Default mode preserves original flat VerifyReport schema exactly
+        // 1. Default mode preserves original flat VerifyReport schema exactly;
+        //    under G2-P1c a missing ledger fails closed (ok=false) instead of reporting ok=true.
         let resp_default =
             handle_audit_chain_verify_at(&make_get(vec![]), provider.clone(), &ledger_path);
         assert_eq!(resp_default.status, StatusCode::OK);
         let default_val: serde_json::Value =
             serde_json::from_slice(&resp_default.body).expect("default json");
-        assert_eq!(default_val["ok"], true);
+        assert_eq!(default_val["ok"], false);
         assert_eq!(default_val["total"], 0);
         assert!(default_val.get("signed").is_some());
         assert!(default_val.get("reason").is_some());

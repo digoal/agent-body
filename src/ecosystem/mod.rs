@@ -18,6 +18,7 @@ pub mod role_pack_doctor;
 pub mod role_pack_workbench;
 pub mod role_pack_plugin;
 mod role_pack_export;
+mod role_pack_sanitize;
 mod governance_scan;
 mod governance_collision;
 mod skill_vault_fs;

@@ -439,29 +439,23 @@ fn narrow_dev_body_state_schema(mut schema: Value) -> Value {
 /// 按 MCP Profile 过滤暴露给客户端的工具 Schema
 pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
     let all = all_tool_schemas();
-    match profile {
+    let is_name_in = |v: &Value, list: &[&str]| {
+        v.get("name").and_then(|n| n.as_str()).is_some_and(|n| list.contains(&n))
+    };
+    let schemas = match profile {
         McpToolProfile::Full => all,
         McpToolProfile::Core => all
             .into_iter()
-            .filter(|v| {
-                v.get("name")
-                    .and_then(|n| n.as_str())
-                    .map(|name| CORE_TOOL_NAMES.contains(&name))
-                    .unwrap_or(false)
-            })
+            .filter(|v| is_name_in(v, CORE_TOOL_NAMES))
             .map(compact_core_schema)
             .collect(),
         McpToolProfile::Dev => all
             .into_iter()
             .filter(|v| {
-                v.get("name")
-                    .and_then(|n| n.as_str())
-                    .map(|name| {
-                        (CORE_TOOL_NAMES.contains(&name) && name != "body_state")
-                            || DEV_EXTRA_TOOL_NAMES.contains(&name)
-                            || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
-                    })
-                    .unwrap_or(false)
+                let n = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                (CORE_TOOL_NAMES.contains(&n) && n != "body_state")
+                    || DEV_EXTRA_TOOL_NAMES.contains(&n)
+                    || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&n)
             })
             .map(|schema| {
                 crate::api::mcp_schemas_domains::narrow_dev_domain_tool_schema(
@@ -474,17 +468,14 @@ pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
         McpToolProfile::Ops => all
             .into_iter()
             .filter(|v| {
-                v.get("name")
-                    .and_then(|n| n.as_str())
-                    .map(|name| {
-                        (CORE_TOOL_NAMES.contains(&name) && name != "body_state")
-                            || OPS_EXTRA_TOOL_NAMES.contains(&name)
-                            || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&name)
-                    })
-                    .unwrap_or(false)
+                let n = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                (CORE_TOOL_NAMES.contains(&n) && n != "body_state")
+                    || OPS_EXTRA_TOOL_NAMES.contains(&n)
+                    || DOMAIN_BODY_STATE_TOOL_NAMES.contains(&n)
             })
             .collect(),
-    }
+    };
+    crate::api::mcp_annotations::attach_annotations(profile, schemas)
 }
 
 /// 按 MCP Profile 生成工具 Schema，并按需为非 `core10` 工具附加 `"defer_loading": true` 渐进披露标记。
@@ -917,7 +908,7 @@ pub fn all_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "session_id": { "type": "string", "description": "当前会话的唯一标识" },
                         "clean_temp": { "type": "boolean", "default": true, "description": "是否清理配置临时目录 ([workspace].temp_dir) 下属于本会话的临时文件" },
-                        "dry_run": { "type": "boolean", "default": false, "description": "仅预览待清理临时文件与归档摘要，不物理删除" }
+                        "dry_run": { "type": "boolean", "default": true, "description": "仅预览待清理临时文件与归档摘要，不物理删除（默认 true）" }
                     },
                     "required": ["session_id"]
                 }
@@ -1052,8 +1043,8 @@ mod tests {
         assert_eq!(core.len(), 10);
         let serialized = serde_json::to_string(&core).expect("serialize core schemas");
         assert!(
-            serialized.len() < 3_600,
-            "Core schemas should stay < 3600 B, got {} B",
+            serialized.len() < 4_096,
+            "Core schemas should stay < 4096 B, got {} B",
             serialized.len()
         );
 
@@ -1329,8 +1320,8 @@ mod tests {
             ops_saving * 100.0
         );
         assert!(
-            core_bytes < 3_600,
-            "core tools array must stay < 3600 B, got {core_bytes} B"
+            core_bytes < 4_096,
+            "core tools array must stay < 4096 B, got {core_bytes} B"
         );
         assert!(
             core_saving >= 0.90,

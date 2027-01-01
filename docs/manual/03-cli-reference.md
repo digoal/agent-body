@@ -597,6 +597,9 @@ agent-body [OPTIONS] <COMMAND>
   - `storage sync [--to duckdb] [--to-path <PATH>]`: 将主存储的资产与规范审计事件同步到 DuckDB 列存副本（默认 `~/.agent-body/body.duckdb`）。
   - `storage projections rebuild [--projection all|audit|chain|siem|duckdb] [--apply] [--json] [--duckdb-path <PATH>] [--chain-path <PATH>]`: 从规范事件日志预演或重建审计投影；未传 `--apply` 只输出计划。
   - `storage projections check [--projection all|audit|chain|siem|duckdb] [--json] [--duckdb-path <PATH>] [--chain-path <PATH>]`: 只读校验投影与规范源，发现缺失、多余或内容漂移时非零退出。
+  - `storage compact [--json]`: 清理已删除本地文件残留资产/切片及超窗 `siem_outbox`（7 天 / 5,000 行上限），移除重复索引并执行压缩，输出删除行数与回收字节数。
+  - `storage export [--output <PATH>] [--cold] [--json]`: 导出冷备 SQLite 快照并伴生生成 `<OUTPUT>.audit_chain.jsonl`、`<OUTPUT>.dictionary.toml` 与含 SHA-256 的 `<OUTPUT>.manifest.json`。
+  - `storage restore <FILE> [--target-dir <DIR>] [--json]`: 校验 manifest SHA-256 与 SQLite `integrity_check`，原子恢复主库及伴生签名审计链至目标目录并验证 `audit verify`（不预建空库）。
 - **调用示例**:
   ```bash
   agent-body storage info
@@ -752,7 +755,7 @@ agent-body [OPTIONS] <COMMAND>
   - `change-window-status [--window <RULE>...] [--json]`: **Wave 5 (RFC 30)** 查询当前是否命中 `runtime.change_freeze_windows` 变更冻结窗口及生效策略。
   - `session <resources|register-resource|reclaim>`: 会话级临时资源账本查询、登记与分级回收（详见 §2.29）。
   - `branches [--restore <BRANCH_ID> --confirm] [--gc] [--branch-dir <DIR>] [--json]`: 查看、预览/回滚或回收 CoW 本地状态分支快照。
-  - `role <init|ingest|exam|promote|recall|list|switch|report|gaps|export|revoke-blueprint|doctor|diff|gap-promote|clone|plugin-list|plugin-run>`: FDE 岗位包、5 阶段交付工作台、`fde_plugin.v1` 外置插件与数字员工上岗控制面（详见 §2.29）。
+  - `role <init|ingest|exam|promote|recall|list|switch|report|gaps|export|revoke-blueprint|doctor|diff|gap-promote|clone|plugin-list|plugin-run>`: FDE 岗位包、5 阶段交付工作台、`fde_plugin.v1` 外置插件与数字员工上岗控制面（详见 §2.29；Wave 8 起 `role doctor` 在存在 blocker 时非零退出 `1`，`role diff` 对比 `sops/*.md` 正文 SHA-256 与新增占位符风险，`role export --sanitize` 自动脱敏手机号/工单号/敏感路径与客户代号）。
   - `emp <init|list|show|bind-brain|switch-role|lifecycle|bind-alias|okr-set|okr-checkin|kpi|report|risks|fleet|hitl-propose|sweep|calibration|shadow-*|lease-*|delegation-rollup|review-*>`: 数字员工身份档案、OKR/KPI 考核与日报/周报控制面（详见 §2.29）。
 - **调用示例**:
   ```bash

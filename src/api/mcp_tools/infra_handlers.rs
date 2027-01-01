@@ -21,7 +21,7 @@ impl McpToolRegistry {
                 let sm = crate::session::SessionManager::new(arc_storage);
                 let session_id = args.get("session_id").and_then(|v| v.as_str()).unwrap_or("default");
                 let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
-                let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+                let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
                 let res = sm.close_session_with_dry_run(session_id, clean_temp, dry_run)?;
                 if !dry_run {
                     let cfg = crate::config::Config::load_effective_or_default();

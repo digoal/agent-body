@@ -62,6 +62,14 @@ pub(super) fn extract_segment_write_targets(
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
+    if out.destructive_reason.is_none() {
+        let mut toks = Vec::with_capacity(args.len() + 1);
+        toks.push(cmd_bin);
+        toks.extend(args.iter().map(|a| a.text.as_str()));
+        let raw_seg = toks.join(" ");
+        out.destructive_reason = super::destructive_sql_script::detect_critical_infra_or_cloud_cmd_static(&toks, &raw_seg);
+        if out.destructive_reason.is_some() { return; }
+    }
     match cmd_bin {
         "sed" => {
             let (mut in_place, mut has_script_flag, mut positional, mut i) = (false, false, Vec::new(), 0);
@@ -657,6 +665,14 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
         out.destructive_reason = Some("检测到反弹 Shell / 原始网络套接字重定向 (/dev/tcp 或 /dev/udp)");
         return;
     }
+    if out.destructive_reason.is_none() {
+        let mut toks = Vec::with_capacity(args.len() + 1);
+        toks.push(cmd_bin);
+        toks.extend(args.iter().map(|a| a.text.as_str()));
+        let raw_seg = toks.join(" ");
+        out.destructive_reason = super::destructive_sql_script::detect_critical_infra_or_cloud_cmd_static(&toks, &raw_seg);
+        if out.destructive_reason.is_some() { return; }
+    }
     match cmd_bin {
         "rm" => {
             let has_r = args.iter().any(|a| a.text == "--recursive" || short_flag_has(&a.text, 'r') || short_flag_has(&a.text, 'R'));
@@ -780,18 +796,8 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             }
         }
         "psql" | "mysql" | "mariadb" | "sqlite3" | "clickhouse-client" => {
-            let joined = args
-                .iter()
-                .map(|a| a.text.to_ascii_uppercase())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let normalized = joined.split_whitespace().collect::<Vec<_>>().join(" ");
-            if ["DROP DATABASE", "DROP SCHEMA", "DROP TABLE", "TRUNCATE TABLE"]
-                .iter()
-                .any(|kw| normalized.contains(kw))
-            {
-                out.destructive_reason = Some("检测到高危数据库破坏性 SQL (DROP DATABASE/SCHEMA/TABLE 或 TRUNCATE TABLE)，请先备份并走人工审批通道");
-            }
+            let joined = args.iter().map(|a| a.text.as_str()).collect::<Vec<_>>().join(" ");
+            out.destructive_reason = super::destructive_sql_script::classify_destructive_sql_static(&joined);
         }
         _ => {}
     }
@@ -819,9 +825,12 @@ pub(super) fn check_interpreter_remote_subst(cmd_bin: &str, args: &[&ShellToken]
         && (subst_has_remote_fetch(&joined, "$(")
             || joined.split('`').skip(1).step_by(2).any(has_remote_fetch_word));
     if hit_proc || hit_subst {
-        out.destructive_reason = Some(
-            "远程下载脚本直接管道/替换执行风险 (curl/wget | sh 或 <(curl)/eval)，请先下载审查后再执行",
-        );
+        out.destructive_reason = Some("远程下载脚本直接管道/替换执行风险 (curl/wget | sh 或 <(curl)/eval)，请先下载审查后再执行");
+    } else if cmd_bin == "eval" {
+        let mut toks = Vec::with_capacity(args.len() + 1);
+        toks.push(cmd_bin);
+        toks.extend(args.iter().map(|a| a.text.as_str()));
+        out.destructive_reason = super::destructive_sql_script::detect_critical_infra_or_cloud_cmd_static(&toks, &joined);
     }
 }
 

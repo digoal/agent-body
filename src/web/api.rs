@@ -44,13 +44,20 @@ impl<T: Serialize> WebResponse<T> {
 
 impl WebResponse<()> {
     pub fn error(status: StatusCode, message: &str) -> HttpResponse {
-        let resp: WebResponse<()> = WebResponse {
-            code: status.0,
-            message: message.to_string(),
-            data: None,
-            timestamp: chrono::Local::now().to_rfc3339(),
-        };
-        HttpResponse::json(status, &resp)
+        let ts = chrono::Local::now().to_rfc3339();
+        HttpResponse::json(
+            status,
+            &serde_json::json!({
+                "code": status.0,
+                "message": message,
+                "data": serde_json::Value::Null,
+                "timestamp": ts,
+                "error": {
+                    "code": crate::web::http::status_code_name(status),
+                    "message": message
+                }
+            }),
+        )
     }
 }
 

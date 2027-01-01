@@ -150,6 +150,8 @@ pub(super) fn default_ignore_patterns() -> Vec<String> {
         ".pytest_cache".to_string(),
         ".mypy_cache".to_string(),
         ".ruff_cache".to_string(),
+        "*_wheel_extract".to_string(),
+        "*.whl.extract".to_string(),
     ]
 }
 

@@ -270,25 +270,50 @@ async function loadWorkforceLiveDriftAndHitl() {
 
     if (queueBox) {
       queueBox.innerHTML = pending.length
-        ? pending.map((p) => `
-            <div class="list-item" style="padding:6px 8px;">
+        ? pending.map((p) => {
+            const shaPrefix = p.payload_sha256 ? String(p.payload_sha256).slice(0, 12) : "none";
+            const expText = p.expires_at ? String(p.expires_at).slice(0, 19).replace("T", " ") : "-";
+            const riskLabel = "L2_SUPERVISED · 不可逆/需人工复核";
+            return `
+            <div class="list-item wf-hitl-card" style="padding:8px 10px;">
               <div class="item-top" style="flex-wrap:wrap;gap:6px;">
-                <span><strong class="mono">${esc(p.action || "-")}</strong> · target=<span class="mono">${esc(p.target || "-")}</span></span>
+                <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <span class="badge badge-warn">${esc(riskLabel)}</span>
+                  <strong class="mono">${esc(p.action || "-")}</strong> · target=<span class="mono">${esc(p.target || "-")}</span>
+                </span>
                 <div style="display:flex;gap:4px;">
                   <button class="btn btn-primary btn-xs wf-hitl-decide-btn" data-req-id="${esc(p.request_id)}" data-decision="approve">同意</button>
                   <button class="btn btn-ghost btn-xs wf-hitl-decide-btn" data-req-id="${esc(p.request_id)}" data-decision="reject">驳回</button>
                 </div>
               </div>
-              <div class="muted-text mono" style="font-size:10px;margin-top:2px;">
-                id=${esc(p.request_id || "-")} · by=${esc(p.requested_by || "-")} · ${esc(p.reason || "")}
+              <div class="muted-text mono" style="font-size:10px;margin-top:4px;">
+                id=${esc(p.request_id || "-")} · by=${esc(p.requested_by || "-")} · reason=${esc(p.reason || "-")}
               </div>
-            </div>
-          `).join("")
+              <div class="muted-text mono" style="font-size:10px;margin-top:2px;">
+                expires_at=${esc(expText)} · payload_sha256=${esc(shaPrefix)}
+              </div>
+            </div>`;
+          }).join("")
         : `<div class="empty">当前无待审 HITL 提案</div>`;
       queueBox.querySelectorAll(".wf-hitl-decide-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const reqId = btn.getAttribute("data-req-id") || "";
           const decision = btn.getAttribute("data-decision") || "reject";
+          if (decision === "approve") {
+            if (btn.getAttribute("data-armed") !== "1") {
+              btn.setAttribute("data-armed", "1");
+              const origText = btn.textContent;
+              btn.textContent = "确认同意?";
+              setTimeout(() => {
+                if (btn.getAttribute("data-armed") === "1") {
+                  btn.removeAttribute("data-armed");
+                  btn.textContent = origText;
+                }
+              }, 5000);
+              return;
+            }
+            btn.removeAttribute("data-armed");
+          }
           decideWorkforceHitl(reqId, decision);
         });
       });

@@ -307,8 +307,18 @@ impl ReflexMiddleware for DistillPostMiddleware {
             self.max_bytes,
         );
         if out.distilled {
+            let mut distilled_text = out.text;
+            if let Some(full_path) = Self::persist_redacted_full_log(&raw_text) {
+                let path_str = full_path.to_string_lossy().to_string();
+                distilled_text.push_str(&format!(
+                    "\n[agent-body gateway-distill: {}B -> {}B | full: {}]",
+                    out.raw_bytes, out.out_bytes, path_str
+                ));
+                ctx.metadata
+                    .insert("distill_full_path".to_string(), Value::String(path_str));
+            }
             ctx.metadata
-                .insert("response_text".to_string(), Value::String(out.text));
+                .insert("response_text".to_string(), Value::String(distilled_text));
             ctx.metadata.insert("distilled".to_string(), json!(true));
             ctx.metadata
                 .insert("distill_raw_bytes".to_string(), json!(out.raw_bytes));
@@ -316,6 +326,29 @@ impl ReflexMiddleware for DistillPostMiddleware {
                 .insert("distill_out_bytes".to_string(), json!(out.out_bytes));
         }
         MiddlewareOutcome::Continue
+    }
+}
+
+impl DistillPostMiddleware {
+    fn persist_redacted_full_log(raw_text: &str) -> Option<std::path::PathBuf> {
+        use sha2::{Digest, Sha256};
+        let cfg = crate::config::Config::load_effective_or_default();
+        let dir = cfg.data_dir.join("tmp").join("distill");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return None;
+        }
+        let redacted = crate::scanner::SecretRedactor::redact_preserving_newlines(raw_text);
+        let ts = chrono::Utc::now().timestamp_millis();
+        let digest = Sha256::digest(redacted.as_bytes());
+        let short_hash = format!(
+            "{:02x}{:02x}{:02x}{:02x}",
+            digest[0], digest[1], digest[2], digest[3]
+        );
+        let path = dir.join(format!("gw_distill_{ts}_{short_hash}.log"));
+        if std::fs::write(&path, redacted.as_bytes()).is_err() {
+            return None;
+        }
+        Some(path)
     }
 }
 

@@ -398,21 +398,7 @@ pub fn handle_im_callback(
         CallbackOutcome::Decision(dec) => dec,
     };
 
-    // 防重放校验（复用 federation::global_replay_cache）
-    let replay_key = format!("im:{}:{}", channel.as_str(), decision.event_id);
-    let expires_at = now_secs.saturating_add(cfg.max_skew_secs.max(60) as i64);
-    if global_replay_cache()
-        .check_and_record(&replay_key, expires_at, now_secs)
-        .is_err()
-    {
-        record_im_callback_metric(channel.as_str(), "replay");
-        return HttpResponse::json(
-            StatusCode(409, "Conflict"),
-            &json!({ "code": 409, "error": "Conflict", "message": "Duplicate or replayed callback event" }),
-        );
-    }
-
-    // 审批人白名单校验
+    // 审批人白名单校验（必须在防重放缓存写入之前，避免未授权成员点击污染 replay cache）
     if !cfg.approver_allowlist.is_empty() {
         let allowed = cfg
             .approver_allowlist
@@ -425,6 +411,20 @@ pub fn handle_im_callback(
                 "Forbidden: callback actor is not in approver_allowlist",
             );
         }
+    }
+
+    // 防重放校验（复用 federation::global_replay_cache）
+    let replay_key = format!("im:{}:{}", channel.as_str(), decision.event_id);
+    let expires_at = now_secs.saturating_add(cfg.max_skew_secs.max(60) as i64);
+    if global_replay_cache()
+        .check_and_record(&replay_key, expires_at, now_secs)
+        .is_err()
+    {
+        record_im_callback_metric(channel.as_str(), "replay");
+        return HttpResponse::json(
+            StatusCode(409, "Conflict"),
+            &json!({ "code": 409, "error": "Conflict", "message": "Duplicate or replayed callback event" }),
+        );
     }
 
     let status = if decision.decision == "approve" {

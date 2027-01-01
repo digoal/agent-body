@@ -68,7 +68,12 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
-                let ha = agent_body::mesh::ha::build_ha_coordinator(&cfg.mesh, storage.provider().clone());
+                let bind_hint = format!("{}:{}", web_config.host, web_config.port);
+                let ha = agent_body::mesh::ha::build_ha_coordinator_with_endpoint(
+                    &cfg.mesh,
+                    Some(&bind_hint),
+                    storage.provider().clone(),
+                );
                 let web_server = agent_body::web::WebServer::from_storage(web_config, storage.clone())
                     .with_oidc(cfg.web.oidc.clone())
                     .with_im_gateway(cfg.web.im_gateway.clone())

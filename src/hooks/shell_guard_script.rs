@@ -266,7 +266,17 @@ fn analyze_python_code(
         out,
         seen_targets,
     );
-    flag_inline_os_exec(code, &["os.system", "os.popen", "os.exec", "subprocess.", "pty.spawn", "socket.connect", "/dev/tcp/", "/dev/udp/"], out);
+    if out.destructive_reason.is_none() {
+        out.destructive_reason = super::destructive_sql_script::detect_python_destructive_static(code, false);
+    }
+    if let Some(sub_cmd) = super::destructive_sql_script::extract_python_subprocess_list_cmd(code) {
+        super::shell_guard::analyze_shell_snippet(&sub_cmd, cwd, depth + 1, out, seen_targets);
+    }
+    if super::destructive_sql_script::is_safe_readonly_python_subprocess(code) {
+        flag_inline_os_exec(code, &["os.system", "os.popen", "os.exec", "pty.spawn", "socket.connect", "/dev/tcp/", "/dev/udp/"], out);
+    } else {
+        flag_inline_os_exec(code, &["os.system", "os.popen", "os.exec", "subprocess.", "pty.spawn", "socket.connect", "/dev/tcp/", "/dev/udp/"], out);
+    }
     if code.contains("socket") && code.contains(".connect(") { flag_inline_os_exec(".connect(", &[".connect("], out); }
 }
 

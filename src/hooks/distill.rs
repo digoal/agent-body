@@ -263,12 +263,17 @@ pub fn distill_output(
         };
     };
 
+    let has_critical_anchor = matches!(
+        resolved_kind,
+        DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto
+    ) && (exit_code != 0
+        || crate::hooks::distill_profiles::has_critical_log_anchor(&lines));
     let distilled_lines = match resolved_kind {
         DistillKind::BuildTest => distill_build_test(&lines, exit_code, effective_max_lines),
         DistillKind::GitDiff => distill_git_diff(&lines, effective_max_lines),
         DistillKind::SearchList => distill_search_list(&lines, effective_max_lines),
         DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => {
-            if exit_code != 0 {
+            if has_critical_anchor {
                 distill_head_tail_with_anchors(&lines, effective_max_lines)
             } else {
                 distill_head_tail(&lines, effective_max_lines)
@@ -279,6 +284,13 @@ pub fn distill_output(
     let joined_distilled = distilled_lines.join("\n");
     let mut final_text = match resolved_kind {
         DistillKind::BuildTest if exit_code == 0 => cap_bytes_tail_utf8(&joined_distilled, max_bytes),
+        DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto if has_critical_anchor => {
+            crate::hooks::distill_profiles::cap_bytes_preserving_anchors(
+                &joined_distilled,
+                max_bytes,
+                is_failure_anchor,
+            )
+        }
         DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => {
             cap_bytes_head_tail_utf8(&joined_distilled, max_bytes)
         }
@@ -392,7 +404,10 @@ fn is_failure_anchor(line: &str) -> bool {
         || lower.contains(" error:")
         || lower.contains("[error]")
         || lower.contains("fatal:")
+        || lower.contains("[fatal]")
         || lower.contains("critical:")
+        || lower.contains("[critical]")
+        || t.contains("PANIC")
         || t.contains("Traceback (most recent call last)")
         || t.contains("exit status")
         || crate::hooks::distill_profiles::is_runner_failure_anchor(line)

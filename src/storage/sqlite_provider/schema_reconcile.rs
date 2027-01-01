@@ -12,6 +12,30 @@ fn table_exists(conn: &Connection, table: &str) -> bool {
     .is_ok()
 }
 
+/// 当前二进制支持的最高 SQLite `migrations.version`
+pub const CURRENT_MAX_MIGRATION_VERSION: i64 = 10;
+
+/// 只读校验数据库 `migrations.version` 不高于当前二进制支持版本（fail-closed 防止降级破坏 Schema）
+pub fn ensure_compatible_migration_version(conn: &Connection, db_label: &str) -> Result<()> {
+    if !table_exists(conn, "migrations") {
+        return Ok(());
+    }
+    let max_ver: i64 = conn
+        .query_row("SELECT COALESCE(MAX(version), 0) FROM migrations", [], |r| {
+            r.get(0)
+        })
+        .with_context(|| format!("读取 SQLite migrations 版本失败 ({})", db_label))?;
+    if max_ver > CURRENT_MAX_MIGRATION_VERSION {
+        anyhow::bail!(
+            "拒绝降级打开高版本数据库 ({}): migrations 版本为 v{}，高于当前二进制支持的最高版本 v{} (fail-closed)",
+            db_label,
+            max_ver,
+            CURRENT_MAX_MIGRATION_VERSION
+        );
+    }
+    Ok(())
+}
+
 /// 列出指定 SQLite 表当前所有列名（保持原始顺序）
 fn list_table_columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
     let sql = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
@@ -146,6 +170,7 @@ fn ensure_exclusive_lock_unique_index(conn: &Connection) -> Result<bool> {
 /// 3. 自动补齐老库缺失的增量列并自动修复失步的外部内容型 FTS5 虚表；
 /// 4. 写入迁移版本记录与当前版本号，保证可重入与可观测。
 pub(super) fn reconcile_sqlite_schema(conn: &Connection) -> Result<()> {
+    ensure_compatible_migration_version(conn, "sqlite")?;
     conn.execute_batch("BEGIN IMMEDIATE;")
         .context("获取 SQLite Schema 迁移写事务锁失败")?;
     let res = reconcile_sqlite_schema_in_tx(conn);
@@ -458,7 +483,6 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                  updated_at       TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
                  UNIQUE(asset_path, segment_index)
              );
-             CREATE INDEX IF NOT EXISTS idx_asset_segments_path ON asset_segments(asset_path, segment_index);
              CREATE VIRTUAL TABLE IF NOT EXISTS asset_segments_fts USING fts5(
                  title,
                  content_text,
@@ -743,6 +767,12 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             "schema reconciler v9: agent_artifacts multi-agent artifact registry and collision governance"
         ],
     )?;
+
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_assets_path;
+         DROP INDEX IF EXISTS idx_asset_segments_path;",
+    )
+    .context("清理与 UNIQUE 约束重复的冗余索引失败")?;
 
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",

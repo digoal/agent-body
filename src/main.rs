@@ -484,6 +484,21 @@ fn main() -> Result<()> {
             };
             return agent_body::hooks::bridge::handle_cli_harvest(&opts, &cfg, true);
         }
+        Commands::Storage {
+            action:
+                StorageCommands::Restore {
+                    input,
+                    target_dir,
+                    json,
+                },
+        } => {
+            return cli_handlers::ops_storage::handle_storage_restore(
+                input,
+                target_dir.as_deref(),
+                &cfg,
+                *json,
+            );
+        }
         _ => {}
     }
 

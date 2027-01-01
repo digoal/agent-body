@@ -49,7 +49,13 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 13 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate / workforce_hr_adapter)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 62 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E、RFC 39 FDE 5 阶段交付工作台与插件 E2E、RFC 40 数字员工 CEO/HR/Self 三视角闭环 E2E 及 RFC 41 全栈 Issue 自进化飞轮 v2 E2E
+├── tests/                   # 68 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E、RFC 39 FDE 5 阶段交付工作台与插件 E2E、RFC 40 数字员工 CEO/HR/Self 三视角闭环 E2E、RFC 41 全栈 Issue 自进化飞轮 v2 E2E、Wave 7 可信底盘止血加固套件及 Wave 8 企业生产就绪版回归套件
+│   ├── wave8_privacy_storage_and_plugin.rs # Wave 8 G3 统一 PII/工单/路径脱敏、存储瘦身与保留治理、冷备伴生恢复、fde_plugin.v1 子进程隔离、SeekDB fail-closed 与 body handoff 脏 Git 防护回归
+│   ├── wave8_economics_hr_and_flywheel.rs # Wave 8 G4 CEO 诚实单位经济学、HR PIP 自动流转/影子红线/空库覆盖率、RFC 41 全局分母与预期安全拦截豁免及 /metrics 空族修复回归
+│   ├── wave8_contracts_mcp_rest_and_ux.rs # Wave 8 G5 47/47 MCP annotations 与体积预算、approval_request 参数分离、session_close 默认安全预览、Gateway 蒸馏指针、REST 兼容信封/CSP、links audit 裸相对断链与 role diff/doctor 契约回归
+│   ├── wave7_shell_and_taint_hardening.rs # Wave 7 P0-3/P0-4 shell_guard 7 类绕过闭合、B11/X1 误杀修复、psql shim 对齐与 CaMeL 双标签硬 deny 回归
+│   ├── wave7_governance_and_auth_hardening.rs # Wave 7 P0-1/P0-5/G1-P1a~c Saga 真实补偿与 fail-closed、审批 SoD/防伪造、PG DSN 脱敏超时、IM 白名单前置与 REST 严格 Bearer 回归
+│   ├── wave7_runtime_resilience_hardening.rs # Wave 7 P0-2/G2-P1a~e HA 同机防脑裂、Daemon 单实例锁、distill 保锚点、audit verify 缺失 fail-closed、SQLite 拒降级与 extract_fact_subject 消误冲突回归
 │   ├── issue_flywheel_v2_e2e.rs # RFC 41 8 类硬摩擦、分母基线、<=2KiB 隔离润色包、冷却/回归账本、二次验毒与 mock gh 去重提单及 MCP 对齐 E2E
 │   ├── digital_employee_ceo_hr_self_e2e.rs # RFC 40 CEO 经济账、HR 5 阶段人才漏斗与 SoD 安全 PIP、零 Token 证据锚定自省与 body_brief 承诺履约 E2E
 │   ├── fde_delivery_workbench_e2e.rs # RFC 39 FDE 5 阶段交付工作台（doctor/diff/gap-promote/clone）与 fde_plugin.v1 外置插件 SHA-256 钉扎/双重消毒/回写 E2E

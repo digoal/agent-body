@@ -641,7 +641,7 @@ pub fn classify_mcp_action(
         }
         "body_session_close" => {
             let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
-            let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+            let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
             if clean_temp && !dry_run {
                 Some(("session_close_clean".to_string(), default_target(), false))
             } else {

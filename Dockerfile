@@ -17,7 +17,7 @@ COPY docs ./docs
 COPY tests ./tests
 COPY presentation ./presentation
 
-RUN cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir /usr/src/agent-body/target \
+RUN cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir /usr/src/agent-body/target \
  && cargo build --release --manifest-path distributions/dba-sentinel/Cargo.toml --target-dir /usr/src/agent-body/target \
  && cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml --target-dir /usr/src/agent-body/target
 
@@ -38,6 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder-probe /usr/src/agent-body/target/release/agent-body-probe /usr/local/bin/agent-body-probe
 COPY --from=builder-probe /usr/src/agent-body/target/release/agent-body-dba /usr/local/bin/agent-body-dba
+COPY --from=builder-probe /usr/src/agent-body/target/release/agent-body-kernel-minimal /usr/local/bin/agent-body-kernel-minimal
 
 USER agent-body
 WORKDIR /home/agent-body
@@ -69,7 +70,7 @@ COPY docs ./docs
 COPY tests ./tests
 COPY presentation ./presentation
 
-RUN cargo build --release
+RUN cargo build --locked --release
 
 # ------------------------------------------------------------------------------
 # 阶段 2: 默认旗舰生产运行镜像 (Runtime Stage)

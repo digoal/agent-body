@@ -19,13 +19,16 @@ async function loadLocks() {
             <strong class="mono">${esc(l.resource_type)}:${esc(l.resource_id)}</strong>
             <div>
               <span class="badge">${esc(l.scope)}</span>
-              <button class="btn btn-danger btn-xs" data-lock-type="${esc(l.resource_type)}" data-lock-id="${esc(l.resource_id)}" data-holder="${esc(l.holder_agent)}" onclick="releaseLock(this.dataset.lockType, this.dataset.lockId, this.dataset.holder)">释放</button>
+              <button class="btn btn-danger btn-xs lock-release-btn" data-lock-type="${esc(l.resource_type)}" data-lock-id="${esc(l.resource_id)}" data-holder="${esc(l.holder_agent)}">释放</button>
             </div>
           </div>
           <div class="muted-text">持有者: ${esc(l.holder_agent)} · 剩余 TTL: ${l.remaining_ttl_secs}s</div>
           <div class="ttl-bar"><div class="ttl-fill" style="width:${pct}%"></div></div>
         </div>`;
       }).join("");
+      activeEl.querySelectorAll(".lock-release-btn").forEach((btn) => {
+        btn.addEventListener("click", () => releaseLock(btn.dataset.lockType, btn.dataset.lockId, btn.dataset.holder));
+      });
     }
 
     const dlBadge = document.getElementById("deadlock-badge");
@@ -142,12 +145,15 @@ function renderEcosystemLists() {
       <strong>${esc(s.service_name)}</strong>
       <div>
         <span class="badge ${s.status === "healthy" ? "badge-ok" : ""}">${esc(s.status)}</span>
-        <button class="btn btn-ghost btn-xs" data-service-name="${esc(s.service_name)}" onclick="checkExternalService(this.dataset.serviceName)">⚡ 探活</button>
+        <button class="btn btn-ghost btn-xs eco-svc-check-btn" data-service-name="${esc(s.service_name)}">⚡ 探活</button>
       </div>
     </div>
     <div class="mono muted-text">${esc(s.endpoint)}</div>
     <div class="muted-text">鉴权环境变量: ${esc(s.auth_env_var || "无需")}</div>
   </div>`).join("") || '<div class="empty">暂无外部服务</div>';
+  document.querySelectorAll("#eco-services .eco-svc-check-btn").forEach((btn) => {
+    btn.addEventListener("click", () => checkExternalService(btn.dataset.serviceName));
+  });
 }
 
 window.checkExternalService = async function (name) {
@@ -266,7 +272,7 @@ async function loadGovernance() {
     document.getElementById("gov-memories").innerHTML = (gov.memories || []).map((m) => {
       const revTag = (m.tags || []).find((t) => typeof t === "string" && t.startsWith("rev:v")) || "rev:v1";
       return `<div class="item-box">
-      <div class="item-top"><span class="badge">${esc(m.memory_type)}</span><span class="badge">${esc(revTag)}</span><span class="mono muted-text">${esc(m.id || "")} · 权重 ${m.weight}</span></div>
+      <div class="item-top"><span class="badge">${esc(m.memory_type)}</span><span class="badge">${esc(revTag)}</span><span class="mono muted-text">${esc(m.id || "")} · 权重 ${Number(m.weight || 0).toFixed(2)}</span></div>
       <div>${esc(m.summary || m.content.slice(0, 140))}</div>
     </div>`;
     }).join("") || '<div class="empty">暂无长期记忆</div>';
@@ -985,10 +991,10 @@ async function loadCrossSessionDigests() {
     const reasonBadgesHtml = `
       <div id="hooks-csd-reason-badges" class="inline-bar mt-8" style="flex-wrap:wrap;gap:6px;align-items:center;">
         <span class="muted-text" style="font-size:12px;">失效原因分类：</span>
-        <button type="button" class="badge ${modCnt > 0 ? "badge-warn" : ""}" style="cursor:pointer;border:none;${activeBorder("modified_on_disk")}" onclick="filterCrossSessionByStatus('modified_on_disk')" title="点击快捷筛选磁盘已变更条目">📝 磁盘变更 modified_on_disk: ${esc(String(modCnt))}</button>
-        <button type="button" class="badge ${missCnt > 0 ? "badge-err" : ""}" style="cursor:pointer;border:none;${activeBorder("missing_on_disk")}" onclick="filterCrossSessionByStatus('missing_on_disk')" title="点击快捷筛选磁盘已删除条目">🗑️ 文件缺失 missing_on_disk: ${esc(String(missCnt))}</button>
-        <button type="button" class="badge" style="cursor:pointer;border:none;${activeBorder("ttl_expired")}" onclick="filterCrossSessionByStatus('ttl_expired')" title="点击快捷筛选超过 72h TTL 条目">⏳ TTL 过期 ttl_expired: ${esc(String(ttlCnt))}</button>
-        ${status !== "all" ? '<button type="button" class="badge badge-ok" style="cursor:pointer;border:none;" onclick="filterCrossSessionByStatus(\'all\')" title="重置状态筛选">↺ 显示全部 (all)</button>' : ""}
+        <button type="button" class="badge csd-filter-btn ${modCnt > 0 ? "badge-warn" : ""}" data-csd-status="modified_on_disk" style="cursor:pointer;border:none;${activeBorder("modified_on_disk")}" title="点击快捷筛选磁盘已变更条目">📝 磁盘变更 modified_on_disk: ${esc(String(modCnt))}</button>
+        <button type="button" class="badge csd-filter-btn ${missCnt > 0 ? "badge-err" : ""}" data-csd-status="missing_on_disk" style="cursor:pointer;border:none;${activeBorder("missing_on_disk")}" title="点击快捷筛选磁盘已删除条目">🗑️ 文件缺失 missing_on_disk: ${esc(String(missCnt))}</button>
+        <button type="button" class="badge csd-filter-btn" data-csd-status="ttl_expired" style="cursor:pointer;border:none;${activeBorder("ttl_expired")}" title="点击快捷筛选超过 72h TTL 条目">⏳ TTL 过期 ttl_expired: ${esc(String(ttlCnt))}</button>
+        ${status !== "all" ? '<button type="button" class="badge badge-ok csd-filter-btn" data-csd-status="all" style="cursor:pointer;border:none;" title="重置状态筛选">↺ 显示全部 (all)</button>' : ""}
       </div>
     `;
 
@@ -1069,6 +1075,9 @@ async function loadCrossSessionDigests() {
         : '<div class="empty mt-12">当前筛选条件下暂无跨会话摘要缓存条目；任意已接入 Hook 的客户端读取 ≥6KB 文本文件后将自动预热。</div>'}
       ${rawJsonDrawer(res, "查看 Cross-Session Digest 缓存快照 JSON")}
     `;
+    box.querySelectorAll(".csd-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => filterCrossSessionByStatus(btn.dataset.csdStatus || "all"));
+    });
   } catch (e) {
     box.innerHTML = `<div class="empty">加载跨会话摘要缓存统计失败: ${esc(e.message)}</div>`;
   }

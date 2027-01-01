@@ -298,6 +298,25 @@ pub fn is_trusted_origin(origin: &str, host_header: Option<&str>) -> bool {
     is_trusted_origin_for_server(origin, host_header, None, true)
 }
 
+/// 将 HTTP 状态码映射为规范化错误码字符串（兼容 `06-api-spec.md` 的 `error.code`）
+pub fn status_code_name(status: StatusCode) -> &'static str {
+    match status.0 {
+        400 => "BAD_REQUEST",
+        401 => "UNAUTHORIZED",
+        403 => "FORBIDDEN",
+        404 => "NOT_FOUND",
+        409 => "CONFLICT",
+        413 => "PAYLOAD_TOO_LARGE",
+        415 => "UNSUPPORTED_MEDIA_TYPE",
+        422 => "UNPROCESSABLE_ENTITY",
+        429 => "TOO_MANY_REQUESTS",
+        500 => "INTERNAL_SERVER_ERROR",
+        502 => "BAD_GATEWAY",
+        503 => "SERVICE_UNAVAILABLE",
+        _ => "HTTP_ERROR",
+    }
+}
+
 impl HttpResponse {
     pub fn new(status: StatusCode) -> Self {
         let mut headers = HashMap::new();
@@ -352,28 +371,31 @@ impl HttpResponse {
         Self::new(StatusCode::OK)
     }
 
+    pub fn error_json(status: StatusCode, msg: &str) -> Self {
+        Self::json(
+            status,
+            &serde_json::json!({
+                "code": status.0,
+                "message": msg,
+                "data": serde_json::Value::Null,
+                "error": {
+                    "code": status_code_name(status),
+                    "message": msg
+                }
+            }),
+        )
+    }
+
     pub fn not_found(msg: &str) -> Self {
-        Self::json(StatusCode::NOT_FOUND, &serde_json::json!({
-            "code": 404,
-            "error": "Not Found",
-            "message": msg
-        }))
+        Self::error_json(StatusCode::NOT_FOUND, msg)
     }
 
     pub fn bad_request(msg: &str) -> Self {
-        Self::json(StatusCode::BAD_REQUEST, &serde_json::json!({
-            "code": 400,
-            "error": "Bad Request",
-            "message": msg
-        }))
+        Self::error_json(StatusCode::BAD_REQUEST, msg)
     }
 
     pub fn server_error(msg: &str) -> Self {
-        Self::json(StatusCode::INTERNAL_SERVER_ERROR, &serde_json::json!({
-            "code": 500,
-            "error": "Internal Server Error",
-            "message": msg
-        }))
+        Self::error_json(StatusCode::INTERNAL_SERVER_ERROR, msg)
     }
 
     pub fn header(mut self, key: &str, value: &str) -> Self {
@@ -453,6 +475,11 @@ impl HttpResponse {
         }
         if !has_header("X-Frame-Options") {
             resp.extend_from_slice(b"X-Frame-Options: SAMEORIGIN\r\n");
+        }
+        if !has_header("Content-Security-Policy") {
+            resp.extend_from_slice(
+                b"Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'\r\n",
+            );
         }
         resp.extend_from_slice(b"\r\n");
         resp.extend_from_slice(&self.body);

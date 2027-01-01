@@ -53,14 +53,7 @@ pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
 
 /// 统一生成 403 Forbidden JSON 响应
 pub(super) fn forbidden_json(message: &str) -> HttpResponse {
-    HttpResponse::json(
-        StatusCode::FORBIDDEN,
-        &serde_json::json!({
-            "code": 403,
-            "error": "Forbidden",
-            "message": message
-        }),
-    )
+    HttpResponse::error_json(StatusCode::FORBIDDEN, message)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -118,6 +111,16 @@ fn emit_web_obs_log(req: &HttpRequest, status_code: u16, trace_id: &str, elapsed
     );
 }
 
+/// 严格解析 `Authorization: Bearer <token>` 请求头（大小写不敏感 scheme，拒绝裸 token）。
+pub(super) fn extract_bearer_token(auth_header: &str) -> Option<&str> {
+    let (scheme, rest) = auth_header.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = rest.trim();
+    (!token.is_empty()).then_some(token)
+}
+
 /// 统一校验写端点与敏感端点的 Bearer Token 鉴权
 pub(super) fn check_write_or_sensitive_auth(
     req: &HttpRequest,
@@ -138,8 +141,13 @@ pub(super) fn check_write_or_sensitive_auth(
 
     match auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(expected) => {
-            let auth_header = req.headers.get("authorization").cloned().unwrap_or_default();
-            let token = auth_header.strip_prefix("Bearer ").unwrap_or(&auth_header);
+            let auth_header = req.headers.get("authorization").map(String::as_str).unwrap_or("");
+            let Some(token) = extract_bearer_token(auth_header) else {
+                return Some(crate::web::api::WebResponse::error(
+                    StatusCode::UNAUTHORIZED,
+                    "Unauthorized: invalid or missing Bearer auth_token",
+                ));
+            };
             if !constant_time_eq(token, expected) {
                 return Some(crate::web::api::WebResponse::error(
                     StatusCode::UNAUTHORIZED,
@@ -408,6 +416,7 @@ impl WebServer {
             bound_port,
             verified_principal,
             &crate::config::ImGatewayConfig::default(),
+            false,
         )
     }
 
@@ -422,6 +431,7 @@ impl WebServer {
         bound_port: Option<u16>,
         verified_principal: Option<crate::web::oidc::VerifiedPrincipal>,
         im_gateway_config: &crate::config::ImGatewayConfig,
+        oidc_enabled: bool,
     ) -> HttpResponse {
         if req.method == Method::Head {
             let mut get_req = req.clone();
@@ -435,6 +445,7 @@ impl WebServer {
                 bound_port,
                 verified_principal,
                 im_gateway_config,
+                oidc_enabled,
             );
             resp.body.clear();
             return resp;
@@ -525,13 +536,9 @@ impl WebServer {
                 })
                 .unwrap_or(false);
             if !is_json {
-                let mut resp = HttpResponse::json(
+                let mut resp = HttpResponse::error_json(
                     StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                    &serde_json::json!({
-                        "code": 415,
-                        "error": "Unsupported Media Type",
-                        "message": "State-changing requests with a body require application/json"
-                    }),
+                    "State-changing requests with a body require application/json",
                 );
                 resp.headers.insert("X-Trace-Id".to_string(), trace_id);
                 resp.headers.insert("traceparent".to_string(), traceparent);
@@ -597,14 +604,20 @@ impl WebServer {
                     )
                 }
             }
+            (Method::Get, "/api/v1/status") => api::handle_health(storage.as_ref(), start_time),
+            (Method::Get, "/api/v1/env") => api::handle_overview_with_storage(&storage_facade),
             (Method::Get, "/api/v1/overview") => api::handle_overview_with_storage(&storage_facade),
             (Method::Get, "/api/v1/brief") => parity_api::handle_brief(req, storage),
             (Method::Post, "/api/v1/placement/suggest") => parity_api::handle_placement_suggest(req, storage),
             (Method::Get, "/api/v1/placement/learn") => parity_api::handle_placement_learn(req, storage),
-            (Method::Get, "/api/v1/assets/search") => parity_api::handle_assets_search(req, storage.as_ref()),
+            (Method::Get, "/api/v1/assets/search") | (Method::Get, "/api/v1/asset/search") => {
+                parity_api::handle_assets_search(req, storage.as_ref())
+            }
             (Method::Get, "/api/v1/assets/segments") => parity_api::handle_assets_segments(req, storage.as_ref()),
             (Method::Post, "/api/v1/assets/register") => parity_api::handle_assets_register(req, storage.as_ref()),
-            (Method::Post, "/api/v1/assets/scan") => parity_api::handle_assets_scan(req, storage),
+            (Method::Post, "/api/v1/assets/scan") | (Method::Post, "/api/v1/asset/scan") => {
+                parity_api::handle_assets_scan(req, storage)
+            }
             (Method::Get, "/api/v1/facts/port-check") => parity_api::handle_facts_port_check(req),
             (Method::Get, "/api/v1/facts/query") => parity_api::handle_facts_query(req),
             (Method::Get, "/api/v1/links/audit") => parity_api::handle_links_audit(storage),
@@ -618,8 +631,12 @@ impl WebServer {
             (Method::Get, "/api/v1/analytics/heatmap") => parity_api::handle_analytics_heatmap(req, storage),
             (Method::Get, "/api/v1/analytics/trend") => parity_api::handle_analytics_trend(req, storage),
             (Method::Post, "/api/v1/analytics/export") => parity_api::handle_analytics_export(req, storage),
-            (Method::Post, "/api/v1/memories/add") => parity_api::handle_memories_add(req, storage),
-            (Method::Get, "/api/v1/memories/search") => parity_api::handle_memories_search(req, storage),
+            (Method::Post, "/api/v1/memories/add") | (Method::Post, "/api/v1/memory") => {
+                parity_api::handle_memories_add(req, storage)
+            }
+            (Method::Get, "/api/v1/memories/search") | (Method::Get, "/api/v1/memory/search") => {
+                parity_api::handle_memories_search(req, storage)
+            }
             (Method::Get, "/api/v1/memories/audit") => parity_api::handle_memories_audit(req, storage),
             (Method::Post, "/api/v1/memories/audit") => parity_api::handle_memories_audit_action(req, storage),
             (Method::Get, "/api/v1/memories/demoted") => parity_api::handle_memories_demoted(req, storage),
@@ -690,6 +707,7 @@ impl WebServer {
                     storage.clone(),
                     auth_token,
                     verified_principal.as_ref(),
+                    oidc_enabled,
                 )
             }
             (Method::Get, "/api/v1/body/sagas") => {
@@ -790,6 +808,7 @@ impl WebServer {
                 "/" | "/index.html" => return assets::serve_index(),
                 "/app.css" => return assets::serve_css(),
                 "/app.js" => return assets::serve_js(),
+                "/theme-init.js" => return assets::serve_theme_init_js(),
                 "/deck" => return assets::serve_deck(),
                 "/presentation" => return assets::serve_presentation(),
                 _ => {}

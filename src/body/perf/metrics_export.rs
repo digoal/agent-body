@@ -36,7 +36,7 @@ fn collect_wave6_telemetry_counts(storage: &dyn StorageProvider) -> TelemetryRol
     let mut counts = TelemetryRollupCounts::default();
     let filter = crate::storage::EventQueryFilter {
         stream: Some(crate::hooks::telemetry_sink::HOOK_TELEMETRY_STREAM.to_string()),
-        limit: 0,
+        limit: 5000,
         ..Default::default()
     };
     let Ok(records) = storage.event_query(&filter) else {
@@ -335,7 +335,7 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# HELP agent_body_im_gateway_dispatch_total Cumulative outbound IM approval card dispatch outcomes."));
     append_line(&mut out, format_args!("# TYPE agent_body_im_gateway_dispatch_total counter"));
     if im_dispatch.is_empty() {
-        append_line(&mut out, format_args!("agent_body_im_gateway_dispatch_total{{channel=\"feishu\",outcome=\"ok\"}} 0"));
+        append_line(&mut out, format_args!("agent_body_im_gateway_dispatch_total{{channel=\"none\",outcome=\"idle\"}} 0"));
     } else {
         for (ch, outcome, count) in im_dispatch {
             append_line(
@@ -353,7 +353,7 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# HELP agent_body_im_callback_total Cumulative inbound IM approval callback verification and decision outcomes."));
     append_line(&mut out, format_args!("# TYPE agent_body_im_callback_total counter"));
     if im_cb.is_empty() {
-        append_line(&mut out, format_args!("agent_body_im_callback_total{{channel=\"feishu\",result=\"approved\"}} 0"));
+        append_line(&mut out, format_args!("agent_body_im_callback_total{{channel=\"none\",result=\"idle\"}} 0"));
     } else {
         for (ch, result, count) in im_cb {
             append_line(
@@ -443,29 +443,37 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     let issue_cands = crate::feedback::issue_flywheel::issue_candidates_metrics_snapshot();
     append_line(&mut out, format_args!("# HELP agent_body_issue_candidates_total Cumulative issue flywheel candidates emitted by category and severity."));
     append_line(&mut out, format_args!("# TYPE agent_body_issue_candidates_total counter"));
-    for (category, severity, count) in issue_cands {
-        append_line(
-            &mut out,
-            format_args!(
-                "agent_body_issue_candidates_total{{category=\"{}\",severity=\"{}\"}} {count}",
-                escape_label(&category),
-                escape_label(&severity)
-            ),
-        );
+    if issue_cands.is_empty() {
+        append_line(&mut out, format_args!("agent_body_issue_candidates_total{{category=\"none\",severity=\"none\"}} 0"));
+    } else {
+        for (category, severity, count) in issue_cands {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_issue_candidates_total{{category=\"{}\",severity=\"{}\"}} {count}",
+                    escape_label(&category),
+                    escape_label(&severity)
+                ),
+            );
+        }
     }
 
     let issue_subs = crate::feedback::issue_flywheel::issue_submissions_metrics_snapshot();
     append_line(&mut out, format_args!("# HELP agent_body_issue_submissions_total Cumulative issue flywheel submission/validation actions."));
     append_line(&mut out, format_args!("# TYPE agent_body_issue_submissions_total counter"));
-    for (action, outcome, count) in issue_subs {
-        append_line(
-            &mut out,
-            format_args!(
-                "agent_body_issue_submissions_total{{action=\"{}\",outcome=\"{}\"}} {count}",
-                escape_label(&action),
-                escape_label(&outcome)
-            ),
-        );
+    if issue_subs.is_empty() {
+        append_line(&mut out, format_args!("agent_body_issue_submissions_total{{action=\"none\",outcome=\"none\"}} 0"));
+    } else {
+        for (action, outcome, count) in issue_subs {
+            append_line(
+                &mut out,
+                format_args!(
+                    "agent_body_issue_submissions_total{{action=\"{}\",outcome=\"{}\"}} {count}",
+                    escape_label(&action),
+                    escape_label(&outcome)
+                ),
+            );
+        }
     }
 
     append_line(&mut out, format_args!("# HELP agent_body_evolution_slow_drift_alerts Number of active slow-drift alerts against recent v2_endgame snapshots."));

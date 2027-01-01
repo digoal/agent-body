@@ -319,6 +319,103 @@ pub fn commit_saga(
     Ok(())
 }
 
+/// 校验并执行已注册单步 Saga 补偿器（内置快照回滚器或受 shell_guard 校验的直调命令）。
+fn run_registered_step_compensator(step: &SagaStep) -> Result<()> {
+    let comp = step.compensator.trim();
+    if let Some(snap_id) = comp
+        .strip_prefix("undo_checkpoint:")
+        .or_else(|| comp.strip_prefix("snapshot:"))
+    {
+        let snap_id = snap_id.trim();
+        if snap_id.is_empty() {
+            anyhow::bail!(
+                "Saga 步骤 `{}` 的内置快照补偿器 `{}` 缺少 snapshot_id",
+                step.step_id,
+                step.compensator
+            );
+        }
+        let cfg = crate::config::Config::load_effective_or_default();
+        crate::hooks::undo_checkpoint::rollback_snapshot(&cfg, snap_id, false)
+            .with_context(|| format!("回滚快照 `{snap_id}` 失败"))?;
+        return Ok(());
+    }
+
+    if !step.undo_command.is_empty() {
+        let program = step.undo_command[0].trim();
+        if program.is_empty() {
+            anyhow::bail!(
+                "Saga 步骤 `{}` 的 undo_command[0] 为空，拒绝执行",
+                step.step_id
+            );
+        }
+        let joined = step.undo_command.join(" ");
+        let analysis = crate::hooks::shell_guard::analyze_shell_command(&joined, None);
+        if analysis.requires_guard() {
+            let reason = analysis
+                .destructive_reason
+                .map(str::to_string)
+                .or_else(|| {
+                    analysis
+                        .critical_path_hits
+                        .first()
+                        .map(|(p, r)| format!("critical_path:{p}:{r}"))
+                })
+                .or_else(|| analysis.has_opaque_write.then(|| "opaque_write".to_string()))
+                .or_else(|| analysis.listen_port.map(|p| format!("listen_port:{p}")))
+                .or_else(|| {
+                    (!analysis.write_targets.is_empty())
+                        .then(|| format!("write_targets:{}", analysis.write_targets.join(",")))
+                })
+                .unwrap_or_else(|| "guarded".to_string());
+            anyhow::bail!(
+                "Saga 步骤 `{}` 的 undo_command 被 shell_guard 拦截（{reason}）",
+                step.step_id
+            );
+        }
+        let out = std::process::Command::new(program)
+            .args(&step.undo_command[1..])
+            .output()
+            .with_context(|| format!("执行 Saga 补偿命令 `{program}` 失败"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            anyhow::bail!(
+                "Saga 步骤 `{}` 补偿命令 `{program}` 退出异常 (status={}): {}",
+                step.step_id,
+                out.status,
+                truncate_utf8_bytes(stderr.trim(), MAX_DETAIL_BYTES)
+            );
+        }
+        return Ok(());
+    }
+
+    anyhow::bail!(
+        "Saga 步骤 `{}` (compensator=`{}`) 未绑定可执行 undo_command 或内置快照回滚器，拒绝伪造成功补偿",
+        step.step_id,
+        step.compensator
+    )
+}
+
+/// 按严格 LIFO 逆序执行已注册的 Saga 补偿动作（Fail-Closed）。
+/// 任何未绑定可执行补偿器或执行失败的步骤都会被标为 `Failed`，Saga 整体标为 `Aborted`，
+/// 遥测发射 `compensate_step`/`failed` 与 `saga_close`/`aborted`，并返回 `Err`。
+pub fn execute_registered_saga_compensation(
+    storage: &Storage,
+    saga_id: &str,
+    client: &str,
+) -> Result<SagaRecord> {
+    let res = execute_saga_compensation(storage, saga_id, client, run_registered_step_compensator)?;
+    if !res.failed_steps.is_empty() || res.final_state != SagaState::Compensated {
+        anyhow::bail!(
+            "Saga `{}` 补偿失败（状态已标记为 {}，失败步骤={}）",
+            saga_id,
+            res.final_state.as_str(),
+            res.failed_steps.join(", ")
+        );
+    }
+    get_saga(storage, saga_id)
+        .with_context(|| format!("补偿完成后未能读取 Saga 记录: {saga_id}"))
+}
+
 /// 按严格 LIFO 逆序执行指定 Saga 的所有已记录 Savepoint 补偿回调。
 pub fn execute_saga_compensation<F>(
     storage: &Storage,

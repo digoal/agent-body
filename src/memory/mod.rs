@@ -129,10 +129,44 @@ struct SanitizedMemoryDraft<'a> {
 /// 从 `fact` 正文中提取主体前缀（按常见赋值/陈述分隔符切分），长度 < 4 字符时返回 None 避免误匹配。
 pub fn extract_fact_subject(content: &str) -> Option<String> {
     let trimmed = content.trim();
-    let sep_pos = ['：', ':', '=', '是', '为']
-        .iter()
-        .filter_map(|&ch| trimmed.find(ch))
-        .min()?;
+    let mut best: Option<usize> = None;
+    for sep in ['：', ':', '=', '是', '为'] {
+        for (idx, _) in trimmed.match_indices(sep) {
+            if sep == '=' {
+                let lhs = trimmed[..idx].trim();
+                // 仅将无空白左侧视为键值赋值（如 primary_db=postgres / pg.port = 5432），
+                // 避免自由文本日志 "stress memory payload worker=1 idx=2" 误撞主体
+                if lhs.chars().any(char::is_whitespace) {
+                    continue;
+                }
+            } else if sep == ':' {
+                let after = &trimmed[idx + 1..];
+                // 跳过 URI scheme（如 https:// / postgres://）
+                if after.starts_with("//") {
+                    continue;
+                }
+                // 跳过数字紧邻冒号（如 12:30:00 / 127.0.0.1:8080）
+                let prev_digit = trimmed[..idx]
+                    .chars()
+                    .next_back()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false);
+                let next_digit = after
+                    .chars()
+                    .next()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false);
+                if prev_digit && next_digit {
+                    continue;
+                }
+            }
+            if best.map(|b| idx < b).unwrap_or(true) {
+                best = Some(idx);
+            }
+            break;
+        }
+    }
+    let sep_pos = best?;
     let subj = trimmed[..sep_pos].trim();
     if subj.chars().count() < 4 {
         None

@@ -720,9 +720,9 @@ pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
         return Ok(VerifyReport {
             path: display,
             total: 0,
-            ok: true,
+            ok: false,
             broken_at: None,
-            reason: "账本不存在（尚无记录）".to_string(),
+            reason: "审计哈希链账本文件不存在（fail-closed：无法验证完整性）".to_string(),
             signed: 0,
         });
     }
@@ -962,7 +962,7 @@ mod tests {
     fn append_verify_and_tamper_detection() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("audit_chain.jsonl");
-        assert!(verify(&p).unwrap().ok);
+        assert!(!verify(&p).unwrap().ok);
         for i in 0..5 {
             assert!(append_record(&p, &rec(&format!("a{}", i), true)).unwrap().is_some());
         }

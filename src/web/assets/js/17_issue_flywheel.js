@@ -93,8 +93,14 @@
         });
       });
     } catch (e) {
-      summary.innerHTML = '<span class="badge" style="background:#fee2e2;color:#991b1b;">加载失败</span>';
-      box.innerHTML = '<div class="empty">读取 Issue 候选失败：' + esc((e && e.message) || e) + "</div>";
+      var msg = (e && e.message) || String(e || "");
+      var isAuth = msg.includes("401") || msg.toLowerCase().includes("unauthorized");
+      summary.innerHTML = isAuth
+        ? '<span class="badge" style="background:#fef3c7;color:#92400e;">需要鉴权 Token</span>'
+        : '<span class="badge" style="background:#fee2e2;color:#991b1b;">加载失败</span>';
+      box.innerHTML = isAuth
+        ? '<div class="empty">请先在右上角配置 Web Bearer Token 后刷新查看 Issue 候选。</div>'
+        : '<div class="empty">读取 Issue 候选失败：' + esc(msg) + "</div>";
     }
   }
 
@@ -185,7 +191,7 @@
       });
     });
     var viewBody = fwEl("view-body");
-    if (viewBody && !_fwLoadedOnce) {
+    if (viewBody && viewBody.classList.contains("active") && !_fwLoadedOnce) {
       _fwLoadedOnce = true;
       loadIssueFlywheelCandidates();
     }

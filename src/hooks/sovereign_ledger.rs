@@ -1159,7 +1159,7 @@ mod tests {
         assert_eq!(core.len(), 10);
         let core_json = serde_json::to_string(&core).expect("serialize core schemas");
         assert!(
-            core_json.len() < 3_600,
+            core_json.len() < 4_096,
             "core schema bloat: {} bytes",
             core_json.len()
         );
