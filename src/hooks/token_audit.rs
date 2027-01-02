@@ -263,7 +263,7 @@ impl TokenAuditAnalyzer {
             .or_else(|_| env::var("USERPROFILE"))
             .unwrap_or_else(|_| "/tmp".to_string());
         let home_p = PathBuf::from(home);
-        let data_dir = crate::config::default_data_dir();
+        let data_dir = crate::config::effective_data_dir();
         Self {
             cache_dir: data_dir.join("tmp").join("token_audit"),
             ledger_dir: data_dir.join("tmp").join("read_ledger"),

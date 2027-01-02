@@ -360,9 +360,14 @@ fn shell_single_quote(input: &str) -> String {
 
 fn wrap_with_distill(cmd: &str, kind: DistillKind, max_lines: usize, max_bytes: usize) -> String {
     let bin = crate::hooks::distill::resolve_distill_bin();
+    let cfg_flag = match crate::hooks::client_gen::ClientHookGenerator::resolved_process_config_abs() {
+        Some(abs_cfg) => format!(" -c {}", shell_single_quote(&abs_cfg)),
+        None => String::new(),
+    };
     format!(
-        "{} distill --kind {} --max-lines {} --max-bytes {} --shell {}",
+        "{}{} distill --kind {} --max-lines {} --max-bytes {} --shell {}",
         bin,
+        cfg_flag,
         kind.as_str(),
         max_lines,
         max_bytes,

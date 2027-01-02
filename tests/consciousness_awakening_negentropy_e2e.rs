@@ -1616,3 +1616,37 @@ fn d25_honest_thermodynamics_ledger_separates_tier0_and_crystal_delta() {
     );
     assert_eq!(th.hypotheses_pending, 1, "expected 1 pending hypothesis: {th:?}");
 }
+
+#[test]
+fn d26_negentropy_yield_is_zero_when_no_tokens_were_spent_even_with_positive_delta() {
+    use agent_body::body::consciousness_status_report;
+
+    let storage = seeded_storage();
+    let cfg = low_threshold_cfg();
+    let imp = staged_impulse(&storage, &cfg);
+    let settled = settle_awakening(
+        &storage,
+        &cfg,
+        SettleAwakeningInput {
+            impulse_id: imp.impulse_id,
+            monologue_summary: "零 Token 离线结算 k1 冲突，核验收益率不被虚高。".to_string(),
+            evidence_refs: vec!["mem:e2e-k1-a".to_string(), "conflict:k1".to_string()],
+            resolved_conflicts: vec!["conflict:k1".to_string()],
+            proposed_memory_note: Some("d26 crystal".to_string()),
+            expected_prediction: Some("zero_conflicts:k1".to_string()),
+            tokens_spent: 0,
+            driver_id: Some("e2e-d26".to_string()),
+            dry_run: false,
+        },
+    )
+    .expect("settle d26");
+    assert!(settled.accepted && settled.delta_f > 0.0, "{settled:?}");
+
+    let th = consciousness_status_report(&storage, &cfg, 10).thermodynamics;
+    assert!(th.cumulative_negentropy_delta > 0.0, "{th:?}");
+    assert_eq!(th.tokens_used_24h, 0, "{th:?}");
+    assert_eq!(
+        th.negentropy_yield_per_1k_tok, 0.0,
+        "0 tokens spent must not report inflated yield: {th:?}"
+    );
+}

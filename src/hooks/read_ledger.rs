@@ -213,7 +213,7 @@ impl ReadLedgerStore {
     /// 构造宿主机默认目录 (`~/.agent-body/tmp/read_ledger`)
     pub fn default_host() -> Self {
         Self {
-            base_dir: crate::config::default_data_dir()
+            base_dir: crate::config::effective_data_dir()
                 .join("tmp")
                 .join("read_ledger"),
         }

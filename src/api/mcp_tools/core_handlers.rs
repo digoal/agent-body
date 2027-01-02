@@ -97,7 +97,17 @@ impl McpToolRegistry {
                     .to_string();
                 let name_arg = args.get("name").and_then(|v| v.as_str()).unwrap_or("unnamed").to_string();
                 let intent = args.get("intent").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let security_level = args.get("security_level").and_then(|v| v.as_str()).unwrap_or("internal").to_string();
+                let security_level = args
+                    .get("security_level")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        crate::config::Config::load_effective_or_default()
+                            .placement
+                            .default_security_level
+                    });
 
                 let req = PlacementRequest {
                     object_type,

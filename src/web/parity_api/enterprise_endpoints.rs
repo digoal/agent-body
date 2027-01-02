@@ -101,6 +101,29 @@ pub fn handle_body_approvals_decide(
     verified_principal: Option<&VerifiedPrincipal>,
     oidc_enabled: bool,
 ) -> HttpResponse {
+    let approver_token = std::env::var("AGENT_BODY_APPROVER_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    handle_body_approvals_decide_with_approver_token(
+        req,
+        storage,
+        auth_token,
+        verified_principal,
+        oidc_enabled,
+        approver_token.as_deref(),
+    )
+}
+
+/// 可注入独立 `approver_token` 的 HITL 审批裁决入口（供测试并发隔离与静态 Token 职责分离复用）。
+pub fn handle_body_approvals_decide_with_approver_token(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+    auth_token: &Option<String>,
+    verified_principal: Option<&VerifiedPrincipal>,
+    oidc_enabled: bool,
+    approver_token: Option<&str>,
+) -> HttpResponse {
     if verified_principal.is_none() {
         if let Some(resp) = check_auth(req, auth_token) {
             return resp;
@@ -121,6 +144,17 @@ pub fn handle_body_approvals_decide(
             )
         }
     };
+    let target_req = list_pending_approvals(storage.as_ref())
+        .into_iter()
+        .find(|r| r.request_id == body.request_id);
+    let real_requested_by = target_req.as_ref().map(|r| r.requested_by.as_str());
+    let req_agent_id = req
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-agent-id"))
+        .map(|(_, v)| v.trim())
+        .filter(|s| !s.is_empty());
+
     if status == ApprovalRequestStatus::Approved {
         let has_agent_session = req
             .headers
@@ -146,6 +180,32 @@ pub fn handle_body_approvals_decide(
                 StatusCode::FORBIDDEN,
                 "Forbidden: OIDC human strong authentication is required to approve HITL requests",
             );
+        }
+        if verified_principal.is_none() {
+            match approver_token.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(expected) => {
+                    let supplied_tok = req
+                        .headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("x-agent-body-approver-token"))
+                        .map(|(_, v)| v.trim())
+                        .unwrap_or("");
+                    if supplied_tok.is_empty()
+                        || !crate::mesh::auth::constant_time_eq(supplied_tok, expected)
+                    {
+                        return WebResponse::error(
+                            StatusCode::FORBIDDEN,
+                            "Forbidden: missing or invalid X-Agent-Body-Approver-Token for static token approval",
+                        );
+                    }
+                }
+                None => {
+                    return WebResponse::error(
+                        StatusCode::FORBIDDEN,
+                        "Forbidden: remote HITL approval in static --auth-token mode requires OIDC, AGENT_BODY_APPROVER_TOKEN, or local CLI (`agent-body body approval-decide`)",
+                    );
+                }
+            }
         }
     }
     let effective_decided_by = if let Some(principal) = verified_principal {
@@ -184,7 +244,7 @@ pub fn handle_body_approvals_decide(
                 "decided_by is required when approving without OIDC principal",
             );
         };
-        if let Err(err) = validate_human_approver_identity(supplied, None, None) {
+        if let Err(err) = validate_human_approver_identity(supplied, real_requested_by, req_agent_id) {
             return WebResponse::error(StatusCode::BAD_REQUEST, &err.to_string());
         }
         supplied.to_string()

@@ -99,13 +99,17 @@ fn test_microkernel_registration_and_security_guards() {
 
 #[test]
 fn test_live_seekdb_mvcc_bitemporal_tombstone_and_hybrid() {
-    let url = match std::env::var("AGENT_BODY_TEST_SEEKDB_URL") {
+    let url = match std::env::var("AGENT_BODY_SEEKDB_TEST_DSN")
+        .or_else(|_| std::env::var("AGENT_BODY_TEST_SEEKDB_URL"))
+    {
         Ok(u) if !u.trim().is_empty() => u,
         _ => {
             if std::env::var("AGENT_BODY_REQUIRE_SEEKDB").as_deref() == Ok("1") {
-                panic!("AGENT_BODY_REQUIRE_SEEKDB=1 但未设置 AGENT_BODY_TEST_SEEKDB_URL");
+                panic!("AGENT_BODY_REQUIRE_SEEKDB=1 但未设置 AGENT_BODY_SEEKDB_TEST_DSN");
             }
-            eprintln!("跳过真实 SeekDB 回归（未设置 AGENT_BODY_TEST_SEEKDB_URL）");
+            eprintln!(
+                "[SKIPPED] test_live_seekdb_mvcc_bitemporal_tombstone_and_hybrid: set AGENT_BODY_SEEKDB_TEST_DSN (or AGENT_BODY_REQUIRE_SEEKDB=1 in strict CI)"
+            );
             return;
         }
     };

@@ -215,6 +215,7 @@ impl BodyDaemon {
 
     /// 启动常驻后台守护进程主循环
     pub async fn run(&self) -> Result<()> {
+        crate::config::set_process_effective_config(&self.config);
         crate::platform::configure_glibc_allocator_for_daemon();
 
         let lock_dir = self

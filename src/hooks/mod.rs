@@ -16,6 +16,7 @@ pub(crate) mod cognitive_loop;
 pub mod bus;
 pub mod change_window;
 pub mod client_gen;
+pub mod cmd_escape_norm;
 pub(crate) mod client_merge;
 pub(crate) mod client_templates;
 pub(crate) mod client_templates_ext;

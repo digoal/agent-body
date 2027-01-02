@@ -423,6 +423,62 @@ fn is_cjk_char(c: char) -> bool {
     ('\u{4E00}'..='\u{9FFF}').contains(&c)
 }
 
+pub(super) fn is_generic_cjk_bigram(bg: &str) -> bool {
+    is_cjk_stop_bigram(bg)
+        || matches!(
+            bg,
+            "据库" | "数据" | "服务" | "配置" | "系统" | "功能" | "模块" | "默认"
+                | "管理" | "处理" | "支持" | "设置" | "运行" | "执行" | "接口" | "文件"
+                | "代码" | "版本" | "状态" | "策略" | "规则" | "问题" | "方法" | "方案"
+                | "模式" | "工具" | "环境" | "进程" | "节点" | "连接" | "查询" | "日志"
+                | "监控" | "检查" | "记录" | "测试" | "开发" | "生产" | "本地" | "线上"
+                | "当前" | "所有" | "相关" | "其他" | "参数" | "信息" | "内容" | "任务"
+                | "机制" | "逻辑" | "流程" | "结果" | "输出" | "输入" | "路径" | "目录"
+                | "对象" | "结构" | "类型" | "字段" | "用户" | "项目" | "工程" | "组件"
+                | "插件" | "脚本" | "程序" | "应用" | "网络" | "请求" | "响应" | "错误"
+                | "异常" | "告警" | "资源" | "权限" | "安全" | "验证" | "更新" | "修改"
+                | "删除" | "新增" | "创建" | "启动" | "停止" | "重启" | "部署" | "发布"
+        )
+}
+
+/// 抽取 >= 3 字具体领域 CJK 词片段（剥离极性与泛化噪声并按噪声断词），用于防止双字碎片跨主题误杀。
+pub(super) fn extract_cjk_domain_trigrams(text: &str) -> BTreeSet<String> {
+    let mut cleaned_text = text.to_string();
+    for noise in [
+        "禁止使用", "严禁使用", "允许使用", "不要使用", "必须使用", "不能使用", "不允许",
+        "默认使用", "默认采用", "优先使用", "继续使用", "统一使用", "一律使用",
+        "禁止", "严禁", "允许", "启用", "禁用", "使用", "采用", "通过", "进行", "启动",
+        "必须", "不要", "不能", "应该", "需要", "可以", "以及", "或者", "本地",
+        "数据库", "服务端", "服务器", "配置文件", "配置项", "生产环境", "开发环境",
+        "测试环境", "线上环境", "本地开发", "功能模块", "系统配置", "系统内",
+    ] {
+        cleaned_text = cleaned_text.replace(noise, " ");
+    }
+    let mut out = BTreeSet::new();
+    let mut run = String::new();
+    for ch in cleaned_text.chars().chain(std::iter::once(' ')) {
+        if is_cjk_char(ch) {
+            run.push(ch);
+        } else if !run.is_empty() {
+            let chars: Vec<char> = run.chars().collect();
+            if chars.len() >= 3 {
+                for win in chars.windows(3) {
+                    let tg: String = win.iter().collect();
+                    out.insert(tg);
+                }
+            }
+            run.clear();
+        }
+    }
+    out
+}
+
+pub(super) fn has_specific_cjk_topic_overlap(a: &str, b: &str) -> bool {
+    let ta = extract_cjk_domain_trigrams(a);
+    let tb = extract_cjk_domain_trigrams(b);
+    ta.intersection(&tb).next().is_some()
+}
+
 fn is_cjk_stop_bigram(bg: &str) -> bool {
     matches!(
         bg,

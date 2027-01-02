@@ -224,7 +224,21 @@ fn check_shim_policy(
     cwd: Option<&str>,
     storage: Option<&Storage>,
 ) -> Option<BusVerdict> {
-    // 1. 复用 ShellGuard 关键系统/凭据写入路径检测
+    // 1. 复用 ShellGuard 关键系统/凭据写入路径检测；含 ANSI-C 转义时优先执行归一化拦截
+    let db_hint = storage.map(|_| crate::config::Config::load_effective_or_default().db_path);
+    if raw_cmdline.contains("$'") {
+        if let Some((code, reason)) = crate::hooks::cmd_escape_norm::check_command_bypass_and_persistence(
+            raw_cmdline,
+            cwd,
+            db_hint.as_deref(),
+        ) {
+            return Some(BusVerdict::Deny {
+                code: format!("SHIM_{code}"),
+                reason,
+                recovery_hint: "Avoid persistence paths, ANSI-C obfuscation, staged download-and-execute, or git/psql bypass flags.".to_string(),
+            });
+        }
+    }
     let analysis = analyze_shell_command(raw_cmdline, cwd);
     if let Some((path, desc)) = analysis.critical_path_hits.first() {
         return Some(BusVerdict::Deny {
@@ -261,6 +275,19 @@ fn check_shim_policy(
     };
     if cmd_verdict.is_some() {
         return cmd_verdict;
+    }
+
+    // 3.5 纵深兜底：持久化写入、分步下载执行、工作区根目录删除与绕过检测
+    if let Some((code, reason)) = crate::hooks::cmd_escape_norm::check_command_bypass_and_persistence(
+        raw_cmdline,
+        cwd,
+        db_hint.as_deref(),
+    ) {
+        return Some(BusVerdict::Deny {
+            code: format!("SHIM_{code}"),
+            reason,
+            recovery_hint: "Avoid persistence paths, ANSI-C obfuscation, staged download-and-execute, or git/psql bypass flags.".to_string(),
+        });
     }
 
     // 4. 纵深兜底：复用 ShellGuard 通用破坏性词法规则（覆盖上述专有规则之外的破坏性模式）

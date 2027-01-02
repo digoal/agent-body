@@ -165,12 +165,15 @@ def extract_manifest() -> dict:
     ) if (ROOT / "docs/design_doc").is_dir() else []
     latest_design_spec = design_specs[-1].name if design_specs else ""
 
-    verified_test_count = 414
-    guide_p = ROOT / "EVOLUTION_GUIDE.md"
-    if guide_p.exists():
-        gm = re.search(r"verified_tests=(\d+)", guide_p.read_text(encoding="utf-8"))
-        if gm:
-            verified_test_count = int(gm.group(1))
+    # v1.7.2: 测试基线动态统计（静态 #[test] / #[tokio::test]），口径 = src + tests + kernel + contrib。
+    # 不再读取 EVOLUTION_GUIDE.md 的手写锚点，避免“数字文档互抄”式漂移；锚点由 check_drift 反向校验。
+    verified_test_count = 0
+    test_re = re.compile(r"^\s*#\[(?:tokio::)?test\b", re.M)
+    for _d in ("src", "tests", "kernel", "contrib"):
+        for _f in (ROOT / _d).rglob("*.rs"):
+            if "target" in _f.parts:
+                continue
+            verified_test_count += len(test_re.findall(_f.read_text(encoding="utf-8", errors="ignore")))
 
     return {
         "app_version": app_version,
@@ -796,6 +799,40 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                         errors.append(
                             f"[Check L] docs/manual/03-cli-reference.md 缺少子命令 '{prefix}{kebab}'"
                         )
+
+
+    # Check M (v1.7.2): src/web 生产路由表与 docs/manual/08-web-dashboard.md 双向对账
+    web_doc = ROOT / "docs/manual/08-web-dashboard.md"
+    if web_doc.exists():
+        wtxt = web_doc.read_text(encoding="utf-8")
+        routes: set[str] = set()
+        for rs_file in (ROOT / "src/web").rglob("*.rs"):
+            prod = rs_file.read_text(encoding="utf-8", errors="ignore").split("#[cfg(test)]")[0]
+            routes.update(re.findall(r'Method::\w+,\s*"(/api/v1/[^"]+)"', prod))
+        undocumented = sorted(p for p in routes if p not in wtxt)
+        if undocumented:
+            errors.append(
+                f"[Check M] docs/manual/08-web-dashboard.md 缺少 {len(undocumented)} 条已注册 REST 路由: "
+                + ", ".join(undocumented[:6]) + (" ..." if len(undocumented) > 6 else "")
+            )
+
+    # Check N (v1.7.2): EVOLUTION_GUIDE MANIFEST 锚点 verified_tests 与动态统计一致；
+    # 活跃文档与 Rust 源码不得残留“43 个原生 MCP 工具”类硬编码。
+    guide_p = ROOT / "EVOLUTION_GUIDE.md"
+    if guide_p.exists():
+        gm = re.search(r"verified_tests=(\d+)", guide_p.read_text(encoding="utf-8"))
+        if gm and int(gm.group(1)) != manifest["counts"]["verified_tests"]:
+            errors.append(
+                f"[Check N] EVOLUTION_GUIDE.md MANIFEST verified_tests={gm.group(1)} 与动态统计 {manifest['counts']['verified_tests']} 不一致"
+            )
+    stale_43 = re.compile(r"(?<![0-9.])43 ?(个原生 ?MCP|个 ?MCP|MCP 工具|个原生工具|tools\b)")
+    for scan_root in ("src", "README.md", "INSTALL.md", "docs/manual", "docs/arch", "skills"):
+        sp = ROOT / scan_root
+        targets = [sp] if sp.is_file() else (list(sp.rglob("*.rs")) + list(sp.rglob("*.md")) + list(sp.rglob("*.js")) if sp.exists() else [])
+        for tp in targets:
+            for ln, line in enumerate(tp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if stale_43.search(line) and not any(k in line for k in ("历史", "v1.4", "早期", "基线为 43", "曾")):
+                    errors.append(f"[Check N] {tp.relative_to(ROOT).as_posix()}:{ln} 残留过期 '43 个 MCP 工具' 硬编码")
 
     return errors
 

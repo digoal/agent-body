@@ -45,17 +45,22 @@ impl Default for AiopsProbeConfig {
         host_labels.insert("env".to_string(), "prod".to_string());
 
         let mut tokens = BTreeMap::new();
-        tokens.insert(
-            "local-probe-token".to_string(),
-            PrincipalPolicy {
-                caller_id: "probe-operator".to_string(),
-                tenant_id: Some("dept-default".to_string()),
-                project_id: None,
-                env: Some("prod".to_string()),
-                roles: vec!["operator".to_string()],
-                allowed_entity_types: vec!["*".to_string()],
-            },
-        );
+        if let Ok(tok) = std::env::var("AGENT_BODY_PROBE_TOKEN") {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                tokens.insert(
+                    trimmed.to_string(),
+                    PrincipalPolicy {
+                        caller_id: "probe-operator".to_string(),
+                        tenant_id: Some("dept-default".to_string()),
+                        project_id: None,
+                        env: Some("prod".to_string()),
+                        roles: vec!["operator".to_string()],
+                        allowed_entity_types: vec!["*".to_string()],
+                    },
+                );
+            }
+        }
 
         Self {
             root_path: PathBuf::from("/"),
@@ -224,9 +229,30 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     let script_path = tmp.join("cmdb_ticket_fdw.py");
     write_sample(&script_path, CMDB_TICKET_FDW_SCRIPT)?;
 
+    let selfcheck_token = format!(
+        "selfcheck-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let mut selfcheck_tokens = BTreeMap::new();
+    selfcheck_tokens.insert(
+        selfcheck_token.clone(),
+        PrincipalPolicy {
+            caller_id: "probe-selfcheck".to_string(),
+            tenant_id: Some("dept-default".to_string()),
+            project_id: None,
+            env: Some("prod".to_string()),
+            roles: vec!["operator".to_string()],
+            allowed_entity_types: vec!["*".to_string()],
+        },
+    );
     let cfg = AiopsProbeConfig {
         root_path: root,
         host_id: "selfcheck-node".to_string(),
+        tokens: selfcheck_tokens,
         track_b_script: Some(script_path),
         ..Default::default()
     };
@@ -249,7 +275,7 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     let auth = ClientAuthContext {
         transport: TransportKind::Internal,
         cert: None,
-        bearer_token: Some("local-probe-token".to_string()),
+        bearer_token: Some(selfcheck_token.clone()),
         method: "GET".to_string(),
         path: "/api/v1/fdw".to_string(),
         is_loopback: true,
@@ -280,7 +306,7 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     let pack = probe_rt.runtime.handle_http(&HttpRequest {
         method: "POST".to_string(),
         path: "/api/v1/aiops/evidence-pack".to_string(),
-        bearer_token: Some("local-probe-token".to_string()),
+        bearer_token: Some(selfcheck_token.clone()),
         is_loopback: true,
         body: serde_json::json!({"host_id": "selfcheck-node"}),
     });
@@ -299,7 +325,7 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     let metrics_resp = probe_rt.runtime.handle_http(&HttpRequest {
         method: "GET".to_string(),
         path: "/api/v1/obs/metrics".to_string(),
-        bearer_token: Some("local-probe-token".to_string()),
+        bearer_token: Some(selfcheck_token.clone()),
         is_loopback: true,
         body: serde_json::json!({"format": "prometheus"}),
     });
@@ -314,7 +340,7 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     let diag_resp = probe_rt.runtime.handle_http(&HttpRequest {
         method: "POST".to_string(),
         path: "/api/v1/obs/diagnose".to_string(),
-        bearer_token: Some("local-probe-token".to_string()),
+        bearer_token: Some(selfcheck_token),
         is_loopback: true,
         body: serde_json::json!({"limit": 10}),
     });

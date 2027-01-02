@@ -134,7 +134,9 @@ impl PreflightChecker {
         // 1. 必选依赖检查 (Required)
         Self::check_procfs(&mut report);
         Self::check_inotify(&mut report);
+        Self::check_config_file(&mut report, data_dir, config);
         Self::check_data_dir(&mut report, data_dir);
+        Self::check_db_file_access(&mut report, data_dir, config);
         Self::check_sqlite(&mut report);
 
         // 2. 可选依赖检查 (Optional)
@@ -438,17 +440,135 @@ impl PreflightChecker {
         }
     }
 
-    /// 检查数据存储目录可写性（未初始化时不主动创建目录，保持零写盘）
-    pub fn check_data_dir(report: &mut PreflightReport, data_dir: &Path) {
-        if !data_dir.exists() {
-            report.add(CheckItem {
-                name: "数据存储目录写入权限".to_string(),
-                category: CheckCategory::Optional,
-                status: CheckStatus::Warn,
-                message: format!("数据目录 {:?} 尚未初始化（未写入任何文件）", data_dir),
-                remedy: Some("请先运行 `agent-body init` 初始化状态目录".to_string()),
-            });
+    /// 检查配置文件可读性与未知键告警（区分 NotFound 与 PermissionDenied）
+    pub fn check_config_file(
+        report: &mut PreflightReport,
+        data_dir: &Path,
+        _config: Option<&crate::config::Config>,
+    ) {
+        let cfg_path = crate::config::process_config_path()
+            .unwrap_or_else(|| data_dir.join("config.toml"));
+        match fs::metadata(&cfg_path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.add(CheckItem {
+                    name: "配置文件完整性与权限".to_string(),
+                    category: CheckCategory::Optional,
+                    status: CheckStatus::Warn,
+                    message: format!("未找到配置文件 {:?}（将使用默认配置）", cfg_path),
+                    remedy: Some("如需持久化自定义配置，请执行 `agent-body init`".to_string()),
+                });
+            }
+            Err(e) => {
+                report.add(CheckItem {
+                    name: "配置文件完整性与权限".to_string(),
+                    category: CheckCategory::Required,
+                    status: CheckStatus::Fail,
+                    message: format!("无法访问配置文件 {:?}: {}", cfg_path, e),
+                    remedy: Some(format!("请检查配置文件属主与读权限: chmod u+r {:?}", cfg_path)),
+                });
+            }
+            Ok(_) => {
+                if let Err(e) = fs::OpenOptions::new().read(true).open(&cfg_path) {
+                    report.add(CheckItem {
+                        name: "配置文件完整性与权限".to_string(),
+                        category: CheckCategory::Required,
+                        status: CheckStatus::Fail,
+                        message: format!("无法读取配置文件 {:?}: {}", cfg_path, e),
+                        remedy: Some(format!("请检查配置文件读权限: chmod u+r {:?}", cfg_path)),
+                    });
+                    return;
+                }
+                let unknown = crate::config::check_unknown_config_keys(&cfg_path);
+                if unknown.is_empty() {
+                    report.add(CheckItem {
+                        name: "配置文件完整性与权限".to_string(),
+                        category: CheckCategory::Optional,
+                        status: CheckStatus::Pass,
+                        message: format!("配置文件 {:?} 可读且无未知键", cfg_path),
+                        remedy: None,
+                    });
+                } else {
+                    report.add(CheckItem {
+                        name: "配置文件完整性与权限".to_string(),
+                        category: CheckCategory::Optional,
+                        status: CheckStatus::Warn,
+                        message: format!(
+                            "配置文件 {:?} 包含 {} 个未知键（将被忽略）: {}",
+                            cfg_path,
+                            unknown.len(),
+                            unknown.join(", ")
+                        ),
+                        remedy: Some("请核对 config.toml 字段拼写并移除过时键".to_string()),
+                    });
+                }
+            }
+        }
+    }
+
+    /// 检查数据库文件权限（区分 NotFound 与 PermissionDenied）
+    pub fn check_db_file_access(
+        report: &mut PreflightReport,
+        data_dir: &Path,
+        config: Option<&crate::config::Config>,
+    ) {
+        let is_sqlite = config
+            .map(|c| c.storage.provider.eq_ignore_ascii_case("sqlite"))
+            .unwrap_or(true);
+        if !is_sqlite {
             return;
+        }
+        let db_path = config
+            .map(|c| c.db_path.clone())
+            .unwrap_or_else(|| data_dir.join("body.db"));
+        match fs::metadata(&db_path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                report.add(CheckItem {
+                    name: "SQLite 数据库文件权限".to_string(),
+                    category: CheckCategory::Required,
+                    status: CheckStatus::Fail,
+                    message: format!("无法访问数据库文件 {:?}: {}", db_path, e),
+                    remedy: Some(format!("请检查数据库文件属主与权限: chmod 600 {:?}", db_path)),
+                });
+            }
+            Ok(_) => {
+                if let Err(e) = fs::OpenOptions::new().read(true).write(true).open(&db_path) {
+                    report.add(CheckItem {
+                        name: "SQLite 数据库文件权限".to_string(),
+                        category: CheckCategory::Required,
+                        status: CheckStatus::Fail,
+                        message: format!("数据库文件 {:?} 不可读写: {}", db_path, e),
+                        remedy: Some(format!("请修复数据库文件权限: chmod 600 {:?}", db_path)),
+                    });
+                }
+            }
+        }
+    }
+
+    /// 检查数据存储目录可写性（区分 NotFound 与 PermissionDenied；未初始化时不主动创建目录，保持零写盘）
+    pub fn check_data_dir(report: &mut PreflightReport, data_dir: &Path) {
+        match fs::metadata(data_dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.add(CheckItem {
+                    name: "数据存储目录写入权限".to_string(),
+                    category: CheckCategory::Optional,
+                    status: CheckStatus::Warn,
+                    message: format!("数据目录 {:?} 尚未初始化（未写入任何文件）", data_dir),
+                    remedy: Some("请先运行 `agent-body init` 初始化状态目录".to_string()),
+                });
+                return;
+            }
+            Err(e) => {
+                report.add(CheckItem {
+                    name: "数据存储目录写入权限".to_string(),
+                    category: CheckCategory::Required,
+                    status: CheckStatus::Fail,
+                    message: format!("无法访问数据目录 {:?}: {}", data_dir, e),
+                    remedy: Some(format!("请检查数据目录属主或权限: chmod 700 {:?}", data_dir)),
+                });
+                return;
+            }
+            Ok(_) => {}
         }
 
         // 测试创建并删除临时标记文件
@@ -807,5 +927,21 @@ mod tests {
             );
         }
         assert!(report.items.iter().any(|i| i.name.contains("Agent Body")));
+    }
+
+    #[test]
+    fn test_check_config_file_warns_unknown_keys() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg_path = tmp.path().join("config.toml");
+        std::fs::write(&cfg_path, "unknown_wave1a_key = 123\n").expect("write cfg");
+        let mut report = PreflightReport::new();
+        PreflightChecker::check_config_file(&mut report, tmp.path(), None);
+        let item = report
+            .items
+            .iter()
+            .find(|i| i.name == "配置文件完整性与权限")
+            .expect("config check item");
+        assert_eq!(item.status, CheckStatus::Warn);
+        assert!(item.message.contains("unknown_wave1a_key"));
     }
 }

@@ -3,9 +3,9 @@
 > **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计、可验收的物理身体。**  
 > **六大生理器官 + 第七涌现中枢 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh，外加由它们涌现出的**第七中枢「意识觉醒 · 自动逆熵」**（RFC 42，默认 0 后台 Token）——让 AI 安全接入企业业务流程（工单 / CMDB / CI-CD / 数据库 / 研发运维），把对话模型变成**可上岗、可交接、可撤回、可追责、可验收**的 Agent 数字员工。
 
-[![Version](https://img.shields.io/badge/Version-v1.7.1-245A6B.svg)](docs/releases/v1.7.1.md)
+[![Version](https://img.shields.io/badge/Version-v1.7.2-245A6B.svg)](docs/releases/v1.7.2.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-1710_Total-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-1840_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-47%2F47-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
@@ -62,10 +62,10 @@
 |---|---|---|
 | **业务编排与审批流** | 企业既有 **BPM / ITSM / LangGraph / Dify / CrewAI** | Agent Body **不替代** 业务工作流编排器或主战 ReAct 循环 |
 | **密钥托管与运行隔离** | 企业既有 **Vault / KMS / Docker / gVisor** | Agent Body 仅做句柄引用（`secret_ref` / `[[gateway.secret_bindings]]`）与命令门禁，**不替代** 密钥库或容器沙箱 |
-| **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、热路径反射总线（`reflex_bus`）、FDE 岗位包/`pass^k`/Shadow、A2A-Lite 名片与班次交接（`card`/`shift-dispatch`/`shift-complete`）、`SessionStart` 回执自动验签、OKR/360/HR 适配器、双域审计与 **26 特征** `EvolutionAction` ROI 记分卡 |
+| **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、热路径反射总线（`reflex_bus`）、FDE 岗位包/`pass^k`/Shadow、A2A-Lite 名片与班次交接（`card`/`shift-dispatch`/`shift-complete`）、`SessionStart` 回执自动验签、OKR/360/HR 适配器、双域审计与 **27 特征** `EvolutionAction` ROI 记分卡 |
 | **企业主数据与日志中心** | 企业既有 **OLTP 数据库 / SIEM** | `contrib/` 仅提供按需冻结参考桥接（如 `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket`），不取代企业 SIEM 或 OLTP |
 
-> 注：以上机制均已在 `v1.7.0` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
+> 注：以上机制均已在 `v1.7.2` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
 
 ---
 
@@ -76,12 +76,12 @@
 ### 第 1 步：一键安装
 
 ```bash
-# 方式 A：下载签名 Release（`v1.7.0` 预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+# 方式 A：下载签名 Release（预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
 # 注：默认会隐式执行 `agent-body init --profile core` 并创建 `~/.agent-body/`（仅装二进制加 `-s -- --no-init`；国内加速可在 sh 前传 `AGENT_BODY_MIRROR=https://gh-proxy.com/`）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 方式 B：从源码编译安装旗舰版（`v1.7.0`，含 Batch 1~3 安全/检索/矛盾/契约加固、RFC 28 四领域 MCP 拆分、`mcp --gateway`、`[[gateway.secret_bindings]]`、`shim`、SQLite `fact_key` 写穿演进与语义蒸馏自适应 / 三客户端回放基准；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
+# 方式 B：从源码编译安装旗舰版（`v1.7.2`，需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
 make build && make install
 ```
 
@@ -97,10 +97,10 @@ agent-body init --client claude --profile core
 
 | 档位 | 原生工具数 | `tools/list` 体积 | `body_state` 可用 action | 适用场景 |
 |---|---:|---:|---:|---|
-| **`core`（默认；兼容别名 `minimal`）** | **10** | **`4,024 B`**（含 `annotations`，较 `full` `70,578 B` 省 **`94.3%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
-| **`dev`** | **21** | **`29,195 B`**（省 **`55.5%`**） | **`78`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡（经 4 个领域工具暴露） |
-| **`ops`** | **23** | **`32,427 B`**（省 **`50.6%`**） | **`105`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理（经 4 个领域工具暴露） |
-| **`full`** | **47** | `64.1 KB` (`65,665 B`) | **`105`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
+| **`core`（默认；兼容别名 `minimal`）** | **10** | **`4,024 B`**（含 `annotations`，较 `full` `71,028 B` 省 **`94.3%`**；无 `annotations` `3,589 B`） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
+| **`dev`** | **21** | **`30,739 B`**（省 **`56.7%`**） | **`78`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡（经 4 个领域工具暴露） |
+| **`ops`** | **23** | **`34,093 B`**（省 **`52.0%`**） | **`105`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理（经 4 个领域工具暴露） |
+| **`full`** | **47** | `69.4 KB` (`71,028 B`，`gw_full=70,230 B`) | **`105`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
 
 **跨客户端执行力三档诚实分级**（绝不虚报边界强度，`SovereignLedger` 实时审计）：
 
@@ -227,7 +227,7 @@ flowchart LR
 
 ![Agent 基础设施赛道定位与竞品四象限图](docs/markdown/svg/competitive-quadrant.svg)
 
-| 对比维度 | **Agent Body (`v1.7.0`)** | 记忆/上下文引擎（Mem0 / Letta / Zep / Cognee / OpenViking） | MCP 网关平台（ToolHive / Docker MCP） | 语义护栏 / 云沙箱（NeMo Guardrails / E2B） | 原生助手记忆 / 本地 VFS（IDE 内置 / Beads / AgentFS） |
+| 对比维度 | **Agent Body (`v1.7.2`)** | 记忆/上下文引擎（Mem0 / Letta / Zep / Cognee / OpenViking） | MCP 网关平台（ToolHive / Docker MCP） | 语义护栏 / 云沙箱（NeMo Guardrails / E2B） | 原生助手记忆 / 本地 VFS（IDE 内置 / Beads / AgentFS） |
 |---|---|---|---|---|---|
 | **交付与依赖** | **Rust 单二进制 · 0 外部依赖**（SQLite FTS5 内嵌；可选 PG / DuckDB / SeekDB） | Python/TS/Go；通常需向量库、PG 或图库（Neo4j / FalkorDB） | Go；依赖容器运行时（Docker / K8s） | Python SDK 或云端 MicroVM 集群 | 贴身零配置或 SQLite VFS |
 | **物理感官与并发** | **原生 `/proc` · 端口防撞 · WFG 死锁 · 零 eBPF 写穿屏障 · CAS 零脑裂** | 无（面向对话与文档认知层） | 无 | 无 | 弱（AgentFS 侧重文件审计） |
@@ -236,7 +236,7 @@ flowchart LR
 | **软优势：可扩展性** | **PG 级四层扩展**：零编译包 → 轨 B 沙盒 → **`13` 个 `contrib/` 插件** → `3` 款精简发行版 | 偏单仓 SDK / 固定管线，定制多需改主干 | 强于 K8s CRD 编排 | 规则/沙箱模板可扩展 | 扩展面较窄 |
 | **软优势：中立与协议** | **Apache-2.0 · 商业中立独立裁判 · 6 态反虚胖度量（敢披露短板）** | 多为 Apache-2.0（OpenViking 为 **AGPL-3.0**） | Apache-2.0 / MIT | Apache-2.0 | 单端强绑定 / 开源协议各异 |
 
-**除了硬实力，真正拉开 3–5 年代差的是软优势**：① **PG 级四层可扩展生态**（不改主干即可接入数据库、图谱、安全链与零编译行业岗位包，配套 [9 篇最佳实践与 36 张 SVG](docs/best_practices/README.md)）；② **商业中立与独立裁判位**（不卖 Token、不绑单一厂商）；③ **反虚胖诚实度量文化**（`FEATURE_CATALOG` 敢标 `Vaporware`，公开披露 `Track 1 +1.11%` 冷启动税）；④ **递弱代偿与极简可组合性**；⑤ **FDE × 企业 HR 组织语言落地力**（RFC 31/32）；⑥ **16 类一等公民零漂移工程纪律**；⑦ **Apache-2.0 无传染风险与默认离线隐私主权**。
+**除了硬实力，真正拉开 3–5 年代差的是软优势**：① **PG 级四层可扩展生态**（不改主干即可接入数据库、图谱、安全链与零编译行业岗位包，配套 [10 篇最佳实践与 37 张 SVG](docs/best_practices/README.md)）；② **商业中立与独立裁判位**（不卖 Token、不绑单一厂商）；③ **反虚胖诚实度量文化**（`FEATURE_CATALOG` 敢标 `Vaporware`，公开披露 `Track 1 +1.11%` 冷启动税）；④ **递弱代偿与极简可组合性**；⑤ **FDE × 企业 HR 组织语言落地力**（RFC 31/32）；⑥ **16 类一等公民零漂移工程纪律**；⑦ **Apache-2.0 无传染风险与默认离线隐私主权**。
 
 > [阅读完整宏观定位与多维度竞品分析长文（含双象限图、12 维硬实力表与 7 大软优势深度拆解）→](docs/markdown/agent-body-landscape-and-advantages.md)
 
@@ -280,19 +280,19 @@ flowchart LR
 
 ---
 
-## 实证指标与质量门禁（`v1.7.0` 基线）
+## 实证指标与质量门禁（`v1.7.2` 基线）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `105` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1781 项全工作区自动化测试基线**（`72` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `7/78/105/105` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/`（`4` workspace 活跃实装 + `9` 微内核 SPI 参考骨架） | `make evolution-check` / `make arch-check` |
+| **测试与门禁** | **1848 项全工作区静态 `#[test]` 基线**（`72` 套 `tests/*.rs` 集成套件）· `0` `unwrap`/`expect` · 生产代码 **`0` `>1000L` 文件**（剥离 `#[cfg(test)]` 统计）· `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **12 视图 / 16 工作台**与 18 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1781 项测试
+make quality-gate                 # 9 项确定性门禁 (含 evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
+RUST_TEST_THREADS=1 make test     # 全工作区 1848 项静态测试基线
 make verify-webui                 # Playwright WebUI 12 视图 / 16 工作台 + 8 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
@@ -301,6 +301,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 ## 版本演进亮点（`v1.2 → v1.3 → v1.4 → v1.5 → v1.6`）
 
+- **`v1.7.2` — 方案 C 硬稳态收敛版（R11 冻结）**：清理 `REQ-07` 诚实性缺陷（`awaken_drivers` `LIVE=1` 失败报错非 0 退出与真实 Token 上报、`consciousness_verify` 孤立 `mem:*` 关联验真与 `tokens=0` 量纲修复、PG/SeekDB 回归显式 `[SKIPPED]`、`aiops-probe` 移除硬编码令牌、`/deck` 404 动态数据目录），全仓对齐 `DC-01`~`DC-18` 与升级三大 SSOT 门禁脚本。详见 [docs/releases/v1.7.2.md](docs/releases/v1.7.2.md)。
 - **`v1.7.0`（Wave 6–9）— 生产实证加固与单机收口版**：汇总 RFC 37–41（热路径反射总线与班次交接、OIDC/SSO + IM 双向审批 + 多节点 HA、FDE 5 阶段交付工作台与 `fde_plugin.v1`、CEO/HR/Self 三视角闭环、分布式 Issue 飞轮 v2）、Wave 7（13 项 G1/G2 止血）、Wave 8（G3/G4/G5 脱敏瘦身/冷备恢复/诚实 ROI/`47/47` MCP `annotations`）及 Wave 9 单机收口（朴素 `memory add` IP/实体冲突自动检出、高危未验证破坏性经验零 Token 风险标注、`/healthz` & `/readyz` SQLite 真探活 `503`、僵尸锁本机 PID 安全回收、全新 `init` 默认 Ed25519 签名、`links/mod.rs` 拆解 `990L→355L`、`shell_guard*.rs` 去重瘦身 `3497L→2991L`）。详见 [docs/releases/v1.7.0.md](docs/releases/v1.7.0.md)。
 - **`v1.6.0`（RFC 30–36）— Wave 5、SeekDB/PG-TX 多租户加固、FDE 岗位包、数字员工运营与零 Token Issue 飞轮**：① 交付 **`contrib/mem_seekdb`**、PG-TX `FORCE RLS` 多租户加固与 **`docs/best_practices/` 01–09**；② 交付 **RFC 31 M1–M3 FDE 岗位包控制面**（`body role *`、WebUI Onboarding Studio / Gaps Flywheel、`--sanitize [--alias-map]` Fail-Closed 导出）与 **RFC 32–35 数字员工全栈**（DEID/OKR/KPI/360/影子实习租约及第 13 个周边扩展 **`contrib/workforce_hr_adapter`**）；③ 交付 **RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮**（`body issue-candidates` / `body issue-draft`、`ab-fp:<12hex>`、L0/L1/L2 Fail-Closed 隐私校验与 `skills/agent-body-issue-reporter/`）；④ 后续 **Wave 6 / RFC 37** 上线零 Token 热路径反射总线（`reflex_bus`）、A2A-Lite 名片与班次交接（`card`/`shift-dispatch`/`shift-complete`）、`SessionStart` 回执自动验签与 26 项特征记分卡 `EvolutionAction`，以及 **RFC 38** 企业连接器 v2.0（OIDC/SSO + 飞书/钉钉/Slack 双向 IM 审批网关 + 多节点 HA 主备选举）、**RFC 39** FDE 5 阶段交付工作台及 `fde_plugin.v1` 外置插件与 **RFC 40** 数字员工 CEO/HR/Self 三视角闭环（ROI 经济账 / HR 5 阶段人才漏斗与 SoD 安全 PIP / 零 Token 证据锚定自省与 `body_brief` 承诺履约，以及 **RFC 41** 分布式数字员工零 Token 自进化 Issue 飞轮 2.0，以及后续 **Wave 7** 可信底盘止血加固（13 项 G1/G2 修复）与 **Wave 8** 企业生产就绪版（G3 统一脱敏/存储瘦身/冷备恢复/插件隔离 + G4 诚实 CEO ROI/HR PIP/飞轮 v2 分母 + G5 MCP/REST/WebUI 契约与 `47/47` `annotations`），共 **72 套集成套件**）；⑤ 完成全栈审计 P0–P2 加固及 **macOS CI** FSEvents 规范化与导出目录符号链接祖先重叠校验修复。详见 [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)。
 - **`v1.5.1` Wave 5（RFC 30）— 企业级执行治理与反虚胖止血**：在 **0 新表（`33`）/ 0 新顶层模块（`27`）/ 0 新 SPI（`66+13`）/ 0 新顶层 MCP（`47`，`core=10` / `7` actions / `3,589 B < 4 KiB` 冻结）/ 0 新顶层 CLI（`34`）** 约束下，完成：① Layer 0 止血校准（`aopcc_recovery`、`budget_guard`、`failure_taxonomy` 与 `work_receipt` 会话作用域、RFC 2104 `hmac_sha256`、`work_receipt_auto_on_close`）；② 新增 4 项 `FEATURE_CATALOG` 特征（`18 → 22`：`#19 temporal_policy_guard`、`#20 change_window_guard`、`#21 saga_lifecycle`、`#22 delegation_contract`）；③ RFC 28 领域工具扩充且每项紧凑 JSON `<= 4,014 B`（`body_handoff` `11a` / `2,844 B`、`body_governance` `dev=24a / ops=28a` / `3,612 B · 3,950 B`、`body_fact_write` `11a` / `3,929 B · 4,014 B`、`body_ops_state` `dev=22a / ops=39a` / `2,682 B · 3,853 B`）；④ 新增 8 个 `BodyCommands`（`approval-request`、`approval-pending`、`approval-decide`、`saga-list`、`saga-compensate`、`task-renew`、`task-delegate`、`change-window-status`）与 Web API（`GET /api/v1/body/{approvals/pending,sagas,change-window,delegations}`、`POST /api/v1/body/approvals/{request,decide}`）。详见 [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)。
@@ -360,8 +361,8 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 - `src/` : 旗舰版 Rust 核心源码（27 个顶层模块，全量 `<1000L` 模块化）
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
-- `contrib/` : 独立周边扩展插件目录（13 个标准五件套模块；主仓活跃 `mem_pg_tx` / `mem_seekdb` / `graph_relate` / `workforce_hr_adapter`，其余 9 套按 ADR 冻结维护）
-- `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
+- `contrib/` : 独立周边扩展插件目录（13 个标准五件套模块：workspace 活跃实装插件 `graph_relate` / `mem_pg_tx` / `mem_seekdb` / `workforce_hr_adapter`，其余 9 个参考骨架扩展（`contrib/*`） 为微内核 SPI 参考骨架，经 `make check-extensions` 独立编译校验）
+- `distributions/` : 零 C++/DuckDB 内存参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，经 `make check-extensions` 独立编译校验）
 - `tests/` : 72 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、SeekDB 双时态混合检索与降级回归、老库迁移回归、47 工具 MCP 与 Web 全栈 E2E、Wave 3/4/5/6 数字员工与企业级执行治理回归、RFC 27 零编译基因包与现实代数集成验证、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与去敏导出回归、RFC 32 M1/M2/M3 数字员工 DEID 身份、OKR/KPI/日报周报、WebUI Workforce、舰队总览、跨脑 A/B、HITL 提案、定时巡检、RFC 33 M1/M2 影子实习与自治租约、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 `contrib/workforce_hr_adapter` 校准模板/Track-B FDW/飞书钉钉 HMAC 签名卡片及 `FEATURE_CATALOG` #24 回归、RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮隐私 fail-closed 回归、RFC 37 Wave 6 热路径反射总线、A2A-Lite 名片/班次交接、回执自动验签与 26 项 `EvolutionAction` 记分卡回归、真实二进制 `approval-decide` SoD / `budget_guard` / `token_guard` 黑盒 CLI E2E，以及 RFC 38 企业连接器 v2.0 `oidc_sso_auth_e2e` / `im_approval_gateway_e2e` / `cluster_ha_failover_e2e` 与 RFC 39 FDE 5 阶段交付工作台及 `fde_plugin.v1` 插件 `fde_delivery_workbench_e2e`、RFC 40 数字员工 CEO/HR/Self 三视角闭环 `digital_employee_ceo_hr_self_e2e`、RFC 41 全栈 Issue 自进化飞轮 v2 `issue_flywheel_v2_e2e` 及 Wave 7 可信底盘止血加固 `wave7_shell_and_taint_hardening` / `wave7_governance_and_auth_hardening` / `wave7_runtime_resilience_hardening` 及 Wave 8 企业生产就绪版 `wave8_privacy_storage_and_plugin` / `wave8_economics_hr_and_flywheel` / `wave8_contracts_mcp_rest_and_ux` 集成回归）
 - `examples/gene_packs/` : 零编译四槽位领域基因包示例（含 `pg-dba` 标杆包与 3 条命令上手指南）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
@@ -369,12 +370,12 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~07` 七讲专题，第 07 讲为 RFC 42 意识觉醒）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
-  - `docs/best_practices/` : 9 篇全栈扩展功能实战最佳实践与 36 张 SVG 图解（[目录总览](docs/best_practices/README.md)：覆盖 [SeekDB](docs/best_practices/01-database-extension-seekdb.md)、[PG 18 `FORCE RLS`](docs/best_practices/02-pg-tx-multi-tenant-isolation.md)、[Relate 图谱](docs/best_practices/03-graph-knowledge-network-extension.md)、[轨 B FDW 沙盒](docs/best_practices/04-out-of-process-fdw-sandbox-extension.md)、[零信任 Hook 链](docs/best_practices/05-security-compliance-hook-chain-extension.md)、[IndexAM 与 RRF](docs/best_practices/06-index-am-and-rrf-retrieval-extension.md)、[探针/可观测/精简发行版](docs/best_practices/07-infra-probes-observability-and-custom-distro.md)、[零编译基因包与 FDE 岗位包](docs/best_practices/08-zero-compile-gene-and-role-packs-extension.md)、[Core 契约 × 企业 HR/OKR/IM 适配器](docs/best_practices/09-core-contract-and-workforce-hr-contrib-adapter.md)）
+  - `docs/best_practices/` : 10 篇全栈扩展功能实战最佳实践与 37 张 SVG 图解（[目录总览](docs/best_practices/README.md)：覆盖 [SeekDB](docs/best_practices/01-database-extension-seekdb.md)、[PG 18 `FORCE RLS`](docs/best_practices/02-pg-tx-multi-tenant-isolation.md)、[Relate 图谱](docs/best_practices/03-graph-knowledge-network-extension.md)、[轨 B FDW 沙盒](docs/best_practices/04-out-of-process-fdw-sandbox-extension.md)、[零信任 Hook 链](docs/best_practices/05-security-compliance-hook-chain-extension.md)、[IndexAM 与 RRF](docs/best_practices/06-index-am-and-rrf-retrieval-extension.md)、[探针/可观测/精简发行版](docs/best_practices/07-infra-probes-observability-and-custom-distro.md)、[零编译基因包与 FDE 岗位包](docs/best_practices/08-zero-compile-gene-and-role-packs-extension.md)、[Core 契约 × 企业 HR/OKR/IM 适配器](docs/best_practices/09-core-contract-and-workforce-hr-contrib-adapter.md)、[意识觉醒与自动逆熵](docs/best_practices/10-consciousness-awakening-and-negentropy.md)）
   - `docs/design_doc/` : 42 份闭环架构设计与技术规格说明书
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（含 [赛道定位与竞品全景](docs/markdown/agent-body-landscape-and-advantages.md) · [脑体分离长文](docs/markdown/why-agent-needs-agent-body.md) · `docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.7.1`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.7.2`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
@@ -387,7 +388,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1781 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、9 项质量门禁（`quality-gate`）、`citizen-impact`、1848 项静态测试基线、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）
@@ -406,7 +407,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 2. **诚实度量与三档执行力分级**：严格区分真实端到端 A/B 与单操作微基准；严格区分 `os_pretool_hook`、`enforced_via_shim` 与 `soft_rules_only`，绝不虚报控制力。
 3. **用户态零特权实时保鲜**：通过 Hook 内联写穿 + Shell 重定向追踪 + 读时 `stat` 兜底配合 OS 文件监听实现无 eBPF 写穿失效；`L1_EXPLICIT`/`L2_STRUCTURAL`/`L3_SEMANTIC` 证据分层，严禁语义近邻伪装物理硬依赖。
 4. **四级自治与双域因果审计**：`L0_OBSERVE` / `L1_AUTONOMIC` / `L2_SUPERVISED` / `L3_FORBIDDEN`；`IN_AGENT` 与 `OUT_OF_AGENT` 双域全量脱敏落盘，canonical-first 写入 `kernel_event_log` 并支持投影重建。
-5. **零 Panic 与 `<1000L` 模块化**：生产代码禁用 `.unwrap()`/`.expect()`，生产 `.rs` 严格 `<1000` 行，关键门禁（`evolution-check`、`citizen-audit`、`arch-check`、`lint-panic`、`lint-hygiene`、`lint-strict`、`verify-tooling`）与 Playwright 视觉回归守护零漂移。
+5. **零 Panic 与生产代码 `<=1000L` 模块化**：生产代码禁用 `.unwrap()`/`.expect()`，剥离 `#[cfg(test)]` 后生产 `.rs` 严格 `<=1000` 行（`0` 个超限文件），关键门禁（`evolution-check`、`citizen-audit`、`arch-check`、`lint-panic`、`lint-hygiene`、`lint-strict`、`verify-tooling` 等 9 项）与 Playwright 视觉回归守护零漂移。
 6. **Decks-as-Code 与 16 类一等公民平权**：所有演说 HTML 由 `scripts/` 确定性 Python 引擎生成，严禁手工修补；任何演进变更通过 `make citizen-impact` 定向传导至代码、测试、手册、发版说明与演说文稿。
 
 ---

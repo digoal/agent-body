@@ -1728,7 +1728,10 @@ fn test_wave1_gateway_redacts_dsn_and_sanitizes_prompt_injection_with_taint() {
     );
     let dsn_text = dsn_resp["result"]["content"][0]["text"].as_str().unwrap_or("");
     assert!(!dsn_text.contains("TopSecret99"), "DSN password must be redacted: {dsn_text}");
-    assert!(dsn_text.contains("<REDACTED>"), "expected <REDACTED> marker: {dsn_text}");
+    assert!(
+        dsn_text.contains("<REDACTED_URI_SECRET>") || dsn_text.contains("<REDACTED>"),
+        "expected <REDACTED_URI_SECRET>/<REDACTED> marker: {dsn_text}"
+    );
 
     // (d) Invisible chars + prompt injection stripped/wrapped, annotated, and session tainted
     let inj_resp = rpc_call(

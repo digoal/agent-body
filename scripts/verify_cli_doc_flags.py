@@ -159,15 +159,21 @@ def split_shell_segments(line: str) -> List[str]:
 
 def iter_doc_files() -> List[Path]:
     files: List[Path] = []
-    readme = ROOT / "README.md"
-    if readme.is_file():
-        files.append(readme)
+    for top in ("README.md", "INSTALL.md", "EVOLUTION_GUIDE.md"):
+        top_path = ROOT / top
+        if top_path.is_file():
+            files.append(top_path)
+    for sub in ("arch", "best_practices"):
+        sub_dir = ROOT / "docs" / sub
+        if sub_dir.is_dir():
+            files.extend(sorted(sub_dir.glob("*.md")))
     manual_dir = ROOT / "docs" / "manual"
     if manual_dir.is_dir():
         files.extend(sorted(manual_dir.glob("*.md")))
     skills_dir = ROOT / "skills"
     if skills_dir.is_dir():
         files.extend(sorted(skills_dir.glob("*/SKILL.md")))
+        files.extend(sorted(skills_dir.glob("*/references/*.md")))
     return files
 
 
@@ -298,6 +304,19 @@ def main() -> int:
                         idx += 1
                         continue
                 break
+
+            # v1.7.2: nested subcommand typo / ghost-command detection (e.g. `demo scene-8`).
+            if subcmds and cur_help[0] and idx < len(tokens):
+                nxt = tokens[idx]
+                if (
+                    re.match(r"^[a-z][a-z0-9_-]*$", nxt)
+                    and nxt not in cur_help[0]
+                    and nxt != "help"
+                ):
+                    errors.append(
+                        f"{rel}:{line_no}: {seg} -> unknown subcommand '{nxt}' under '{' '.join(subcmds)}'"
+                    )
+                    continue
 
             valid_flags = cur_help[1] | root_global_flags
             value_flags = cur_help[2] | root_help[2]

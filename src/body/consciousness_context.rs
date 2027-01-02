@@ -668,11 +668,18 @@ pub fn reconcile_conflict_entries(
             }
             let a_had_b = rec_a.contradiction_refs.iter().any(|r| r.trim() == id_b);
             let b_had_a = rec_b.contradiction_refs.iter().any(|r| r.trim() == id_a);
-            if !a_had_b && !b_had_a {
+            let tag_a_for_b = format!("{}{id_b}", crate::memory::contradiction::COEXIST_TAG_PREFIX);
+            let tag_b_for_a = format!("{}{id_a}", crate::memory::contradiction::COEXIST_TAG_PREFIX);
+            let a_missing_tag = !rec_a.tags.iter().any(|t| t == &tag_a_for_b);
+            let b_missing_tag = !rec_b.tags.iter().any(|t| t == &tag_b_for_a);
+            if !a_had_b && !b_had_a && !a_missing_tag && !b_missing_tag {
                 continue;
             }
-            if a_had_b {
+            if a_had_b || a_missing_tag {
                 rec_a.contradiction_refs.retain(|r| r.trim() != id_b);
+                if a_missing_tag {
+                    rec_a.tags.push(tag_a_for_b);
+                }
                 if rec_a.contradiction_refs.is_empty()
                     && matches!(rec_a.trust_level.as_str(), "low" | "conflicting")
                 {
@@ -684,8 +691,11 @@ pub fn reconcile_conflict_entries(
                     continue;
                 }
             }
-            if b_had_a {
+            if b_had_a || b_missing_tag {
                 rec_b.contradiction_refs.retain(|r| r.trim() != id_a);
+                if b_missing_tag {
+                    rec_b.tags.push(tag_b_for_a);
+                }
                 if rec_b.contradiction_refs.is_empty()
                     && matches!(rec_b.trust_level.as_str(), "low" | "conflicting")
                 {

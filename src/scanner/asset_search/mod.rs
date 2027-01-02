@@ -61,7 +61,7 @@ impl AssetSearchOptions {
             kv_value: None,
             kv_filter: None,
             hybrid: true,
-            fuzzy: true,
+            fuzzy: cfg.knowledge_graph.fuzzy_enabled,
             use_fuzzy_index: cfg.knowledge_graph.db_fuzzy_index,
             scope_path: None,
             min_vec_similarity: None,
@@ -565,6 +565,16 @@ impl AssetSearchEngine {
 
         // 7. 自适应权重重归一化 & Omni-RRF 融合
         let fuzzy_w = if bm25_ranks.is_empty() { 1.40 } else { 0.90 };
+        let hierarchy_w = if cfg.knowledge_graph.hierarchy_boost.is_finite() {
+            cfg.knowledge_graph.hierarchy_boost.max(0.0)
+        } else {
+            0.0
+        };
+        let doc_link_w = if cfg.knowledge_graph.doc_link_boost.is_finite() {
+            cfg.knowledge_graph.doc_link_boost.max(0.0)
+        } else {
+            0.0
+        };
         let mut active_w = 0.0f64;
         if !exact_ranks.is_empty() { active_w += 2.20; }
         if !bm25_ranks.is_empty() { active_w += 1.25; }
@@ -572,8 +582,8 @@ impl AssetSearchEngine {
         if !fuzzy_db_ranks.is_empty() { active_w += fuzzy_w; }
         if !vec_ranks.is_empty() { active_w += 1.00; }
         if !graph_ranks.is_empty() { active_w += 1.10; }
-        if !hierarchy_ranks.is_empty() { active_w += 0.60; }
-        if !doc_link_ranks.is_empty() { active_w += 0.65; }
+        if !hierarchy_ranks.is_empty() && hierarchy_w > 0.0 { active_w += hierarchy_w; }
+        if !doc_link_ranks.is_empty() && doc_link_w > 0.0 { active_w += doc_link_w; }
         if opts.has_filters() { active_w += 0.35; }
         let norm_div = if active_w > 0.0 { active_w } else { 1.0 };
 
@@ -638,12 +648,16 @@ impl AssetSearchEngine {
                 channels.push("graph_knowhow".to_string());
             }
             if let Some(&r) = hierarchy_ranks.get(&p) {
-                rrf_sum += (0.60 / norm_div) / (k + r as f64);
-                channels.push("hierarchy".to_string());
+                if hierarchy_w > 0.0 {
+                    rrf_sum += (hierarchy_w / norm_div) / (k + r as f64);
+                    channels.push("hierarchy".to_string());
+                }
             }
             if let Some(&r) = doc_link_ranks.get(&p) {
-                rrf_sum += (0.65 / norm_div) / (k + r as f64);
-                channels.push("doc_links".to_string());
+                if doc_link_w > 0.0 {
+                    rrf_sum += (doc_link_w / norm_div) / (k + r as f64);
+                    channels.push("doc_links".to_string());
+                }
             }
 
             let phi_scalar = compute_scalar_modulation(asset);

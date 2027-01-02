@@ -373,7 +373,7 @@ pub fn handle_service_check(req: &HttpRequest, storage: Arc<dyn StorageProvider>
 
 pub fn handle_mesh_query(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
     let action = query_str(req, "action", "ping");
-    let cfg = Config::load_or_default(None).unwrap_or_default();
+    let cfg = Config::load_effective_or_default();
     let client = MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
     match action.as_str() {
         "facts" => WebResponse::success(client.facts_all()),

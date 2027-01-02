@@ -58,10 +58,21 @@ impl SqliteStorageProvider {
             .as_deref()
             .map(normalize_rfc3339)
             .transpose()?;
+        let is_sensitive: i64 = if mem.content.contains("<REDACTED")
+            || mem
+                .summary
+                .as_deref()
+                .is_some_and(|s| s.contains("<REDACTED"))
+            || mem.tags.iter().any(|t| t.contains("<REDACTED"))
+        {
+            1
+        } else {
+            0
+        };
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, demote_count, demote_reason, demoted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, demote_count, demote_reason, demoted_at, sensitive)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -88,6 +99,7 @@ impl SqliteStorageProvider {
                 demote_count = excluded.demote_count,
                 demote_reason = excluded.demote_reason,
                 demoted_at = excluded.demoted_at,
+                sensitive = MAX(COALESCE(memories.sensitive, 0), excluded.sensitive),
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
                 mem.id,
@@ -112,6 +124,7 @@ impl SqliteStorageProvider {
                 mem.demote_count,
                 mem.demote_reason.as_deref(),
                 demoted_at.as_deref(),
+                is_sensitive,
             ],
         )?;
         Ok(())

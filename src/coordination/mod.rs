@@ -172,6 +172,10 @@ fn inject_holder_host_metadata(
             serde_json::json!(crate::platform::local_hostname()),
         );
     }
+    if let Some(pid) = holder_pid {
+        map.entry("holder_pid".to_string())
+            .or_insert_with(|| serde_json::json!(pid));
+    }
     Some(serde_json::Value::Object(map))
 }
 

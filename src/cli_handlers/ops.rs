@@ -56,6 +56,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
         }
 
         Commands::Web { host, port, auth_token } => {
+            agent_body::config::set_process_effective_config(cfg);
             let web_host = host.unwrap_or_else(|| cfg.web.host.clone());
             let web_port = port.unwrap_or(cfg.web.port);
             let token = auth_token.or_else(|| cfg.web.auth_token.clone());

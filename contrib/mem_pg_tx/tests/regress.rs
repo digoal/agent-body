@@ -268,24 +268,32 @@ fn test_p0_20_proc_rejects_caller_pg_url_and_cross_tenant_scope() {
 
 const ADMIN_PG_CONN: &str = "host=127.0.0.1 port=5432 user=postgres dbname=postgres connect_timeout=2";
 
+fn admin_pg_url() -> String {
+    std::env::var("AGENT_BODY_PG_TEST_DSN")
+        .or_else(|_| std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL"))
+        .unwrap_or_else(|_| ADMIN_PG_CONN.to_string())
+}
+
 struct TempPgDatabase {
     db_name: String,
     pg_url: String,
 }
 
 impl TempPgDatabase {
-    fn try_create() -> Option<Self> {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
+    fn try_create(test_name: &str) -> Option<Self> {
+        let admin_url = admin_pg_url();
         let mut admin = match postgres::Client::connect(&admin_url, postgres::NoTls) {
             Ok(c) => c,
             Err(err) => {
                 if std::env::var("AGENT_BODY_REQUIRE_PG").as_deref() == Ok("1") {
-                    panic!("AGENT_BODY_REQUIRE_PG=1 但 PostgreSQL 不可达: {}", err);
+                    panic!(
+                        "AGENT_BODY_REQUIRE_PG=1 但 {} 无法连接 PostgreSQL: {}",
+                        test_name, err
+                    );
                 }
                 eprintln!(
-                    "[SKIP][PG] PostgreSQL unreachable: {} (set AGENT_BODY_REQUIRE_PG=1 to fail closed)",
-                    err
+                    "[SKIPPED] {}: set AGENT_BODY_PG_TEST_DSN (or AGENT_BODY_REQUIRE_PG=1 in strict CI) [{}]",
+                    test_name, err
                 );
                 return None;
             }
@@ -320,8 +328,7 @@ impl TempPgDatabase {
 
 impl Drop for TempPgDatabase {
     fn drop(&mut self) {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
+        let admin_url = admin_pg_url();
         if let Ok(mut admin) = postgres::Client::connect(&admin_url, postgres::NoTls) {
             let drop_sql = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.db_name);
             let _ = admin.batch_execute(&drop_sql);
@@ -355,7 +362,7 @@ fn make_write_input(
 
 #[test]
 fn pg_tx_live_multi_tenant_engine_isolation() {
-    let Some(temp_db) = TempPgDatabase::try_create() else {
+    let Some(temp_db) = TempPgDatabase::try_create("pg_tx_live_multi_tenant_engine_isolation") else {
         return;
     };
 
@@ -604,7 +611,7 @@ fn pg_tx_live_multi_tenant_engine_isolation() {
 
 #[test]
 fn pg_tx_live_extension_http_proc_multi_tenant_isolation() {
-    let Some(temp_db) = TempPgDatabase::try_create() else {
+    let Some(temp_db) = TempPgDatabase::try_create("pg_tx_live_extension_http_proc_multi_tenant_isolation") else {
         return;
     };
 
@@ -702,8 +709,7 @@ struct TempPgRole {
 
 impl TempPgRole {
     fn create(db_url: &str) -> Self {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
+        let admin_url = admin_pg_url();
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let role_name = format!("ab_rls_user_{}_{}", std::process::id(), &suffix[..8]);
         let password = format!("pw_{}", &suffix[..16]);
@@ -744,8 +750,7 @@ impl TempPgRole {
     }
 
     fn conn_url_for_db(&self, db_name: &str) -> String {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
+        let admin_url = admin_pg_url();
         let pg_cfg: postgres::Config = admin_url
             .parse()
             .expect("parse AGENT_BODY_TEST_PG_ADMIN_URL");
@@ -765,8 +770,7 @@ impl TempPgRole {
 
 impl Drop for TempPgRole {
     fn drop(&mut self) {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
+        let admin_url = admin_pg_url();
         if let Ok(mut admin) = postgres::Client::connect(&admin_url, postgres::NoTls) {
             let _ = admin.batch_execute(&format!("DROP ROLE IF EXISTS {}", self.role_name));
         }
@@ -775,7 +779,7 @@ impl Drop for TempPgRole {
 
 #[test]
 fn pg_tx_live_optional_rls_hardening_ddl_enforces_physical_isolation() {
-    let Some(temp_db) = TempPgDatabase::try_create() else {
+    let Some(temp_db) = TempPgDatabase::try_create("pg_tx_live_optional_rls_hardening_ddl_enforces_physical_isolation") else {
         return;
     };
 
@@ -961,7 +965,7 @@ fn pg_tx_live_optional_rls_hardening_ddl_enforces_physical_isolation() {
 
 #[test]
 fn pg_tx_live_fde_three_role_tenants_force_rls_concurrent_stress() {
-    let Some(temp_db) = TempPgDatabase::try_create() else {
+    let Some(temp_db) = TempPgDatabase::try_create("pg_tx_live_fde_three_role_tenants_force_rls_concurrent_stress") else {
         eprintln!("[FDE-PG-RLS] skipped: PostgreSQL instance unavailable");
         return;
     };

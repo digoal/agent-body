@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=47 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=13 distributions=3 verified_tests=1781 -->
+<!-- MANIFEST: modules=27 mcp_tools=47 body_state_actions=105 dev_body_state_actions=78 feature_catalog=27 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=13 distributions=3 test_suites=72 verified_tests=1848 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1781 tests + verify-webui/decks)"]
+        E3["9 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1848 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -67,20 +67,20 @@ flowchart LR
 | 圈层 | 编号 | 一等公民类别 | 真相源与关键落点 |
 |:---:|:---:|---|---|
 | **Ring 1 · 内核与契约源头** | **C01** | 源码内联注释、Rustdoc 与错误消息 | `src/lib.rs` (`//!`) · 各引擎 Rustdoc (`ledger.rs`/`probes.rs`/`types.rs`) |
-| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`36` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
+| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`72` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
 | | **C03** | CLI 命令树与 `--help` 文本 | `src/main.rs` · `src/cli_args.rs` · `src/cli_subcommands.rs` · `src/cli_subcommands/{data,ops}.rs` · `src/cli_handlers/*` |
 | | **C04** | MCP Schema、Web API、Parity 与 UI | `src/api/mcp_schemas*.rs` · `src/web/{server.rs,parity_api/*,assets/*}` |
 | | **C05** | 配置模板、环境变量与部署清单 | `config.example.toml`（与 `src/config/types.rs` 逐字段对齐）· `Dockerfile` · `docker-compose.yml` · `Makefile` |
 | | **C06** | 三后端存储 Schema 与无损迁移 | `src/storage/{schema,pg_schema,duckdb_schema}.sql` · `schema_reconcile.rs` · `contrib/mem_pg_tx/src/schema.rs` |
 | **Ring 2 · 自动化验证与门禁** | **C07** | 三轨实证 Benchmark 与 PR 账本 | `src/benchmark/{mod,dq,provenance,ledger}.rs` · `workloads/*` |
-| | **C08** | 7 项确定性质量门禁与 CI/CD | `evolution_manifest.py` · `citizen_sync.py` · `arch_boundary_check.py` · `code_hygiene.py` · `package_release.py` · `verify_release.py` · `real_task_eval.py` · `tests/real_tasks/test_tooling.py` · `.github/workflows/{ci,release}.yml` |
+| | **C08** | 9 项确定性质量门禁与 CI/CD | `evolution_manifest.py` · `citizen_sync.py` · `arch_boundary_check.py` · `code_hygiene.py` · `package_release.py` · `verify_release.py` · `real_task_eval.py` · `tests/real_tasks/test_tooling.py` · `.github/workflows/{ci,release}.yml` |
 | | **C09** | 自进化活地图与 CodeGraph 索引 | `EVOLUTION_GUIDE.md`（`<!-- MANIFEST: -->` + 矩阵）· `.codegraph/codegraph.db` |
 | **Ring 3 · 工程知识与操作手册** | **C10** | 架构规格书与产品边界准则 | `docs/design_doc/05~24` · `docs/src_doc/product-boundaries-and-governance.md` |
 | | **C11** | 需求账、体验总账与活跃路线图 | `ISSUE.md` · `user_feedback.md` · `docs/src_doc/roadmap-endgame-m0-m4.md` · `progress.md` |
 | | **C12** | 开发指南、安装手册与三视角指南 | `docs/src_doc/development.md` · `INSTALL.md` · `docs/arch/01~03` |
 | | **C13** | 10 卷官方使用手册与总索引 | `docs/README.md` · `docs/src_doc/product-manual.md` · `docs/manual/README.md` + `01~10` |
 | **Ring 4 · 对外阵地与智能体认知** | **C14** | 项目总门面与版本发版说明 | `README.md` · `docs/releases/README.md` · `docs/releases/vX.Y.Z.md` |
-| | **C15** | Agent 内置技能包 (`SKILL.md`) | `skills/agent-body-{developer,doc-writer,guide,citizen-align,retrospective,evolution-radar}/SKILL.md` |
+| | **C15** | Agent 内置技能包 (`SKILL.md`，共 8 个) | `skills/agent-body-{developer,doc-writer,guide,citizen-align,retrospective,evolution-radar,issue-reporter}/SKILL.md` · `skills/fde-onboarder/SKILL.md` |
 | | **C16** | Decks-as-Code 演说、长文与 SVG | `scripts/{deck_engine,deck_visuals,build_*}.py` · `presentation/*.html` · `docs/markdown/{why-*,svg/architecture.svg}` |
 
 ### 高效率 × 高质量：O(1) 增量交叉对齐四步工作法
@@ -141,7 +141,7 @@ flowchart LR
 | `src/ecosystem/` | `McpConfigScanner`, `SkillCatalogScanner`, `ContextBudgetRouter` | MCP/SKILL 目录、外部服务通讯录与 Token 防爆路由 |
 | `src/env/` | `EnvCollector`, `PortChecker`, `HostGarbageCollector` | `/proc` 任务采集（脱敏+去噪）、端口防撞与白名单 `dry-run` GC |
 | `src/fact/` | `FactFacade`, `CapabilityEngine`, `ProcessNetTopology`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeGraphBuilder`, `KnowHowExtractor` | 宿主机客观事实图谱（工具/端口/Systemd/Cron/资料编目、`L1~L3` 属性图与 Know-How 知识网络） |
-| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine`, `FEATURE_CATALOG`, `FeatureScorecard`, `SlowDriftAlert` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针、`v2_endgame` 终局罗盘与 24 项反纸上谈兵特征记分卡（`feature_scorecard{,_rules,_wave4,_wave5}.rs`） |
+| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine`, `FEATURE_CATALOG`, `FeatureScorecard`, `SlowDriftAlert` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针、`v2_endgame` 终局罗盘与 27 项反纸上谈兵特征记分卡（`feature_scorecard{,_rules,_wave4,_wave5,_wave6}.rs`） |
 | `src/hooks/` | `EventBus`, `HookDispatcher`, `ClientHookGenerator`, `HookPipelineEngine`, `OptimisticFailureDiagnoser`, `TokenGuardEngine`, `LoopBreaker`, `VerifyGate`, `BudgetGuard` | 事件总线、POSIX 转义防注入、客户端生成（含 `token_optimizer.py`+`.ripgreprc`）、PreToolUse Token 守卫、`<2ms` 碰壁处方自愈及 Wave 3 护栏（`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `undo_checkpoint` / `preflight_edit` / `session_taint`） |
 | `src/links/` | `LinksEngine`, `ImpactAnalyzer`, `LinkAuditor`, `LinkRepairer`, `CodeGraphBridge` | 宏观依赖拓扑、加权 3 跳爆炸半径、假阳性免疫与 CodeGraph 桥接 |
 | `src/memory/` | `MemoryManager`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `MemoryFactory`, `MemoryIntakeFilter` | FTS5+CJK+Ollama RRF 混合检索、PG 事务级海马体 (`pg_tx` 透明降级)、SPI 与 Mem0/Letta/PowerContext 适配 |
@@ -161,10 +161,10 @@ flowchart LR
 | 层次 | 成员清单 | 防腐门禁与自检命令 |
 |---|---|---|
 | **微内核 `kernel/` (3 Crates)** | `body-sdk` · `body-protocol` · `body-kernel`（8 张 `body_cat_*` 目录 + 7 Hook + 6 Routine + `ObservabilityProvider` + 轨 B 沙盒 + 持久化扩展幂等重装/版本升级 + 指定 Worker 单次执行 + `ActionEnvelope` 与规范审计事件日志） | `make arch-check`（单向依赖，0 业务词/观测协议词污染） |
-| **周边 `contrib/` (13 五件套)** | 主仓活跃：`mem_pg_tx` · `mem_seekdb` · `graph_relate` · `workforce_hr_adapter`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
-| **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
+| **周边 `contrib/` (13 五件套)** | workspace 活跃实装插件：`mem_pg_tx` · `mem_seekdb` · `graph_relate` · `workforce_hr_adapter`；微内核 SPI 参考骨架（`Cargo.toml` `exclude` + `make check-extensions` 独立校验）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
+| **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套内存参考发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 独立构建校验 | `agent-body --version` / `make check-extensions` |
 
-### 4.3 72 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1781`：`1775 passed / 0 failed / 6 ignored` 基线，含 RFC 42 意识觉醒与自动逆熵 E2E、Wave 4/5/6/7/8、RFC 27、RFC 31 M1/M2/M3、RFC 32 M1/M2/M3、RFC 33 M1/M2 `pass^k`/process_rubric/影子实习转正/可撤销自治租约/蓝图熔断/递归委托 KPI 上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评与校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、真实二进制 `approval-decide`/`budget_guard`/`token_guard` 黑盒 CLI E2E、RFC 38 OIDC/SSO、双向 IM 审批网关与多节点 HA 故障切换 E2E、RFC 39 FDE 5 阶段交付工作台与 `fde_plugin.v1` 插件 E2E、RFC 40 CEO/HR/Self 数字员工三视角闭环 E2E、RFC 41 全栈 Issue 自进化飞轮 v2 E2E、Wave 7 可信底盘止血加固套件及 Wave 8 企业生产就绪版回归套件）
+### 4.3 72 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1848`：静态 `#[test]` 总数 `src` 1318 + `tests` 416 + `kernel` 70 + `contrib` 37；生产代码剥离 `#[cfg(test)]` 后 `0` 个 `>1000L` 文件，含单测总行数存在历史大文件）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
@@ -308,13 +308,13 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1511 项测试
+# 1. 必跑：9 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling 等) + 全工作区 1848 项静态测试基线
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 12 顶层视图 / 16 大工作台 + 老库迁移 E2E
 make verify-webui
 
-# 3. 改动 presentation/ 或演说脚本时必跑：Playwright 17 份演说视觉与交互全检
+# 3. 改动 presentation/ 或演说脚本时必跑：Playwright 18 份演说视觉与交互全检
 make verify-decks
 
 # 4. 核心代码/发版收口时必跑：重编安装、核验 git_hash、现网对账与镜像同步

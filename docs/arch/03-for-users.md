@@ -231,7 +231,7 @@ agent-body body evolution --features
 ```
 
 > [!IMPORTANT]
-> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `4,024 B`，含 `annotations`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `work_receipt_*` / `idempotency_list` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（74 action）/ `ops`（101 action）/ `full`（101 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
+> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `4,024 B`，含 `annotations`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `work_receipt_*` / `idempotency_list` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（78 action）/ `ops`（105 action）/ `full`（105 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
 
 ---
 

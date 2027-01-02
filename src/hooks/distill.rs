@@ -140,6 +140,20 @@ fn contains_any(hay: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| hay.contains(n))
 }
 
+/// 对通用读取命令（如 `cat`/`head`/`tail`）或 `auto` 输出做轻量内容嗅探，命中编译/测试特征时路由到 `BuildTest` 蒸馏器
+pub(crate) fn sniff_build_test_output(text: &str) -> bool {
+    contains_any(
+        text,
+        &[
+            "error[E",
+            "warning:",
+            "Traceback (most recent call last):",
+            "panicked at",
+            "FAILED",
+        ],
+    )
+}
+
 /// 蒸馏处理结果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistillOutput {
@@ -235,13 +249,16 @@ pub fn distill_output(
 ) -> DistillOutput {
     let max_lines = max_lines.max(12);
     let max_bytes = max_bytes.max(512);
+    let cleaned = strip_ansi_and_progress(raw);
     let resolved_kind = if kind == DistillKind::Auto {
-        DistillKind::Generic
+        if sniff_build_test_output(&cleaned) {
+            DistillKind::BuildTest
+        } else {
+            DistillKind::Generic
+        }
     } else {
         kind
     };
-
-    let cleaned = strip_ansi_and_progress(raw);
     let lines: Vec<&str> = cleaned.lines().collect();
     let raw_lines = lines.len();
     let raw_bytes = raw.len();
@@ -362,7 +379,7 @@ fn distill_log_dir() -> PathBuf {
     {
         return cfg.effective_temp_dir().join("distill");
     }
-    crate::config::default_data_dir().join("tmp").join("distill")
+    crate::config::effective_data_dir().join("tmp").join("distill")
 }
 
 fn persist_full_output(raw: &str, cmd_hint: &str) -> Option<PathBuf> {
@@ -818,5 +835,17 @@ mod tests {
             "partial prefix line should be skipped on tail slice, got: {:?}",
             first_line
         );
+    }
+
+    #[test]
+    fn test_distill_auto_sniffs_build_test_content() {
+        let rust_err = "error[E0308]: mismatched types\n  --> src/main.rs:1:1\n";
+        let py_tb = "Traceback (most recent call last):\n  File \"a.py\", line 1\n";
+        let out_rust = distill_output(rust_err, DistillKind::Auto, 0, 40, 4096);
+        assert_eq!(out_rust.kind, DistillKind::BuildTest);
+        let out_py = distill_output(py_tb, DistillKind::Auto, 0, 40, 4096);
+        assert_eq!(out_py.kind, DistillKind::BuildTest);
+        let out_plain = distill_output("hello world\n", DistillKind::Auto, 0, 40, 4096);
+        assert_eq!(out_plain.kind, DistillKind::Generic);
     }
 }

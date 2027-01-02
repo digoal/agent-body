@@ -199,6 +199,85 @@ fn is_impulse_already_settled(storage: &Storage, impulse_id: &str) -> bool {
         })
 }
 
+fn is_system_meta_tag(tag: &str) -> bool {
+    let t = tag.trim().to_ascii_lowercase();
+    t.is_empty() || t.starts_with("rev:v") || t.starts_with("src:") || t.starts_with("fact_key:")
+}
+
+fn extract_domain_terms(m: &MemoryRecord) -> BTreeSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "has", "have",
+        "not", "but", "all", "can", "will", "use", "using", "into",
+    ];
+    // 0=分隔符 1=ASCII 词字符 2=CJK；同类连续字符成 run，ASCII run>=3 字入词，CJK run 取 3 字滑窗。
+    fn class(ch: char) -> u8 {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            1
+        } else if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            2
+        } else {
+            0
+        }
+    }
+    fn flush(run: &mut Vec<char>, kind: u8, out: &mut BTreeSet<String>) {
+        if kind == 1 && run.len() >= 3 {
+            let w: String = run.iter().collect::<String>().to_ascii_lowercase();
+            if !STOP.contains(&w.as_str()) {
+                out.insert(w);
+            }
+        } else if kind == 2 {
+            out.extend(run.windows(3).map(|w| w.iter().collect::<String>()));
+        }
+        run.clear();
+    }
+    let text = m.summary.as_deref().map_or_else(|| m.content.clone(), |s| format!("{} {s}", m.content));
+    let (mut terms, mut run, mut kind) = (BTreeSet::new(), Vec::new(), 0u8);
+    for ch in text.chars() {
+        let c = class(ch);
+        if c != kind {
+            flush(&mut run, kind, &mut terms);
+            kind = c;
+        }
+        if c != 0 {
+            run.push(ch);
+        }
+    }
+    flush(&mut run, kind, &mut terms);
+    terms
+}
+
+fn are_memory_refs_related(storage: &Storage, verified_refs: &[String]) -> bool {
+    let ids: Vec<String> = verified_refs
+        .iter()
+        .filter_map(|r| r.strip_prefix("mem:").map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if ids.len() < 2 {
+        return false;
+    }
+    let id_set: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    if storage.list_all_links(1000).is_ok_and(|links| {
+        links.iter().any(|l| {
+            l.source_id != l.target_id && id_set.contains(l.source_id.as_str()) && id_set.contains(l.target_id.as_str())
+        })
+    }) {
+        return true;
+    }
+    let recs: Vec<MemoryRecord> = ids.iter().filter_map(|id| storage.get_memory_by_id(id).ok().flatten()).collect();
+    let tags: Vec<BTreeSet<String>> = recs.iter().map(|m| {
+        m.tags.iter().filter(|t| !is_system_meta_tag(t)).map(|t| t.trim().to_ascii_lowercase()).collect()
+    }).collect();
+    let terms: Vec<BTreeSet<String>> = recs.iter().map(extract_domain_terms).collect();
+    (0..recs.len()).any(|i| {
+        ((i + 1)..recs.len()).any(|j| {
+            recs[i].contradiction_refs.iter().any(|r| r.trim() == recs[j].id)
+                || recs[j].contradiction_refs.iter().any(|r| r.trim() == recs[i].id)
+                || tags[i].intersection(&tags[j]).next().is_some()
+                || terms[i].intersection(&terms[j]).next().is_some()
+        })
+    })
+}
+
 /// 执行伴随放电验真结算：区分“真实逆熵结晶”与“无实证反刍空想”。
 pub fn settle_awakening(
     storage: &Storage,
@@ -359,9 +438,16 @@ pub fn settle_awakening(
     let delta_f = round1((f_before - after_eval.free_energy_score).max(0.0));
     let summary_chars = safe_summary.chars().count();
 
-    // 4. 反反刍判据：至少 1 个真实锚点，且满足 (ΔF > 0.5) 或 (>=2 真实锚点且非长篇散文 <=600 字)
+    // 4. 反反刍判据：至少 1 个真实锚点，且满足 (ΔF > 0.5) 或 (>=2 真实锚点且非长篇散文 <=600 字；
+    //    若 ΔF <= 0.5 且仅由 mem:* 组成，则要求记忆之间存在真实关联，防止任意两条孤立记忆绕过结晶门禁)
+    let only_mem_refs = verified_refs.iter().all(|r| r.starts_with("mem:"));
+    let mem_only_unrelated = delta_f <= 0.5
+        && only_mem_refs
+        && verified_refs.len() >= 2
+        && !are_memory_refs_related(storage, &verified_refs);
     let is_genuine_negentropy = !verified_refs.is_empty()
         && summary_chars >= 6
+        && !mem_only_unrelated
         && (delta_f > 0.5 || (verified_refs.len() >= 2 && summary_chars <= 600));
 
     if !is_genuine_negentropy {
@@ -369,6 +455,8 @@ pub fn settle_awakening(
             (Utc::now() + Duration::hours(cfg.rumination_cooldown_hours.max(1) as i64)).to_rfc3339();
         let reason = if verified_refs.is_empty() {
             "无有效宿主实证锚点 (verified_refs=0)，判定为无锚点反刍空想，拒绝污染长期记忆并进入冷却隔离"
+        } else if mem_only_unrelated {
+            "仅引用无真实关联的孤立 mem:* 锚点且 ΔF <= 0.5，未能证明真实逆熵收益，拒绝结晶并进入冷却隔离"
         } else if summary_chars > 600 {
             "独白过于冗长 (>600 字) 且未造成自由能实际下降，判定为散文化反刍并进入冷却隔离"
         } else {
@@ -767,8 +855,6 @@ pub fn compute_thermodynamics_ledger(
     let budget_remaining_24h = cfg.daily_token_budget.saturating_sub(tokens_used_24h);
     let negentropy_yield_per_1k_tok = if tokens_used_24h > 0 {
         round1(cumulative_negentropy_delta * 1000.0 / (tokens_used_24h as f64))
-    } else if cumulative_negentropy_delta > 0.0 {
-        round1(cumulative_negentropy_delta)
     } else {
         0.0
     };
@@ -894,5 +980,153 @@ pub fn consciousness_status_report(
         f_trajectory,
         recent_stream,
         drivers,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::LinkRecord;
+
+    fn rec(id: &str, content: &str, tags: &[&str]) -> MemoryRecord {
+        MemoryRecord {
+            id: id.to_string(),
+            memory_type: "note".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("unit".to_string()),
+            source_session: Some("sess-unit".to_string()),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            weight: 0.5,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "unit".to_string(),
+            confidence: 0.7,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        }
+    }
+
+    fn refs(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|i| format!("mem:{i}")).collect()
+    }
+
+    fn store(records: &[MemoryRecord]) -> Storage {
+        let storage = Storage::open_in_memory().expect("open sqlite");
+        for r in records {
+            storage.insert_memory(r).expect("insert memory");
+        }
+        storage
+    }
+
+    #[test]
+    fn unrelated_memories_are_not_related() {
+        let s = store(&[
+            rec("u-a", "alpha banana", &["rev:v1", "src:hook", "fact_key:x"]),
+            rec("u-b", "omega zebra", &["rev:v2", "src:hook", "fact_key:x"]),
+        ]);
+        assert!(!are_memory_refs_related(&s, &refs(&["u-a", "u-b"])));
+        // 单条引用永远无法证明“间”关联
+        assert!(!are_memory_refs_related(&s, &refs(&["u-a"])));
+    }
+
+    #[test]
+    fn shared_real_tag_links_and_contradiction_refs_relate() {
+        let s = store(&[
+            rec("t-a", "alpha banana", &["topic:db", "rev:v1"]),
+            rec("t-b", "omega zebra", &["TOPIC:DB", "rev:v9"]),
+        ]);
+        assert!(are_memory_refs_related(&s, &refs(&["t-a", "t-b"])));
+
+        let mut c1 = rec("c-a", "alpha banana", &[]);
+        c1.contradiction_refs = vec!["c-b".to_string()];
+        let s2 = store(&[c1, rec("c-b", "omega zebra", &[])]);
+        assert!(are_memory_refs_related(&s2, &refs(&["c-a", "c-b"])));
+
+        let s3 = store(&[rec("l-a", "alpha banana", &[]), rec("l-b", "omega zebra", &[])]);
+        s3.add_link(&LinkRecord {
+            id: None,
+            source_type: "memory".to_string(),
+            source_id: "l-a".to_string(),
+            target_type: "memory".to_string(),
+            target_id: "l-b".to_string(),
+            relation: "related_to".to_string(),
+            confidence: 0.9,
+            auto_discovered: false,
+            line_number: None,
+            snippet: None,
+            provenance: Some("unit".to_string()),
+            created_at: None,
+        })
+        .expect("add link");
+        assert!(are_memory_refs_related(&s3, &refs(&["l-a", "l-b"])));
+    }
+
+    #[test]
+    fn shared_domain_term_relates_but_short_or_stop_words_do_not() {
+        let s = store(&[
+            rec("d-a", "PostgreSQL 备份恢复演练", &[]),
+            rec("d-b", "恢复演练 checklist", &[]),
+        ]);
+        assert!(are_memory_refs_related(&s, &refs(&["d-a", "d-b"])));
+        let s2 = store(&[rec("s-a", "the and for 我 ab", &[]), rec("s-b", "the and for 你 ab", &[])]);
+        assert!(!are_memory_refs_related(&s2, &refs(&["s-a", "s-b"])));
+    }
+
+    fn settle_two(storage: &Storage, a: &str, b: &str, dry_run: bool) -> SettleAwakeningOutcome {
+        let cfg = ConsciousnessConfig::default();
+        settle_awakening(
+            storage,
+            &cfg,
+            SettleAwakeningInput {
+                impulse_id: "imp-unit-none".to_string(),
+                monologue_summary: "核验两条记忆之间是否存在真实关联。".to_string(),
+                evidence_refs: refs(&[a, b]),
+                resolved_conflicts: vec![],
+                proposed_memory_note: None,
+                expected_prediction: None,
+                tokens_spent: 10,
+                driver_id: Some("unit".to_string()),
+                dry_run,
+            },
+        )
+        .expect("settle")
+    }
+
+    #[test]
+    fn settle_rejects_two_unrelated_mem_anchors_without_delta_f() {
+        let s = store(&[rec("x-a", "alpha banana", &[]), rec("x-b", "omega zebra", &[])]);
+        let out = settle_two(&s, "x-a", "x-b", false);
+        assert_eq!(out.status, "quarantined_rumination", "{out:?}");
+        assert!(!out.accepted);
+        assert!(out.crystal_memory_id.is_none());
+        assert!(out.reason.contains("孤立"), "{}", out.reason);
+    }
+
+    #[test]
+    fn settle_accepts_two_related_mem_anchors_without_delta_f() {
+        let s = store(&[
+            rec("y-a", "alpha banana", &["topic:shared"]),
+            rec("y-b", "omega zebra", &["topic:shared"]),
+        ]);
+        let out = settle_two(&s, "y-a", "y-b", true);
+        assert!(out.accepted, "{out:?}");
+    }
+
+    #[test]
+    fn negentropy_yield_is_zero_when_no_tokens_were_spent() {
+        let s = store(&[]);
+        let cfg = ConsciousnessConfig::default();
+        let ledger = compute_thermodynamics_ledger(&s, &cfg);
+        assert_eq!(ledger.tokens_used_24h, 0);
+        assert_eq!(ledger.negentropy_yield_per_1k_tok, 0.0);
     }
 }

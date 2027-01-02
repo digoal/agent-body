@@ -222,14 +222,27 @@ pub struct VerifyOpts {
 
 // ───────── ed25519 签名（Phase 85 · identity.sign）─────────
 
-/// 签名密钥文件：`AGENT_BODY_AUDIT_KEY` > `<default_data_dir>/audit_signing.key`（hex 种子，0600）
+/// 签名密钥文件：`AGENT_BODY_AUDIT_KEY` > `<chain_dir>/audit_signing.key` > `<default_data_dir>/audit_signing.key`（hex 种子，0600）
 pub fn key_path() -> PathBuf {
     if let Ok(p) = std::env::var("AGENT_BODY_AUDIT_KEY") {
         if !p.trim().is_empty() {
             return PathBuf::from(p.trim());
         }
     }
-    crate::config::default_data_dir().join("audit_signing.key")
+    crate::config::effective_data_dir().join("audit_signing.key")
+}
+
+/// 根据目标账本路径解析密钥文件：环境变量优先，其次使用账本同目录 `audit_signing.key`。
+pub fn key_path_for_chain(chain_path: &Path) -> PathBuf {
+    if let Ok(p) = std::env::var("AGENT_BODY_AUDIT_KEY") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    if let Some(parent) = chain_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        return parent.join("audit_signing.key");
+    }
+    crate::config::effective_data_dir().join("audit_signing.key")
 }
 
 fn random_seed() -> [u8; 32] {
@@ -297,17 +310,17 @@ pub fn pubkey_hex(key: &ed25519_dalek::SigningKey) -> String {
     hex_encode(key.verifying_key().as_bytes())
 }
 
-/// 是否启用签名：环境 `AGENT_BODY_AUDIT_SIGN`(1/0) 优先，否则读 `identity.sign` 配置（进程内缓存）；
+/// 是否启用签名：环境 `AGENT_BODY_AUDIT_SIGN`(1/0) 优先；生产构建默认启用（`true`）；
 /// 单元测试下未显式设置环境变量则关闭。
 pub fn signing_enabled() -> bool {
     if let Ok(v) = std::env::var("AGENT_BODY_AUDIT_SIGN") {
-        return matches!(v.trim(), "1" | "true" | "on" | "yes");
+        let lower = v.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "0" | "false" | "off" | "no") {
+            return false;
+        }
+        return matches!(lower.as_str(), "1" | "true" | "on" | "yes");
     }
-    if cfg!(test) {
-        return false;
-    }
-    static CFG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CFG.get_or_init(|| crate::config::Config::load_effective_or_default().identity.sign)
+    !cfg!(test)
 }
 
 fn verify_sig(e: &ChainEntry) -> std::result::Result<bool, &'static str> {
@@ -340,7 +353,7 @@ pub fn default_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::config::default_data_dir().join("audit_chain.jsonl"))
+    Some(crate::config::effective_data_dir().join("audit_chain.jsonl"))
 }
 
 /// 审计链文件锁争用原子统计快照。
@@ -512,7 +525,7 @@ pub(crate) fn entry_matches_record(entry: &ChainEntry, rec: &AuditEventRecord) -
 
 /// 追加一条 `IN_AGENT` 审计事件到账本；非 `IN_AGENT` 域直接忽略
 pub fn append_record(path: &Path, rec: &AuditEventRecord) -> Result<Option<ChainEntry>> {
-    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    let key = if signing_enabled() { load_signing_key(&key_path_for_chain(path), true)? } else { None };
     append_record_signed(path, rec, key.as_ref())
 }
 
@@ -526,7 +539,7 @@ pub fn append_record_signed(
 }
 
 fn append_record_fast(path: &Path, rec: &AuditEventRecord) -> Result<Option<ChainEntry>> {
-    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    let key = if signing_enabled() { load_signing_key(&key_path_for_chain(path), true)? } else { None };
     append_record_signed_inner(path, rec, key.as_ref(), false)
 }
 
@@ -615,7 +628,7 @@ fn same_chain_record(a: &AuditEventRecord, b: &AuditEventRecord) -> bool {
 
 /// 顺序重建强防篡改审计链（仅写入 `should_record_in_chain` 事件并按 `event_id` 幂等去重，不触发中途轮转）。
 pub(crate) fn write_rebuilt_chain(path: &Path, records: &[&AuditEventRecord]) -> Result<usize> {
-    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    let key = if signing_enabled() { load_signing_key(&key_path_for_chain(path), true)? } else { None };
     let mut open_opts = OpenOptions::new();
     open_opts.write(true).create(true).truncate(true);
     #[cfg(unix)]

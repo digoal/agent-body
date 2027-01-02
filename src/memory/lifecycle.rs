@@ -66,6 +66,11 @@ impl<'a> MemoryLifecycleManager<'a> {
                 let m1 = active_list[i];
                 let m2 = active_list[j];
 
+                if crate::memory::contradiction::are_coexisting_pair(
+                    &m1.id, &m1.tags, &m2.id, &m2.tags,
+                ) {
+                    continue;
+                }
                 if let Some(reason) = Self::detect_contradiction(&m1.content, &m2.content).filter(
                     |r| {
                         !crate::memory::contradiction::should_skip_disjoint_fact_key_polarity(
@@ -109,7 +114,8 @@ impl<'a> MemoryLifecycleManager<'a> {
             let now_iso = chrono::Utc::now().to_rfc3339();
             let mut quarantined_ids = Vec::new();
             let mut reconciled_ids = Vec::new();
-            let compute_refs = |content: &str,
+            let compute_refs = |id: &str,
+                                content: &str,
                                 tags: &[String],
                                 current: &[String],
                                 fresh: Option<&Vec<String>>| {
@@ -120,6 +126,11 @@ impl<'a> MemoryLifecycleManager<'a> {
                     let still_conflicting = active_map
                         .get(r.as_str())
                         .and_then(|peer| {
+                            if crate::memory::contradiction::are_coexisting_pair(
+                                id, tags, &peer.id, &peer.tags,
+                            ) {
+                                return None;
+                            }
                             Self::detect_contradiction(content, &peer.content).filter(|reason| {
                                 !crate::memory::contradiction::should_skip_disjoint_fact_key_polarity(
                                     tags,
@@ -154,6 +165,7 @@ impl<'a> MemoryLifecycleManager<'a> {
                 };
                 let fresh_peers = quarantine_links.get(mem_id);
                 let (_, snap_removed, snap_added) = compute_refs(
+                    &snapshot.id,
                     &snapshot.content,
                     &snapshot.tags,
                     &snapshot.contradiction_refs,
@@ -164,6 +176,7 @@ impl<'a> MemoryLifecycleManager<'a> {
                 }
                 if let Some(mut rec) = self.storage.get_memory_by_id(mem_id)? {
                     let (next_refs, removed, added) = compute_refs(
+                        &rec.id,
                         &rec.content,
                         &rec.tags,
                         &rec.contradiction_refs,
@@ -831,6 +844,53 @@ pub mod tests {
         let rec2 = storage.get_memory_by_id("mem-fk-2")?.expect("mem-fk-2");
         assert!(rec1.contradiction_refs.is_empty(), "stale ref should be cleared on mem-fk-1");
         assert!(rec2.contradiction_refs.is_empty(), "stale ref should be cleared on mem-fk-2");
+        Ok(())
+    }
+
+    #[test]
+    fn test_coexist_with_tags_persist_and_skip_audit_quarantine() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let make = |id: &str, content: &str, peer: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec![],
+            weight: 0.9,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "user".to_string(),
+            confidence: 0.9,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![peer.to_string()],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage.insert_memory(&make("mem-co-1", "必须开启 WAL 归档策略", "mem-co-2"))?;
+        storage.insert_memory(&make("mem-co-2", "禁止开启 WAL 归档策略", "mem-co-1"))?;
+
+        let closed = crate::body::consciousness_context::reconcile_conflict_entries(
+            &storage,
+            &["coexist:mem-co-1:mem-co-2".to_string()],
+            false,
+        );
+        assert_eq!(closed, 1);
+        let r1 = storage.get_memory_by_id("mem-co-1")?.expect("r1");
+        let r2 = storage.get_memory_by_id("mem-co-2")?.expect("r2");
+        assert!(r1.tags.iter().any(|t| t == "coexist_with:mem-co-2"));
+        assert!(r2.tags.iter().any(|t| t == "coexist_with:mem-co-1"));
+        assert!(r1.contradiction_refs.is_empty() && r2.contradiction_refs.is_empty());
+
+        let audit = MemoryLifecycleManager::new(&storage).audit_memories()?;
+        assert!(audit.conflicts.is_empty(), "coexist pair must stay unquarantined: {:?}", audit.conflicts);
         Ok(())
     }
 }

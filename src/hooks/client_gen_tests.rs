@@ -443,3 +443,39 @@ fn test_render_hooks_json_resolves_binary_for_agy_and_cursor() {
     );
     assert!(!cursor_rendered.contains("\"agent-body hooks bridge "));
 }
+
+#[cfg(test)]
+#[test]
+fn test_config_flag_injected_for_hooks_rules_and_bridge() {
+    let abs_cfg = "/tmp/ab test/config.toml";
+    let rendered_json = ClientHookGenerator::render_hooks_json_with_config(
+        AGY_HOOKS_JSON_TEMPLATE,
+        "/usr/local/bin/agent-body",
+        Some(abs_cfg),
+    );
+    assert!(rendered_json.contains(
+        "/usr/local/bin/agent-body -c '/tmp/ab test/config.toml' hooks bridge pre_tool --client agy"
+    ));
+
+    let (claude_md, _) = ClientHookGenerator::render_template(ClientType::Claude);
+    let injected_md = ClientHookGenerator::inject_config_flag_in_hook_text(claude_md, Some(abs_cfg));
+    assert!(injected_md.contains("agent-body -c '/tmp/ab test/config.toml' hooks bridge "));
+    assert!(injected_md.contains("agent-body -c '/tmp/ab test/config.toml' distill"));
+
+    let injected_py = ClientHookGenerator::inject_config_flag_in_python_bridge(
+        AGY_BRIDGE_SCRIPT_TEMPLATE,
+        Some(abs_cfg),
+    );
+    assert!(injected_py.contains("CONFIG_ARGS = [\"-c\", \"/tmp/ab test/config.toml\"]"));
+    assert!(injected_py.contains("[BODY_BIN, *CONFIG_ARGS, \"brief\"]"));
+
+    // Unset config must leave output unchanged
+    assert_eq!(
+        ClientHookGenerator::inject_config_flag_in_hook_text(claude_md, None),
+        claude_md
+    );
+    assert_eq!(
+        ClientHookGenerator::inject_config_flag_in_python_bridge(AGY_BRIDGE_SCRIPT_TEMPLATE, None),
+        AGY_BRIDGE_SCRIPT_TEMPLATE
+    );
+}

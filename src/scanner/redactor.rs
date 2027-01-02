@@ -43,6 +43,50 @@ pub fn is_sensitive_file(path: &Path) -> bool {
 /// 密钥与敏感凭据脱敏器（覆盖文件摘要、/proc cmdline、记忆与变更流全链路）
 pub struct SecretRedactor;
 
+fn bare_jwt_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b").ok()
+    })
+    .as_ref()
+}
+
+fn aws_access_key_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").ok())
+        .as_ref()
+}
+
+fn provider_token_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"\b(?:glpat-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,})\b",
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn uri_secret_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@)").ok()
+    })
+    .as_ref()
+}
+
+fn pem_private_key_regex() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
 impl SecretRedactor {
     /// 多行脱敏（用于送入本地大模型的文件摘录等，保留文本行结构）
     pub fn redact(input: &str) -> String {
@@ -223,7 +267,9 @@ impl SecretRedactor {
                     (end, format!("{q}<REDACTED>{q}"))
                 } else {
                     let end = result[val_start..]
-                        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '>'))
+                        .find(|c: char| {
+                            c.is_whitespace() || matches!(c, ',' | ';' | ')' | '>' | '&' | '#')
+                        })
                         .map(|off| val_start + off)
                         .unwrap_or(result.len());
                     (end, "<REDACTED>".to_string())
@@ -236,7 +282,11 @@ impl SecretRedactor {
     }
 
     fn redact_private_keys(input: &str) -> String {
-        let mut result = input.to_string();
+        let mut result = if let Some(re) = pem_private_key_regex() {
+            re.replace_all(input, "<REDACTED_PRIVATE_KEY>").into_owned()
+        } else {
+            input.to_string()
+        };
         let mut search_from = 0usize;
         while let Some(begin_rel) = result[search_from..].find("-----BEGIN ") {
             let begin_idx = search_from + begin_rel;
@@ -278,13 +328,47 @@ impl SecretRedactor {
         result = Self::mask_cli_flags(&result);
         result = Self::mask_bearer_tokens(&result);
 
-        for prefix in &["sk-", "ghp_", "gho_", "glpat-", "xoxb-", "xoxp-", "AKIA"] {
+        if let Some(re) = bare_jwt_regex() {
+            result = re.replace_all(&result, "<REDACTED_JWT>").into_owned();
+        }
+        if let Some(re) = aws_access_key_regex() {
+            result = re.replace_all(&result, "<REDACTED_AWS_KEY>").into_owned();
+        }
+        if let Some(re) = provider_token_regex() {
+            result = re.replace_all(&result, "<REDACTED_TOKEN>").into_owned();
+        }
+
+        for prefix in &[
+            "sk-",
+            "ghp_",
+            "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
+            "github_pat_",
+            "glpat-",
+            "xoxb-",
+            "xoxa-",
+            "xoxp-",
+            "xoxr-",
+            "xoxs-",
+        ] {
             let mut search_from = 0usize;
             while search_from < result.len() {
                 let Some(rel_pos) = result[search_from..].find(prefix) else {
                     break;
                 };
                 let pos = search_from + rel_pos;
+                let prev_ok = pos == 0
+                    || result[..pos]
+                        .chars()
+                        .next_back()
+                        .map(|c| !c.is_ascii_alphanumeric())
+                        .unwrap_or(true);
+                if !prev_ok {
+                    search_from = pos + prefix.len();
+                    continue;
+                }
                 let end = result[pos..]
                     .find(|c: char| {
                         c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | '>')
@@ -302,9 +386,22 @@ impl SecretRedactor {
         result
     }
 
-    /// 脱敏 URI 内嵌凭据: scheme://user:password@host -> scheme://user:<REDACTED>@host
+    /// 脱敏 URI 内嵌凭据: scheme://user:password@host -> scheme://user:<REDACTED_URI_SECRET>@host
     fn mask_uri_credentials(input: &str) -> String {
-        let mut result = input.to_string();
+        let mut result = if let Some(re) = uri_secret_regex() {
+            re.replace_all(input, |caps: &regex::Captures<'_>| {
+                let pwd = &caps[2];
+                if pwd == "<REDACTED_URI_SECRET>" || pwd == "<REDACTED>" || pwd == "***" {
+                    caps[0].to_string()
+                } else {
+                    format!("{}<REDACTED_URI_SECRET>{}", &caps[1], &caps[3])
+                }
+            })
+            .into_owned()
+        } else {
+            input.to_string()
+        };
+        // 兜底处理密码中本身含 `@` 的 URI（如 postgresql://alice:p@ss@word@host/db）
         let mut search_from = 0usize;
         while search_from < result.len() {
             let Some(rel) = result[search_from..].find("://") else {
@@ -318,16 +415,20 @@ impl SecretRedactor {
                 .map(|off| auth_start + off)
                 .unwrap_or(result.len());
             let segment = &result[auth_start..token_end];
-            if let Some(at_rel) = segment.find('@') {
+            if let Some(at_rel) = segment.rfind('@') {
                 // 不跨越路径分隔符 `/`
                 if !segment[..at_rel].contains('/') {
                     if let Some(colon_rel) = segment[..at_rel].find(':') {
                         let pwd_start = auth_start + colon_rel + 1;
                         let pwd_end = auth_start + at_rel;
                         let pwd = &result[pwd_start..pwd_end];
-                        if !pwd.is_empty() && pwd != "<REDACTED>" && pwd != "***" {
-                            result.replace_range(pwd_start..pwd_end, "<REDACTED>");
-                            search_from = pwd_start + "<REDACTED>".len();
+                        if !pwd.is_empty()
+                            && pwd != "<REDACTED_URI_SECRET>"
+                            && pwd != "<REDACTED>"
+                            && pwd != "***"
+                        {
+                            result.replace_range(pwd_start..pwd_end, "<REDACTED_URI_SECRET>");
+                            search_from = pwd_start + "<REDACTED_URI_SECRET>".len();
                             continue;
                         }
                     }
@@ -808,5 +909,249 @@ mod tests {
         let (out2, stats2) = redact_enterprise_pii(&out);
         assert_eq!(out2, out);
         assert!(stats2.is_empty());
+    }
+
+    #[test]
+    fn test_wave1b_secret_patterns_and_zero_false_positives() {
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkRlbW8ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        let aws_akia = "AKIAIOSFODNN7EXAMPLE";
+        let aws_asia = "ASIAIOSFODNN7EXAMPLE";
+        let glpat = "glpat-abcd1234EFGH5678ijkl9012";
+        let ghp = "ghp_0123456789abcdef0123456789abcdef";
+        let ghr = "ghr_0123456789abcdef0123456789abcdef";
+        let gh_fine = "github_pat_11ABCDEFG0123456789abcdef_0123456789";
+        let slack_a = "xoxa-1234567890-abcdef";
+        let slack_r = "xoxr-1234567890-abcdef";
+        let slack_s = "xoxs-1234567890-abcdef";
+        let sk_ant = "sk-ant-api03-abcdef1234567890abcdef123456";
+        let sk_proj = "sk-proj-99887766554433221100aabbccdd";
+        let uri = "postgres://appuser:MySuperPwd99@db.internal:5432/prod?token=qtok12345&sslmode=require";
+        let pem = "header\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\nZXJ0aWZpY2F0ZV9zZWNyZXRfbGluZQ==\n-----END RSA PRIVATE KEY-----\nfooter";
+
+        for (label, raw, expected_marker, leaked_needle) in [
+            ("bare_jwt", jwt, "<REDACTED_JWT>", "eyJzdWIi"),
+            ("aws_akia", aws_akia, "<REDACTED_AWS_KEY>", "AKIAIOSFODNN7EXAMPLE"),
+            ("aws_asia", aws_asia, "<REDACTED_AWS_KEY>", "ASIAIOSFODNN7EXAMPLE"),
+            ("glpat", glpat, "<REDACTED_TOKEN>", "glpat-abcd"),
+            ("ghp", ghp, "<REDACTED_TOKEN>", "ghp_0123"),
+            ("ghr", ghr, "<REDACTED_TOKEN>", "ghr_0123"),
+            ("github_pat", gh_fine, "<REDACTED_TOKEN>", "github_pat_11"),
+            ("slack_a", slack_a, "<REDACTED_TOKEN>", "xoxa-1234"),
+            ("slack_r", slack_r, "<REDACTED_TOKEN>", "xoxr-1234"),
+            ("slack_s", slack_s, "<REDACTED_TOKEN>", "xoxs-1234"),
+            ("sk_ant", sk_ant, "<REDACTED_TOKEN>", "sk-ant-api03"),
+            ("sk_proj", sk_proj, "<REDACTED_TOKEN>", "sk-proj-9988"),
+            ("uri", uri, "<REDACTED_URI_SECRET>", "MySuperPwd99"),
+            ("pem", pem, "<REDACTED_PRIVATE_KEY>", "ZXJ0aWZpY2F0ZV9zZWNyZXRfbGluZQ=="),
+        ] {
+            let r_pres = SecretRedactor::redact_preserving_newlines(raw);
+            let r_full = SecretRedactor::redact(raw);
+            assert!(r_pres.contains(expected_marker), "{label}: preserving missing {expected_marker}: {r_pres}");
+            assert!(!r_pres.contains(leaked_needle), "{label}: preserving leaked {leaked_needle}: {r_pres}");
+            assert!(r_full.contains(expected_marker), "{label}: redact missing {expected_marker}: {r_full}");
+            assert!(!r_full.contains(leaked_needle), "{label}: redact leaked {leaked_needle}: {r_full}");
+            assert_eq!(SecretRedactor::redact_preserving_newlines(&r_pres), r_pres, "{label}: not idempotent");
+        }
+
+        // URI query param redaction preserves trailing non-secret param
+        let r_uri = SecretRedactor::redact_single_line(uri);
+        assert!(r_uri.contains("postgres://appuser:<REDACTED_URI_SECRET>@db.internal:5432/prod"));
+        assert!(!r_uri.contains("qtok12345"));
+        assert!(r_uri.contains("&sslmode=require"));
+
+        // Zero false positives on benign business text containing 'sk-' inside words
+        let benign = "disk-utilization-report task-scheduler-v2 risk-management-policy flask-sqlalchemy AKIA123 short";
+        assert_eq!(SecretRedactor::redact_preserving_newlines(benign), benign);
+    }
+
+    #[test]
+    fn test_wave1b_matrix_5_secrets_x_4_write_channels() -> anyhow::Result<()> {
+        use crate::ecosystem::{ExternalContactsManager, McpConfigScanner};
+        use crate::hooks::telemetry_sink::{record_hook_telemetry, HookTelemetryEvent, HOOK_TELEMETRY_STREAM};
+        use crate::memory::{MemoryAddOptions, MemoryManager};
+        use crate::storage::models::ExternalServiceRecord;
+        use crate::storage::sqlite_provider::SqliteStorageProvider;
+        use crate::storage::Storage;
+        use agent_body_sdk::EventQueryFilter;
+
+        let secrets: &[(&str, &str, &str)] = &[
+            (
+                "bare_jwt",
+                "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtYXRyaXgxMjM0NTY3ODkiLCJuYW1lIjoiVGVzdCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+                "eyJzdWIiOiJtYXRyaXgxMjM0NTY3ODki",
+            ),
+            ("aws_key", "ASIAIOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE"),
+            (
+                "gitlab_pat",
+                "glpat-MATRIX1234abcd5678EFGH9012",
+                "glpat-MATRIX1234abcd5678EFGH9012",
+            ),
+            (
+                "uri_secret",
+                "postgresql://svc_user:MatrixUriPwd99@db.example.local:5432/app",
+                "MatrixUriPwd99",
+            ),
+            (
+                "pem_private_key",
+                "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIMATRIXSECRETKEYBYTES0123456789\n-----END EC PRIVATE KEY-----",
+                "MHcCAQEEIMATRIXSECRETKEYBYTES0123456789",
+            ),
+        ];
+
+        let tmp = std::env::temp_dir().join(format!("ab_wave1b_matrix_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp)?;
+        let db_path = tmp.join("matrix.db");
+        let storage = Storage::open(&db_path)?;
+        let mm = MemoryManager::new(storage.clone());
+        let contacts = ExternalContactsManager::new(storage.clone());
+        let mcp_scanner = McpConfigScanner::new(storage.clone());
+        let mut tested = 0usize;
+
+        for (label, secret, needle) in secrets {
+            // Channel 1: memory add
+            let out = mm.add_with_options(
+                "decision",
+                &format!("matrix memory [{label}] payload: {secret}"),
+                Some(&format!("summary {label}")),
+                Some("matrix-test"),
+                vec![format!("tag:{label}")],
+                MemoryAddOptions::default(),
+            )?;
+            let saved = storage
+                .get_memory_by_id(&out.id)?
+                .ok_or_else(|| anyhow::anyhow!("missing memory {}", out.id))?;
+            assert!(
+                !saved.content.contains(needle),
+                "memory({label}) leaked plaintext in returned content: {}",
+                saved.content
+            );
+            let conn = rusqlite::Connection::open(&db_path)?;
+            let (db_content, db_sensitive): (String, i64) = conn.query_row(
+                "SELECT content, COALESCE(sensitive, 0) FROM memories WHERE id = ?1",
+                rusqlite::params![out.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert!(!db_content.contains(needle), "memory({label}) leaked plaintext in SQLite");
+            assert_eq!(db_sensitive, 1, "memory({label}) must set memories.sensitive = 1");
+            tested += 1;
+
+            // Channel 2: external service contacts (must reject plaintext secret & leak nothing)
+            let svc = ExternalServiceRecord {
+                id: format!("svc:matrix:{label}"),
+                service_name: format!("matrix-{label}"),
+                category: "api".to_string(),
+                endpoint: format!("https://api.example.local/{label}"),
+                protocol: "https".to_string(),
+                capabilities: format!("cap {secret}"),
+                auth_type: "bearer_env".to_string(),
+                auth_env_var: Some("MATRIX_API_KEY".to_string()),
+                health_endpoint: None,
+                usage_example: None,
+                status: "unknown".to_string(),
+                last_checked_at: None,
+            };
+            let err = contacts
+                .register_service(&svc)
+                .expect_err("contacts must reject secret in capabilities");
+            assert!(
+                !err.to_string().contains(needle),
+                "contacts({label}) error leaked plaintext: {}",
+                err
+            );
+            let auth_bad = ExternalServiceRecord {
+                capabilities: "safe".to_string(),
+                auth_env_var: Some(secret.to_string()),
+                ..svc
+            };
+            let auth_err = contacts
+                .register_service(&auth_bad)
+                .expect_err("contacts must reject secret in auth_env_var");
+            assert!(!auth_err.to_string().contains(needle));
+            let svc_count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM external_services WHERE service_name = ?1",
+                rusqlite::params![format!("matrix-{label}")],
+                |r| r.get(0),
+            )?;
+            assert_eq!(svc_count, 0, "contacts({label}) must not persist rejected record");
+            tested += 1;
+
+            // Channel 3: telemetry_sink -> kernel_event_log
+            let ev = HookTelemetryEvent {
+                kind: "token_guard".to_string(),
+                brain_client: "matrix".to_string(),
+                tool_name: format!("tool-{label}"),
+                action_kind: "matrix_check".to_string(),
+                raw_bytes: 100,
+                out_bytes: 50,
+                saved_bytes: 50,
+                est_tokens_saved: 12,
+                exit_code: Some(0),
+                outcome: "ok".to_string(),
+                detail: format!("detail [{label}] {secret}"),
+            };
+            record_hook_telemetry(&storage, &ev)?;
+            let raw_payload: String = conn.query_row(
+                "SELECT payload_json FROM kernel_event_log WHERE stream = ?1 ORDER BY rowid DESC LIMIT 1",
+                rusqlite::params![HOOK_TELEMETRY_STREAM],
+                |r| r.get(0),
+            )?;
+            assert!(
+                !raw_payload.contains(needle),
+                "telemetry({label}) leaked plaintext in SQLite: {raw_payload}"
+            );
+            let queried = storage.provider().event_query(&EventQueryFilter {
+                stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
+                limit: 1,
+                ..Default::default()
+            })?;
+            assert!(
+                !serde_json::to_string(&queried)?.contains(needle),
+                "telemetry({label}) leaked plaintext in query output"
+            );
+            tested += 1;
+
+            // Channel 4: mcp-catalog scanner (JSON args/url redaction)
+            let mcp_cfg = tmp.join(format!("mcp_{label}.json"));
+            let cfg_json = serde_json::json!({
+                "mcpServers": {
+                    format!("srv-{label}"): {
+                        "command": "node",
+                        "args": ["server.js", format!("--token={}", secret)],
+                        "headers": {
+                            "Authorization": format!("Bearer {secret}")
+                        }
+                    }
+                }
+            });
+            std::fs::write(&mcp_cfg, serde_json::to_string(&cfg_json)?)?;
+            let (cnt, _) = mcp_scanner.scan_config_file("claude", &mcp_cfg)?;
+            assert_eq!(cnt, 1);
+            let stored_cmd: String = conn.query_row(
+                "SELECT command_or_url FROM mcp_catalog WHERE server_name = ?1",
+                rusqlite::params![format!("srv-{label}")],
+                |r| r.get(0),
+            )?;
+            assert!(
+                !stored_cmd.contains(needle),
+                "mcp({label}) leaked plaintext in SQLite: {stored_cmd}"
+            );
+            let catalog_json = serde_json::to_string(&storage.list_mcp_catalog()?)?;
+            assert!(
+                !catalog_json.contains(needle),
+                "mcp({label}) leaked plaintext in list output"
+            );
+            tested += 1;
+        }
+
+        // Verify sensitive map API agrees for all 5 redacted memories
+        let sp = SqliteStorageProvider::open_with_busy_timeout(&db_path, 500)?;
+        let sens_map = sp.list_memory_sensitive_map()?;
+        assert_eq!(sens_map.values().filter(|&&v| v).count(), 5);
+        assert_eq!(tested, 20, "matrix must execute all 5 x 4 = 20 cases");
+
+        if let Err(err) = std::fs::remove_dir_all(&tmp) {
+            eprintln!("cleanup warn: {err}");
+        }
+        Ok(())
     }
 }

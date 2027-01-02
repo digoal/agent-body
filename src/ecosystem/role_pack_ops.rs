@@ -524,6 +524,7 @@ pub fn ingest_role_pack(
             status: "active".to_string(),
             last_checked_at: None,
         };
+        super::contacts::ExternalContactsManager::validate_record(&rec)?;
         storage.upsert_external_service(&rec)?;
         let conn_node_id = format!("conn:{role_id}:{}", c.name);
         upsert_node(
@@ -562,6 +563,7 @@ pub fn ingest_role_pack(
             status: "active".to_string(),
             last_checked_at: None,
         };
+        super::contacts::ExternalContactsManager::validate_record(&rec)?;
         storage.upsert_external_service(&rec)?;
         let conn_node_id = format!("conn:{role_id}:{}", c.name);
         upsert_node(
@@ -604,6 +606,7 @@ pub fn ingest_role_pack(
             status: "active".to_string(),
             last_checked_at: None,
         };
+        super::contacts::ExternalContactsManager::validate_record(&rec)?;
         storage.upsert_external_service(&rec)?;
         let conn_node_id = format!("conn:{role_id}:{}", c.name);
         upsert_node(

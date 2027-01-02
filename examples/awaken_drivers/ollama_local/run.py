@@ -159,9 +159,29 @@ def synthesize_offline(impulse: dict, cards: list[dict], thread: dict) -> dict:
     }
 
 
-def try_ollama_live(impulse: dict, cards: list[dict], thread: dict, max_tokens: int) -> dict | None:
-    if os.environ.get("AGENT_BODY_AWAKEN_LIVE") != "1":
-        return None
+def is_live_mode() -> bool:
+    return (
+        os.environ.get("AGENT_BODY_AWAKEN_LIVE") == "1"
+        or os.environ.get("LIVE") == "1"
+    )
+
+
+def make_error(msg: str) -> dict:
+    return {
+        "protocol_version": "awaken_driver.v1",
+        "status": "error",
+        "error": msg[:400],
+        "monologue_summary": "",
+        "evidence_refs": [],
+        "resolved_conflicts": [],
+        "proposed_memory_note": None,
+        "expected_prediction": None,
+        "tokens_spent": 0,
+        "driver_model": "ollama-local-v3-introspection",
+    }
+
+
+def try_ollama_live(impulse: dict, cards: list[dict], thread: dict, max_tokens: int) -> dict:
     host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
     model = os.environ.get("AGENT_BODY_AWAKEN_MODEL", "qwen2.5:3b")
     digests = summarize_cards(cards, 4)
@@ -192,7 +212,10 @@ def try_ollama_live(impulse: dict, cards: list[dict], thread: dict, max_tokens: 
             data = json.loads(resp.read().decode("utf-8"))
         text = str(data.get("response", "")).strip()
         if not text:
-            return None
+            return make_error(f"ollama returned empty response from {host} (model={model})")
+        prompt_tok = int(data.get("prompt_eval_count") or 0)
+        eval_tok = int(data.get("eval_count") or 0)
+        actual_tokens = prompt_tok + eval_tok
         refs = list(impulse.get("evidence_refs") or [])
         actions = derive_conflict_actions(refs, cards)
         return {
@@ -203,11 +226,11 @@ def try_ollama_live(impulse: dict, cards: list[dict], thread: dict, max_tokens: 
             "resolved_conflicts": actions[:4],
             "proposed_memory_note": text[:360],
             "expected_prediction": derive_expected_prediction(actions, refs),
-            "tokens_spent": 0,
+            "tokens_spent": actual_tokens,
             "driver_model": f"ollama:{model}",
         }
-    except Exception:
-        return None
+    except Exception as exc:
+        return make_error(f"ollama live call failed ({host}, model={model}): {exc}")
 
 
 def main() -> int:
@@ -217,7 +240,11 @@ def main() -> int:
     cards = list(req.get("context_cards") or [])
     thread = req.get("introspection_thread") or {}
     max_tokens = int(req.get("max_tokens") or 256)
-    out = try_ollama_live(impulse, cards, thread, max_tokens) or synthesize_offline(impulse, cards, thread)
+    if is_live_mode():
+        out = try_ollama_live(impulse, cards, thread, max_tokens)
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0 if out.get("status") == "ok" else 1
+    out = synthesize_offline(impulse, cards, thread)
     sys.stdout.write(json.dumps(out, ensure_ascii=False))
     return 0
 

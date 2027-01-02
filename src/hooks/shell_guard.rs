@@ -42,7 +42,8 @@ impl ShellAnalysis {
 pub fn analyze_shell_command(cmd: &str, cwd: Option<&str>) -> ShellAnalysis {
     let mut out = ShellAnalysis::default();
     let mut seen_targets = HashSet::new();
-    analyze_shell_snippet(cmd, cwd, 0, &mut out, &mut seen_targets);
+    let normalized = super::cmd_escape_norm::normalize_shell_escapes(cmd);
+    analyze_shell_snippet(&normalized, cwd, 0, &mut out, &mut seen_targets);
 
     let mut seen_hits = HashSet::new();
     for target in &out.write_targets {

@@ -58,7 +58,7 @@ pub(crate) fn default_seed_placement_rules(base_dir: &Path) -> Vec<PlacementRule
         PlacementRule {
             id: "rule-6".into(),
             rule_name: "cron_jobs".into(),
-            pattern_type: "other".into(),
+            pattern_type: "cron".into(),
             target_base_dir: format!("{}/cron/", b),
             naming_pattern: Some("{name}/".into()),
             description: Some("定时任务的 prompt 与输出产物".into()),
@@ -78,7 +78,7 @@ pub(crate) fn default_seed_placement_rules(base_dir: &Path) -> Vec<PlacementRule
         PlacementRule {
             id: "rule-8".into(),
             rule_name: "open_source_shared".into(),
-            pattern_type: "other".into(),
+            pattern_type: "shared_git".into(),
             target_base_dir: format!("{}/shared_git/", b),
             naming_pattern: Some("{name}/".into()),
             description: Some("沉淀的可对外开源精品项目".into()),

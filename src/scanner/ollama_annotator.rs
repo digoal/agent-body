@@ -44,9 +44,7 @@ impl OllamaAnnotator {
     }
 
     pub fn with_default_config(storage: Storage) -> Self {
-        let cfg = crate::config::Config::load_or_default(None)
-            .map(|c| c.annotation)
-            .unwrap_or_default();
+        let cfg = crate::config::Config::load_effective_or_default().annotation;
         Self::new(storage, cfg)
     }
 

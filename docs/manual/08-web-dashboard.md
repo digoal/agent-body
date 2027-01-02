@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.7.0 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
+> 版本: v1.7.2 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24/28/29 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 12 大顶层视图（16 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -357,7 +357,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 12 大顶层视图与 16 大功能工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**终局罗盘 v2 产品自进化可观测性体检台（`evolution_obs` / `v2_endgame`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **101 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**终局罗盘 v2 体检台**（`05_body.js` · `🧭 终局罗盘 v2 · 产品自进化可观测性（B/C/A 护城河 + Layer 0 护栏）`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 12 大顶层视图与 16 大功能工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**终局罗盘 v2 产品自进化可观测性体检台（`evolution_obs` / `v2_endgame`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **105 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**终局罗盘 v2 体检台**（`05_body.js` · `🧭 终局罗盘 v2 · 产品自进化可观测性（B/C/A 护城河 + Layer 0 护栏）`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|
@@ -378,3 +378,67 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | **意识觉醒与自动逆熵工作台（第 7 涌现中枢 · `RFC 42`）** | **WebUI + REST**（`18_consciousness.js` · 顶栏 F(t) 药丸 · 演示舞台第 8 幕「意识觉醒」） | `/api/v1/body/awaken/*`（status / pulse / stream / drivers / settle 等；写操作同样强制 `[web].auth_token` Bearer） | `agent-body body awaken {status,pulse,run,settle,stream,drivers}`；0-Token 自由能仪表、意识流时间线、驱动 SHA-256 钉扎面板与反反刍核验结案表单 |
 
 > [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均强制执行统一 `[web].auth_token` Bearer 鉴权、`policy_guard` PDP `L1/L2/L3` 策略门禁、`X-Trace-Id` 审计留痕、`Content-Security-Policy` 响应头与 `application/json` 契约。Wave 8 起：空库首屏仅按需加载 `/api/v1/body/issues/candidates`（消除未鉴权 `401` 控制台噪声），拓扑空态给出 `asset scan` Day-1 指引，HITL 队列卡片呈现风险徽标 / `payload_sha256` / 过期时间并支持 5s 二次确认，HR 空库 `review_coverage_pct` 诚实展示 `N/A (0/0)`。写副作用接口推荐使用幂等清晰的 `POST /api/v1/ecosystem/artifacts/sync` 与 `POST /api/v1/links/mermaid`（`{"discover_semantic":true}`）；遗留 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes` 与 `GET /api/v1/links/mermaid?discover_semantic=true|1|yes` 暂保留向后兼容（同样强制 Bearer 鉴权与 PDP 门禁）并附加 `Deprecation: true` / `Warning` / `Link` 响应头。此外 `POST /api/v1/sessions/:id/reclaim` 会拒绝相互矛盾的 `{"apply":true,"dry_run":true}`（返回 `400 Bad Request`），`POST /api/v1/benchmark/run` 在 SLA/质量门禁未通过时返回 `422 Unprocessable Entity`。
+
+---
+
+## 附录 A：REST 路由对账补齐表（v1.7.2，由 `src/web` 路由表逐条核对）
+
+> 前文各章按功能叙述了主要端点；本表补齐其余已注册但此前未列出的 `/api/v1/*` 路由，按 `scripts/evolution_manifest.py` 的 `Check M` 与源码 `Method::X, "/path"` 路由表双向对账（新增路由而未登记于本手册会使门禁失败）。写端点一律要求 `Authorization: Bearer <auth_token>`；未配置 `auth_token` 时写请求返回 `403`，令牌缺失或错误返回 `401`。各端点字段以 `agent-body mcp-schema` / 对应 `body_state` action 的 schema 实测为准。
+
+| 方法 | 路径 | 分类 |
+|---|---|---|
+| `GET` | `/api/v1/body/issues/draft` | Issue 自进化飞轮 |
+| `POST` | `/api/v1/body/issues/mark` | Issue 自进化飞轮 |
+| `POST` | `/api/v1/body/issues/submit` | Issue 自进化飞轮 |
+| `GET` | `/api/v1/facts/port-check` | 事实图谱查询 |
+| `GET` | `/api/v1/facts/query` | 事实图谱查询 |
+| `POST` | `/api/v1/locks/acquire` | 协作锁 |
+| `POST` | `/api/v1/audit/export` | 审计 |
+| `GET` | `/api/v1/audit/summary` | 审计 |
+| `GET / POST` | `/api/v1/body/perf/awr` | 性能剖析与调优 |
+| `DELETE / POST` | `/api/v1/body/perf/delete` | 性能剖析与调优 |
+| `GET / POST` | `/api/v1/body/perf/report` | 性能剖析与调优 |
+| `POST` | `/api/v1/body/perf/snapshot` | 性能剖析与调优 |
+| `POST` | `/api/v1/body/perf/tune` | 性能剖析与调优 |
+| `GET` | `/api/v1/body/awaken/drivers` | 意识觉醒 / 逆熵（RFC 42） |
+| `POST` | `/api/v1/body/awaken/pulse` | 意识觉醒 / 逆熵（RFC 42） |
+| `POST` | `/api/v1/body/awaken/run` | 意识觉醒 / 逆熵（RFC 42） |
+| `POST` | `/api/v1/body/awaken/settle` | 意识觉醒 / 逆熵（RFC 42） |
+| `GET` | `/api/v1/body/awaken/status` | 意识觉醒 / 逆熵（RFC 42） |
+| `GET` | `/api/v1/body/awaken/stream` | 意识觉醒 / 逆熵（RFC 42） |
+| `POST` | `/api/v1/body/employees/fleet/sweep` | 数字员工生命周期 / 评审 / 影子模式 |
+| `POST` | `/api/v1/body/ab-compare` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/ab-report` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/branches` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/change-window` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/checkpoints` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/delegations` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/envelope` | 本体稳态与治理（`body_state`） |
+| `POST` | `/api/v1/body/heal` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/peers` | 本体稳态与治理（`body_state`） |
+| `POST` | `/api/v1/body/resume` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/sagas` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/body/vitals` | 本体稳态与治理（`body_state`） |
+| `GET` | `/api/v1/ecosystem/service-check` | 生态服务自检 |
+| `GET` | `/api/v1/mesh/facts` | 联邦 Mesh（需 token 与 peer_scopes） |
+| `GET` | `/api/v1/mesh/graph` | 联邦 Mesh（需 token 与 peer_scopes） |
+| `POST` | `/api/v1/mesh/transfer` | 联邦 Mesh（需 token 与 peer_scopes） |
+| `POST` | `/api/v1/memories/boost` | 记忆治理 |
+| `GET` | `/api/v1/memories/detail` | 记忆治理 |
+| `POST` | `/api/v1/memories/downweight` | 记忆治理 |
+| `POST` | `/api/v1/memories/govern` | 记忆治理 |
+| `GET` | `/api/v1/memories/quality` | 记忆治理 |
+| `POST` | `/api/v1/memory` | 记忆治理 |
+| `GET` | `/api/v1/memory/search` | 记忆治理 |
+| `POST` | `/api/v1/asset/scan` | 资产（兼容别名） |
+| `GET` | `/api/v1/asset/search` | 资产（兼容别名） |
+| `GET` | `/api/v1/hooks/read-ledger/cross-session` | 跨会话读账本 |
+| `POST` | `/api/v1/hooks/read-ledger/cross-session/prune` | 跨会话读账本 |
+| `GET` | `/api/v1/status` | 运行状态 |
+| `GET` | `/api/v1/auth/whoami` | 鉴权 |
+
+### 鉴权补充（`v1.7.2` 起）
+
+- **HITL 审批 SoD**：`approval_decide`（含 REST 审批端点）在静态 `--auth-token` 模式下，除 Bearer 外还必须配置环境变量 `AGENT_BODY_APPROVER_TOKEN` 并在请求头携带 `X-Agent-Body-Approver-Token`，否则返回 `403`；审批记录中的真实 `requested_by` 与审批人不得相同（职责分离）。OIDC/SSO 模式下沿用 IdP 角色映射。
+- **协作锁释放**：REST 释放路径校验持有者 `session_id`，跨会话释放被拒绝（`force` 默认关闭且受 PDP 管控）。
+- **联邦 Mesh**：`/api/v1/mesh/*` 的 6 个端点要求 token，并在配置了 `peer_keys` / `peer_scopes` 时校验对端范围；`X-Body-Node` 头在已配置 `peer_keys` 时不可被伪造。

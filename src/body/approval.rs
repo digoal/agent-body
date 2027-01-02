@@ -151,9 +151,10 @@ fn emit_approval_telemetry(
         outcome: outcome.to_string(),
         detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
     };
-    let Ok(payload) = serde_json::to_value(&ev) else {
+    let Ok(mut payload) = serde_json::to_value(&ev) else {
         return;
     };
+    crate::hooks::telemetry_sink::redact_json_value(&mut payload);
     let Ok(payload_str) = serde_json::to_string(&payload) else {
         return;
     };
@@ -650,9 +651,10 @@ fn emit_hitl_telemetry(
         outcome: outcome.to_string(),
         detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
     };
-    let Ok(payload) = serde_json::to_value(&ev) else {
+    let Ok(mut payload) = serde_json::to_value(&ev) else {
         return;
     };
+    crate::hooks::telemetry_sink::redact_json_value(&mut payload);
     let Ok(payload_str) = serde_json::to_string(&payload) else {
         return;
     };
@@ -662,7 +664,8 @@ fn emit_hitl_telemetry(
         stream: HOOK_TELEMETRY_STREAM.to_string(),
         event_type: format!("hook.telemetry.{}", TELEMETRY_KIND_CHANGE_WINDOW),
         source_ext: HOOK_TELEMETRY_SOURCE.to_string(),
-        entity_id: (!tool_name.trim().is_empty()).then(|| tool_name.to_string()),
+        entity_id: (!tool_name.trim().is_empty())
+            .then(|| crate::scanner::redactor::SecretRedactor::redact_preserving_newlines(tool_name)),
         occurred_at: Utc::now().to_rfc3339(),
         payload,
         evidence_sha256: sha256_hex(&payload_str),

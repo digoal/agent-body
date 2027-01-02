@@ -188,7 +188,7 @@ fn detect_ipv4_conflict(
     a: &str,
     b: &str,
     shared_strong: &[String],
-    shared_bigrams: &[String],
+    _shared_bigrams: &[String],
 ) -> Option<ContradictionMatch> {
     if super::contradiction_clause::has_disjoint_role_scope(a, b) {
         return None;
@@ -198,14 +198,10 @@ fn detect_ipv4_conflict(
     if ips_a.is_empty() || ips_b.is_empty() || !ips_a.is_disjoint(&ips_b) {
         return None;
     }
-    let non_env_bg = shared_bigrams
-        .iter()
-        .filter(|bg| !super::contradiction_clause::is_env_scope_bigram(bg))
-        .count();
     let has_topic_anchor = shared_strong
         .iter()
         .any(|t| !is_ipv4_addr(t) && !t.chars().all(|c| c.is_ascii_digit()));
-    if !has_topic_anchor && non_env_bg < 2 {
+    if !has_topic_anchor && !has_specific_cjk_topic_overlap(a, b) {
         return None;
     }
     for ip_a in &ips_a {
@@ -236,7 +232,10 @@ fn shared_ports_scope_compatible(
     let has_topic_overlap = shared_strong
         .iter()
         .any(|t| !t.chars().all(|c| c.is_ascii_digit()))
-        || !shared_bigrams.is_empty();
+        || shared_bigrams
+            .iter()
+            .any(|bg| !super::contradiction_extract::is_generic_cjk_bigram(bg))
+        || has_specific_cjk_topic_overlap(a, b);
     if has_topic_overlap {
         return true;
     }
@@ -280,11 +279,7 @@ fn detect_polarity_conflict(
     if super::contradiction_clause::has_disjoint_role_scope(a, b) {
         return None;
     }
-    let non_env_bg_count = shared_bigrams
-        .iter()
-        .filter(|bg| !super::contradiction_clause::is_env_scope_bigram(bg))
-        .count();
-    let anchor_grounded = !shared_strong.is_empty() || non_env_bg_count >= 2;
+    let anchor_grounded = !shared_strong.is_empty() || has_specific_cjk_topic_overlap(a, b);
     if !anchor_grounded {
         return None;
     }
@@ -338,7 +333,11 @@ fn detect_polarity_conflict(
         if (ca_ports.is_empty() != cb_ports.is_empty()) && ca_strong.is_disjoint(&cb_strong) {
             return None;
         }
-        let clause_overlap = !ca_strong.is_disjoint(&cb_strong) || !ca_bg.is_disjoint(&cb_bg);
+        let clause_overlap = !ca_strong.is_disjoint(&cb_strong)
+            || has_specific_cjk_topic_overlap(clause_a, clause_b)
+            || ca_bg
+                .intersection(&cb_bg)
+                .any(|bg| !super::contradiction_extract::is_generic_cjk_bigram(bg));
         if !clause_overlap {
             return None;
         }
@@ -543,9 +542,18 @@ pub(super) fn find_ascii_word(lower_text: &str, word: &str) -> Option<usize> {
 
 pub(super) use super::contradiction_extract::{
     extract_cjk_content_bigrams, extract_cjk_search_chunks, extract_explicit_ports,
-    extract_ipv4_addresses, extract_kv_pairs, extract_strong_anchors, is_ipv4_addr,
-    is_significant_value_anchor,
+    extract_ipv4_addresses, extract_kv_pairs, extract_strong_anchors,
+    has_specific_cjk_topic_overlap, is_ipv4_addr, is_significant_value_anchor,
 };
+
+pub const COEXIST_TAG_PREFIX: &str = "coexist_with:";
+
+/// 判断两条记忆是否已通过 `coexist_with:<peer_id>` 持久化建立正交豁免。
+pub fn are_coexisting_pair(id_a: &str, tags_a: &[String], id_b: &str, tags_b: &[String]) -> bool {
+    let a_tag = format!("{COEXIST_TAG_PREFIX}{id_b}");
+    let b_tag = format!("{COEXIST_TAG_PREFIX}{id_a}");
+    tags_a.iter().any(|t| t == &a_tag) || tags_b.iter().any(|t| t == &b_tag)
+}
 
 pub(crate) fn extract_fact_key_tag(tags: &[String]) -> Option<&str> {
     tags.iter().find_map(|t| {

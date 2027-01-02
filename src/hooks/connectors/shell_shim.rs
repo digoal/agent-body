@@ -553,7 +553,7 @@ fn open_existing_storage_if_initialized() -> Option<Storage> {
     if !cfg_path.exists() {
         return None;
     }
-    let cfg = Config::load_or_default(Some(&cfg_path)).ok()?;
+    let cfg = Config::load_readonly_or_default(Some(&cfg_path)).ok()?;
     let storage_ready = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
         cfg.db_path.exists()
     } else {

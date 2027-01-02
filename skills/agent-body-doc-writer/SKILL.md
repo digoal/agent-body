@@ -30,7 +30,7 @@ description: 指导 Agent 编写与同步 agent-body 使用手册（`docs/manual
 5. **双轮驱动 × 16 类一等公民 O(1) 同步机制**：
    - 先运行 `make citizen-impact` 锁定本次代码变动真正波及的毛细血管（源码注释/Rustdoc、`tests/`、CLI `--help`、MCP/Web、`config.example.toml`、Schema、Benchmark、根目录 `README.md`、`docs/manual/`、`docs/releases/`、`docs/markdown/` 与 `presentation/`），**严禁盲目全仓扫描**；
    - 收口强制通过 `make citizen-audit` **9 项**动态交叉审计（`CC-1~CC-9`，含 `CC-9_feature_scorecard_coverage`），确保每条战线 0 漂移、0 断链。
-   - **事实优先 / 严禁编造数字**：SQLite 表数（当前 `33` = `27` 实表 + `6` FTS5 虚表）、集成测试套件数（当前 `51` 个 `tests/*.rs`）、`body_state` action 数（当前 `7/68/89`）与 `verified_tests` 一律以代码和实测输出为唯一真相源；未重跑的测试总数必须如实标注“待实跑回填”。
+   - **事实优先 / 严禁编造数字**：SQLite 表数（当前 `33` = `27` 实表 + `6` FTS5 虚表）、集成测试套件数（当前 `72` 个 `tests/*.rs`）、`body_state` action 数（当前 `7/78/105`）与 `verified_tests` 一律以代码和实测输出为唯一真相源；未重跑的测试总数必须如实标注“待实跑回填”。
 6. **断点式增量推进**：
    - 当需要重构或批量撰写 `docs/manual/` 多章节长手册时，必须在 [docs/manual/README.md](../../docs/manual/README.md) 中维护章节目录进度清单，按章节串行步进。
 
@@ -140,4 +140,4 @@ flowchart TD
 - [ ] `README.md` 是否已同步最新「Agent 本体」架构、全量 47 个 MCP 工具与演进路线？
 - [ ] `docs/manual/` 目录下的 10 卷分卷手册超链接是否全部有效无死链？
 - [ ] 是否已通过 `make quality-gate`（含 `evolution-check` 零漂移、`citizen-audit` `CC-1~CC-9`、0 断链与 `arch-check` 架构边界检查）并对齐四大发行版（旗舰版 + 3 精简发行版）口径？
-- [ ] 文档中的 SQLite 表数（`33 = 27 + 6`）、集成测试套件数（`51`）、`body_state` action 数（`7/68/89`）是否均经源码核实且无编造数字？
+- [ ] 文档中的 SQLite 表数（`33 = 27 + 6`）、集成测试套件数（`72`）、`body_state` action 数（`7/78/105`）是否均经源码核实且无编造数字？

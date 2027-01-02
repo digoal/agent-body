@@ -58,16 +58,30 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-fn default_auth(transport: TransportKind, method: &str, path: &str, read_only: bool) -> ClientAuthContext {
-    ClientAuthContext {
+fn default_auth(
+    transport: TransportKind,
+    method: &str,
+    path: &str,
+    read_only: bool,
+) -> anyhow::Result<ClientAuthContext> {
+    let bearer_token = std::env::var("AGENT_BODY_PROBE_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if bearer_token.is_none() && !read_only {
+        anyhow::bail!(
+            "写/控制端点 ({method} {path}) 必须显式设置环境变量 AGENT_BODY_PROBE_TOKEN"
+        );
+    }
+    Ok(ClientAuthContext {
         transport,
         cert: None,
-        bearer_token: Some("local-probe-token".to_string()),
+        bearer_token,
         method: method.to_string(),
         path: path.to_string(),
         is_loopback: true,
         is_read_only: read_only,
-    }
+    })
 }
 
 fn cmd_status() -> anyhow::Result<()> {
@@ -101,7 +115,7 @@ fn cmd_probe(root: PathBuf) -> anyhow::Result<()> {
         ..Default::default()
     };
     let probe_rt = build_aiops_runtime(&cfg, None)?;
-    let auth = default_auth(TransportKind::Cli, "GET", "/api/v1/fdw", true);
+    let auth = default_auth(TransportKind::Cli, "GET", "/api/v1/fdw", true)?;
     let mut collected = Vec::new();
     for fdw_id in ["fdw:linux_ops", "fdw:jvm_middleware"] {
         let mut pctx = ProbeContext {
@@ -141,7 +155,7 @@ fn cmd_mcp() -> anyhow::Result<()> {
                 continue;
             }
         };
-        let auth = default_auth(TransportKind::StdioMcp, "POST", "/mcp", false);
+        let auth = default_auth(TransportKind::StdioMcp, "POST", "/mcp", false)?;
         let resp = probe_rt.runtime.handle_mcp(&req_val, &auth);
         writeln!(stdout, "{}", serde_json::to_string(&resp)?)?;
         stdout.flush()?;
@@ -153,7 +167,7 @@ fn cmd_mcp() -> anyhow::Result<()> {
 fn cmd_metrics(format: String) -> anyhow::Result<()> {
     let cfg = AiopsProbeConfig::default();
     let probe_rt = build_aiops_runtime(&cfg, None)?;
-    let auth = default_auth(TransportKind::Cli, "GET", "/api/v1/obs/metrics", true);
+    let auth = default_auth(TransportKind::Cli, "GET", "/api/v1/obs/metrics", true)?;
     let ok = probe_rt
         .runtime
         .handle_cli(
@@ -176,7 +190,7 @@ fn cmd_metrics(format: String) -> anyhow::Result<()> {
 fn cmd_diagnose(limit: u64) -> anyhow::Result<()> {
     let cfg = AiopsProbeConfig::default();
     let probe_rt = build_aiops_runtime(&cfg, None)?;
-    let auth = default_auth(TransportKind::Cli, "POST", "/api/v1/obs/diagnose", true);
+    let auth = default_auth(TransportKind::Cli, "POST", "/api/v1/obs/diagnose", true)?;
     let ok = probe_rt
         .runtime
         .handle_cli(

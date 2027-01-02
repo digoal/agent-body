@@ -55,8 +55,15 @@ impl PlacementEngine {
         // 2. 格式化名称为 snake_case 风格
         let clean_name = sanitize_name(&req.name);
 
-        // 3. 计算建议目标路径（强约束在 base_dir 边界内，禁止路径穿越）
-        let base_dir = PathBuf::from(&matched_rule.target_base_dir);
+        // 3. 计算建议目标路径（强约束在 base_dir 边界内，禁止路径穿越；temp_files 优先遵循显式配置的 temp_dir）
+        let mut base_dir = PathBuf::from(&matched_rule.target_base_dir);
+        if matched_rule.rule_name == "temp_files" {
+            let cfg = crate::config::Config::load_effective_or_default();
+            let default_tmp = crate::config::Config::default().workspace.temp_dir;
+            if cfg.workspace.temp_dir != default_tmp {
+                base_dir = cfg.workspace.temp_dir;
+            }
+        }
         let pattern = matched_rule.naming_pattern.as_deref().unwrap_or("{name}/");
         let sub_path = pattern.replace("{name}", &clean_name);
         let suggested_path = confine_subpath(&base_dir, &sub_path)?;
@@ -153,11 +160,27 @@ impl PlacementEngine {
                 return Ok(r);
             }
         }
+        if intent.contains("定时") || intent.contains("cron") {
+            if let Some(r) = rules.iter().find(|r| r.pattern_type == "cron" || r.rule_name == "cron_jobs") {
+                return Ok(r);
+            }
+        }
+        if intent.contains("对外开源") || intent.contains("shared_git") {
+            if let Some(r) = rules.iter().find(|r| r.pattern_type == "shared_git" || r.rule_name == "open_source_shared") {
+                return Ok(r);
+            }
+        }
 
         // 类型匹配
         for rule in rules {
             if rule.pattern_type.eq_ignore_ascii_case(&req_type) {
                 return Ok(rule);
+            }
+        }
+        // 兼容旧版 "other" 别名映射
+        if req_type == "cron" || req_type == "shared_git" {
+            if let Some(r) = rules.iter().find(|r| r.pattern_type == "other") {
+                return Ok(r);
             }
         }
 

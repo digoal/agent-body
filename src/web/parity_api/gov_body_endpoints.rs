@@ -295,7 +295,7 @@ pub fn handle_body_checkpoints(req: &HttpRequest, storage: Arc<dyn StorageProvid
 }
 
 pub fn handle_body_peers() -> HttpResponse {
-    let cfg = Config::load_or_default(None).unwrap_or_default();
+    let cfg = Config::load_effective_or_default();
     let client = MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
     let results = client.query_peer_body_manifests();
     WebResponse::success(serde_json::json!({

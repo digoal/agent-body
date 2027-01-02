@@ -236,6 +236,22 @@ pub fn handle_coordination(action: CoordinationCommands, _cfg: &Config, storage:
     let engine = agent_body::coordination::CoordinationEngine::new(storage.provider().clone());
     match action {
         CoordinationCommands::Acquire { resource_type, resource_id, scope, holder_agent, holder_pid, ttl_seconds } => {
+            let ambient_sid = agent_body::body::agent_identity::current()
+                .map(|i| i.session_id)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    std::env::var("AGENT_BODY_SESSION_ID")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                });
+            let mut meta_map = serde_json::Map::new();
+            if let Some(pid) = holder_pid {
+                meta_map.insert("holder_pid".to_string(), serde_json::json!(pid));
+            }
+            if let Some(sid) = ambient_sid {
+                meta_map.insert("session_id".to_string(), serde_json::json!(sid));
+            }
+            let metadata = (!meta_map.is_empty()).then_some(serde_json::Value::Object(meta_map));
             let req = agent_body::coordination::LockRequest {
                 resource_type: agent_body::coordination::ResourceType::from_str_loose(&resource_type),
                 resource_id,
@@ -243,7 +259,7 @@ pub fn handle_coordination(action: CoordinationCommands, _cfg: &Config, storage:
                 holder_agent,
                 holder_pid,
                 ttl_seconds,
-                metadata: None,
+                metadata,
             };
             let res = engine.try_acquire(&req)?.into_local_timestamps();
             println!("{}", serde_json::to_string_pretty(&res)?);
@@ -301,12 +317,22 @@ pub fn handle_coordination(action: CoordinationCommands, _cfg: &Config, storage:
             force,
         } => {
             let effective_lock_id = lock_id.as_deref().or(lock_id_pos.as_deref());
-            let (resolved_id, ok) = engine.release_flexible(
+            let caller_sid = agent_body::body::agent_identity::current()
+                .map(|i| i.session_id)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    std::env::var("AGENT_BODY_SESSION_ID")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                });
+            let (resolved_id, ok) = engine.release_flexible_with_session(
                 effective_lock_id,
                 resource_type.as_deref(),
                 resource_id.as_deref(),
                 holder_agent.as_deref(),
+                caller_sid.as_deref(),
                 force,
+                None,
             )?;
             let display_id = resolved_id.as_deref().unwrap_or("(未匹配)");
             if ok {

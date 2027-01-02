@@ -222,7 +222,7 @@ pub fn default_plugins_dir() -> PathBuf {
             return PathBuf::from(trimmed).join("fde_plugins");
         }
     }
-    crate::config::default_data_dir().join("fde_plugins")
+    crate::config::effective_data_dir().join("fde_plugins")
 }
 
 /// 将配置项与可选 CLI 覆盖值解析为实际使用的插件目录。

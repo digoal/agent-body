@@ -156,7 +156,7 @@ impl FactFacade {
                 Ok(AssetsCatalogEngine::format_catalog_overview(&repos, &docs))
             }
             "graph" | "topology" | "property_graph" => {
-                let cfg = crate::config::Config::load_or_default(None).unwrap_or_else(|_| crate::config::Config::default());
+                let cfg = crate::config::Config::load_effective_or_default();
                 let storage = crate::storage::Storage::open(&cfg.db_path)?;
                 let organizer = PropertyGraphOrganizer::new(storage.clone());
                 

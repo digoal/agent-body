@@ -100,6 +100,20 @@ pub(crate) fn handle_init(
         Some(ct) => agent_body::hooks::client_gen::client_mcp_snippet(ct),
         None => agent_body::hooks::client_gen::default_mcp_snippet(),
     };
+    let abs_cfg_flag = custom_config_path.map(|p| {
+        let abs = std::fs::canonicalize(p).unwrap_or_else(|_| {
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                std::env::current_dir().map(|c| c.join(p)).unwrap_or_else(|_| p.to_path_buf())
+            }
+        });
+        format!("-c '{}'", abs.to_string_lossy().replace('\'', "'\\''"))
+    });
+    let cli_prefix = match abs_cfg_flag.as_deref() {
+        Some(flag) => format!("agent-body {flag}"),
+        None => "agent-body".to_string(),
+    };
     let hook_written_path = hook_res
         .as_ref()
         .filter(|_| !dry_run)
@@ -130,9 +144,9 @@ pub(crate) fn handle_init(
             "mcp_config_hint": mcp_snippet.as_ref().map(|(h, _)| *h),
             "mcp_config_snippet": mcp_snippet.as_ref().map(|(_, s)| s.as_str()),
             "next_steps": [
-                "agent-body body manifest",
-                "agent-body preflight",
-                "agent-body mcp"
+                format!("{cli_prefix} body manifest"),
+                format!("{cli_prefix} preflight"),
+                format!("{cli_prefix} mcp")
             ]
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -245,7 +259,7 @@ pub(crate) fn handle_init(
                 println!("      {}", line);
             }
         }
-        println!("  - 下一步: `agent-body body manifest` / 在客户端挂载 `agent-body mcp` / 运行 `agent-body memory digest` 查看只读记忆账本");
+        println!("  - 下一步: `{cli_prefix} body manifest` / 在客户端挂载 `{cli_prefix} mcp` / 运行 `{cli_prefix} memory digest` 查看只读记忆账本");
     }
 
     if !preflight.passed_required {

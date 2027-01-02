@@ -155,10 +155,15 @@ fn main() -> Result<()> {
             cli.config.as_deref(),
             env_cfg.as_deref(),
         );
-        let init_cfg = if resolved_init_cfg.exists() {
-            Config::load_or_default(Some(&resolved_init_cfg))?
-        } else {
-            Config::default()
+        let init_cfg = match std::fs::metadata(&resolved_init_cfg) {
+            Ok(_) => Config::load_readonly_or_default(Some(&resolved_init_cfg))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(format!(
+                    "访问配置文件失败 (可能是权限不足): {}",
+                    resolved_init_cfg.display()
+                )));
+            }
         };
         return cli_handlers::ops::handle_init(
             &init_cfg,
@@ -320,24 +325,33 @@ fn main() -> Result<()> {
     // 在 `Storage::from_config` 之前拦截，杜绝任何入口隐式重建 `~/.agent-body/`（含自定义 `AGENT_BODY_CONFIG` 但尚未 `init` 建库的场景）。
     let (guard_config_path, guard_data_dir) =
         agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
-    let (loaded_cfg_opt, guard_missing_path) = if !guard_config_path.exists() {
-        (None, Some(guard_config_path.clone()))
-    } else {
-        let cfg = Config::load_or_default(cli.config.as_deref())?;
-        let storage_ready = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
-            cfg.db_path.exists()
-        } else {
-            cfg.data_dir.exists()
-        };
-        if storage_ready {
-            (Some(cfg), None)
-        } else {
-            let missing = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
-                cfg.db_path.clone()
+    let (loaded_cfg_opt, guard_missing_path) = match std::fs::metadata(&guard_config_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (None, Some(guard_config_path.clone()))
+        }
+        Err(e) => {
+            return Err(anyhow::Error::new(e).context(format!(
+                "访问配置文件失败 (可能是权限不足): {}",
+                guard_config_path.display()
+            )));
+        }
+        Ok(_) => {
+            let cfg = Config::load_readonly_or_default(cli.config.as_deref())?;
+            let storage_ready = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
+                cfg.db_path.exists()
             } else {
-                cfg.data_dir.clone()
+                cfg.data_dir.exists()
             };
-            (Some(cfg), Some(missing))
+            if storage_ready {
+                (Some(cfg), None)
+            } else {
+                let missing = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
+                    cfg.db_path.clone()
+                } else {
+                    cfg.data_dir.clone()
+                };
+                (Some(cfg), Some(missing))
+            }
         }
     };
     if let Some(missing_path) = guard_missing_path {
@@ -422,8 +436,9 @@ fn main() -> Result<()> {
     }
     let cfg = match loaded_cfg_opt {
         Some(c) => c,
-        None => Config::load_or_default(cli.config.as_deref())?,
+        None => Config::load_readonly_or_default(cli.config.as_deref())?,
     };
+    agent_body::config::set_process_effective_config(&cfg);
 
     // 极速零 DB 快路径：distill 包装器与 hooks bridge 无 DB 事件不打开 SQLite
     match &cli.command {

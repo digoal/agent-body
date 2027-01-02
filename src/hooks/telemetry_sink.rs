@@ -13,6 +13,7 @@ use crate::benchmark::provenance::sha256_hex;
 use crate::config::Config;
 use crate::hooks::prescription::{is_test_binary, truncate_utf8_bytes};
 use crate::hooks::token_audit_helpers::estimate_tokens;
+use crate::scanner::redactor::SecretRedactor;
 use crate::storage::sqlite_provider::SqliteStorageProvider;
 use crate::storage::{EventLogStore, Storage};
 
@@ -58,10 +59,32 @@ pub struct HookTelemetrySummary {
     pub prescription_events: usize,
 }
 
-fn build_record(ev: &HookTelemetryEvent) -> Result<KernelEventRecord> {
-    let payload = serde_json::to_value(ev).context("序列化 Hook 遥测事件失败")?;
+/// 递归清洗 JSON 载荷中所有字符串值，确保落库 `kernel_event_log` 与摘要计算前无明文凭据残留。
+pub(crate) fn redact_json_value(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            *s = SecretRedactor::redact_preserving_newlines(s);
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_value(item);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for val in map.values_mut() {
+                redact_json_value(val);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn build_record(ev: &HookTelemetryEvent) -> Result<KernelEventRecord> {
+    let mut payload = serde_json::to_value(ev).context("序列化 Hook 遥测事件失败")?;
+    redact_json_value(&mut payload);
     let payload_str = serde_json::to_string(&payload).context("编码 Hook 遥测载荷失败")?;
-    let entity_id = (!ev.tool_name.trim().is_empty()).then(|| ev.tool_name.clone());
+    let entity_id = (!ev.tool_name.trim().is_empty())
+        .then(|| SecretRedactor::redact_preserving_newlines(&ev.tool_name));
     Ok(KernelEventRecord {
         schema_version: KERNEL_EVENT_SCHEMA_VERSION,
         event_id: format!("ht-{}-{}", ev.kind, uuid::Uuid::new_v4().simple()),
@@ -129,6 +152,11 @@ pub fn record_hook_telemetry_best_effort(ev: &HookTelemetryEvent) {
     }
 }
 
+fn safe_detail(detail: &str) -> String {
+    let redacted = SecretRedactor::redact_preserving_newlines(detail.trim());
+    truncate_utf8_bytes(&redacted, MAX_DETAIL_BYTES)
+}
+
 fn record_saving_best_effort(kind: &str, brain_client: &str, tool_name: &str, action_kind: &str, saved_bytes: u64, outcome: &str, detail: &str) {
     record_hook_telemetry_best_effort(&HookTelemetryEvent {
         kind: kind.to_string(),
@@ -141,7 +169,7 @@ fn record_saving_best_effort(kind: &str, brain_client: &str, tool_name: &str, ac
         est_tokens_saved: estimate_tokens(saved_bytes),
         exit_code: None,
         outcome: outcome.to_string(),
-        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+        detail: safe_detail(detail),
     });
 }
 
@@ -160,7 +188,7 @@ pub fn record_distill_best_effort(action_kind: &str, raw_bytes: u64, out_bytes: 
         est_tokens_saved: estimate_tokens(saved_bytes),
         exit_code,
         outcome: outcome.to_string(),
-        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+        detail: safe_detail(detail),
     });
 }
 
@@ -188,7 +216,7 @@ fn build_feature_event(kind: &str, brain_client: &str, tool_name: &str, action_k
         est_tokens_saved: estimate_tokens(saved_bytes),
         exit_code: None,
         outcome: outcome.to_string(),
-        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+        detail: safe_detail(detail),
     }
 }
 
@@ -442,5 +470,32 @@ mod tests {
         } else {
             record_hook_telemetry_best_effort(&sample_event("distill", "cli", 500, 100, 400));
         }
+    }
+
+    #[test]
+    fn test_telemetry_redacts_before_hashing_and_truncating() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZWxlbTEyMzQ1Njc4OSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        let mut ev = sample_event("token_guard", "claude", 100, 50, 50);
+        ev.tool_name = format!("cmd:{jwt}");
+        ev.detail = format!("{} {jwt}", "x".repeat(220));
+        record_hook_telemetry(&storage, &ev)?;
+        let records = storage.provider().event_query(&EventQueryFilter {
+            stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
+            limit: 5,
+            ..Default::default()
+        })?;
+        assert_eq!(records.len(), 1);
+        let rec = &records[0];
+        let payload_str = serde_json::to_string(&rec.payload)?;
+        assert!(!payload_str.contains("eyJzdWIi"));
+        assert!(!rec.entity_id.as_deref().unwrap_or("").contains("eyJzdWIi"));
+        assert_eq!(rec.evidence_sha256, sha256_hex(&payload_str));
+
+        // Verify safe_detail redacts BEFORE truncating long payloads
+        let long_detail = format!("{} postgresql://u:LongPwd99@db.local/app", "p".repeat(220));
+        let truncated = safe_detail(&long_detail);
+        assert!(!truncated.contains("LongPwd99"));
+        Ok(())
     }
 }

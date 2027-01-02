@@ -219,6 +219,7 @@ def wait_for_health(base_url: str, timeout_sec: float = 15.0) -> None:
 def run_browser_checks(
     base_url: str,
     auth_token: str,
+    approver_token: str = "",
     browser_args: list[str] | None = None,
     verify_unauth_flow: bool = False,
 ) -> list[str]:
@@ -282,6 +283,7 @@ def run_browser_checks(
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         context.add_init_script(
             f'window.localStorage.setItem("agent_body_auth_token", "{auth_token}");'
+            f'window.__e2eApproverToken = "{approver_token}";'
         )
         page = context.new_page()
         page.set_default_timeout(20000)
@@ -788,12 +790,26 @@ def run_browser_checks(
                 const execQueueNotEmpty = Boolean(
                     execBefore && !execBefore.innerText.includes('队列清空')
                 );
-                const decided = reqId ? await apiPost('/api/v1/body/approvals/decide', {
-                    request_id: reqId,
-                    decision: 'approve',
-                    decided_by: 'human-reviewer',
-                    note: 'e2e approved'
-                }) : null;
+                const decided = reqId ? await (async () => {
+                    const hdrs = { 'Content-Type': 'application/json' };
+                    const tok = window.localStorage.getItem('agent_body_auth_token') || '';
+                    if (tok) hdrs['Authorization'] = `Bearer ${tok}`;
+                    const appTok = window.__e2eApproverToken || '';
+                    if (appTok) hdrs['X-Agent-Body-Approver-Token'] = appTok;
+                    const r = await fetch('/api/v1/body/approvals/decide', {
+                        method: 'POST',
+                        headers: hdrs,
+                        body: JSON.stringify({
+                            request_id: reqId,
+                            decision: 'approve',
+                            decided_by: 'human-reviewer',
+                            note: 'e2e approved'
+                        })
+                    });
+                    if (!r.ok) throw new Error(`HITL decide failed: ${r.status}`);
+                    const j = await r.json();
+                    return j.data !== undefined ? j.data : j;
+                })() : null;
                 await loadWorkforceLiveDriftAndHitl();
                 const queueAfter = document.getElementById('workforce-hitl-queue-list');
                 const pendingCleared = Boolean(
@@ -1190,6 +1206,7 @@ def run_browser_checks(
 def run_mode(binary: Path, mode: str) -> int:
     port = pick_free_port()
     auth_token = "e2e-browser-token"
+    approver_token = "e2e-approver-token"
     if mode == "non-loopback":
         bind_host = "0.0.0.0"
         health_url = f"http://127.0.0.1:{port}"
@@ -1242,13 +1259,38 @@ enabled = false
             [str(binary), "--config", str(cfg_path), "web", "--host", bind_host, "--port", str(port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, "RUST_LOG": "warn"},
+            env={
+                **os.environ,
+                "RUST_LOG": "warn",
+                "AGENT_BODY_APPROVER_TOKEN": approver_token,
+            },
         )
         wait_for_health(health_url, timeout_sec=15.0)
         seed_session_events(db_path)
+        # 负向安全验证：静态 --auth-token 模式下缺失 X-Agent-Body-Approver-Token 必须被 403 拒绝
+        neg_req = urllib.request.Request(
+            f"{health_url}/api/v1/body/approvals/decide",
+            data=json.dumps({
+                "request_id": "nonexistent-e2e-neg",
+                "decision": "approve",
+                "decided_by": "human-reviewer",
+            }).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {auth_token}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(neg_req, timeout=5) as neg_resp:
+                raise AssertionError(f"Expected 403 without approver token, got {neg_resp.status}")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 403:
+                raise AssertionError(f"Expected 403 without approver token, got {exc.code}") from exc
         errors = run_browser_checks(
             base_url,
             auth_token,
+            approver_token=approver_token,
             browser_args=browser_args,
             verify_unauth_flow=verify_unauth_flow,
         )

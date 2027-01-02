@@ -1,6 +1,6 @@
 # Agent Body 全量参考手册 (agent-body-guide Reference)
 
-> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、47 个原生 MCP 工具全表、`body_state` 89 个 action 明细（含 `v1.5.0` RFC 28 Phase 2 拆分出的 4 个领域工具与 RFC 30 Wave 5 企业级执行动作）、34 个顶层 CLI 子命令分组与活体治理速查。
+> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、47 个原生 MCP 工具全表、`body_state` 105 个 action 明细（含 `v1.5.0` RFC 28 Phase 2 拆分出的 4 个领域工具与 RFC 30 Wave 5 企业级执行动作）、34 个顶层 CLI 子命令分组与活体治理速查。
 > 详细部署与参数口径另见 [INSTALL.md](../../../INSTALL.md)、[config.example.toml](../../../config.example.toml) 与 [04-mcp-integration.md](../../../docs/manual/04-mcp-integration.md)。
 
 ---

@@ -379,7 +379,15 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     );
     let _captured =
         crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
-    crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, &raw_args, cwd);
+    let tool_out = crate::hooks::session_taint::extract_tool_response_text(payload);
+    crate::hooks::session_taint::observe_post_tool_taint_with_output(
+        cfg,
+        conv_id,
+        &mapped_lower,
+        &raw_args,
+        cwd,
+        tool_out.as_deref(),
+    );
     crate::hooks::prescription::handle_bridge_aopcc_success(storage, conv_id, &mapped_lower, tname);
     record_guardrails_post_success(cfg, payload, conv_id, &mapped_lower, &raw_args);
     json!({})

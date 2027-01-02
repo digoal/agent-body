@@ -174,6 +174,29 @@ pub(crate) fn authorize_mesh_request_with_cfg(
     if let Some(deny) = check_mesh_auth(req, auth_token, require_token) {
         return Some(deny);
     }
+    // 禁止仅持全局共享 Bearer token 的请求通过伪造 X-Body-Node 冒充已配置专属密钥的对等节点
+    let claimed_peer = req
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-body-node"))
+        .map(|(_, v)| v.as_str())
+        .or_else(|| req.query_params.get("from_node").map(String::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(peer) = claimed_peer {
+        if mesh_cfg
+            .peer_keys
+            .get(peer)
+            .is_some_and(|k| !k.trim().is_empty())
+        {
+            return Some(WebResponse::error(
+                StatusCode::FORBIDDEN,
+                &format!(
+                    "Forbidden: peer `{peer}` has a dedicated peer_key and cannot authenticate with shared Bearer token"
+                ),
+            ));
+        }
+    }
     if enforce_bearer_peer_scopes {
         return check_peer_read_scope_with_cfg(req, required_scope, mesh_cfg);
     }
@@ -188,7 +211,7 @@ fn authorize_mesh_request(
     enforce_bearer_peer_scopes: bool,
 ) -> Option<HttpResponse> {
     if federation::has_federated_token_header(req) || enforce_bearer_peer_scopes {
-        let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+        let cfg = crate::config::Config::load_effective_or_default();
         return authorize_mesh_request_with_cfg(
             req,
             auth_token,
@@ -204,7 +227,7 @@ fn authorize_mesh_request(
 
 /// GET /api/v1/mesh/ping
 pub fn handle_mesh_ping(req: &HttpRequest, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "read:facts", true) {
         return deny;
     }
     WebResponse::success(serde_json::json!({
@@ -217,7 +240,7 @@ pub fn handle_mesh_ping(req: &HttpRequest, auth_token: &Option<String>) -> HttpR
 
 /// GET /api/v1/mesh/facts
 pub fn handle_mesh_facts(req: &HttpRequest, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "read:facts", true) {
         return deny;
     }
     WebResponse::success(build_local_facts())
@@ -229,7 +252,7 @@ pub fn handle_mesh_body_manifest(
     storage: &dyn StorageProvider,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", true) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "read:facts", true) {
         return deny;
     }
     let body_id = crate::body::manifest::compute_body_id();
@@ -262,7 +285,7 @@ pub fn handle_mesh_body_manifest(
 
 /// GET /api/v1/mesh/locks
 pub fn handle_mesh_locks(req: &HttpRequest, storage: &dyn StorageProvider, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:locks", false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "read:locks", true) {
         return deny;
     }
     match storage.list_coordination_locks(None) {
@@ -277,7 +300,7 @@ pub fn handle_mesh_lock_acquire(
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "write:locks", false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "write:locks", true) {
         return deny;
     }
     let lock_req: LockRequest = match req.json() {
@@ -297,7 +320,7 @@ pub fn handle_mesh_graph(
     storage: &dyn StorageProvider,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", true) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "read:facts", true) {
         return deny;
     }
     let decoded_q = req
@@ -368,7 +391,7 @@ pub fn handle_mesh_dialogue_http(
     storage: &dyn StorageProvider,
     web_auth_token: &Option<String>,
 ) -> HttpResponse {
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     crate::mesh::dialogue::handle_mesh_dialogue(req, storage, &cfg.mesh, web_auth_token)
 }
 
@@ -378,7 +401,7 @@ pub fn handle_mesh_transfer_http(
     storage: &dyn StorageProvider,
     web_auth_token: &Option<String>,
 ) -> HttpResponse {
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     crate::mesh::transfer::handle_mesh_transfer(req, storage, &cfg.mesh, web_auth_token)
 }
 
@@ -718,9 +741,28 @@ mod tests {
         // 读接口：Token 正确 -> 200
         let good = make_req(Method::Get, "/api/v1/mesh/ping", Some("s3cr3t"), vec![]);
         assert_eq!(handle_mesh_ping(&good, &secret).status, StatusCode::OK);
-        // 读接口：服务端未配置 Token -> 放行（与大屏只读一致）
+        // 读接口：服务端未配置 Token -> 403 拒绝（Fail-Closed）
         let anon = make_req(Method::Get, "/api/v1/mesh/ping", None, vec![]);
-        assert_eq!(handle_mesh_ping(&anon, &None).status, StatusCode::OK);
+        assert_eq!(handle_mesh_ping(&anon, &None).status, StatusCode::FORBIDDEN);
+        assert_eq!(handle_mesh_facts(&anon, &None).status, StatusCode::FORBIDDEN);
+
+        // 专属 peer_key 节点禁止仅持共享 Bearer token 伪造 X-Body-Node 冒充
+        let mut peer_cfg = MeshConfig::default();
+        peer_cfg
+            .peer_keys
+            .insert("node-x".to_string(), "ed25519:00".to_string());
+        let mut spoof = make_req(Method::Get, "/api/v1/mesh/ping", Some("s3cr3t"), vec![]);
+        spoof.headers.insert("x-body-node".to_string(), "node-x".to_string());
+        let deny = authorize_mesh_request_with_cfg(
+            &spoof,
+            &secret,
+            true,
+            "read:facts",
+            true,
+            &peer_cfg,
+            federation::global_replay_cache(),
+        );
+        assert_eq!(deny.expect("must deny spoof").status, StatusCode::FORBIDDEN);
 
         // 写接口：服务端未配置 Token -> 403 拒绝
         let storage: Arc<dyn StorageProvider> = Arc::new(SqliteStorageProvider::open_in_memory().expect("mem"));
@@ -887,12 +929,13 @@ mod tests {
             })
             .expect("upsert");
 
-        let mut req = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
+        let tok = Some("graph-secret".to_string());
+        let mut req = make_req(Method::Get, "/api/v1/mesh/graph", Some("graph-secret"), vec![]);
         req.query_params.insert(
             "q".to_string(),
             urlencoding::encode("project:/root/new/work/测试项目").into_owned(),
         );
-        let resp = handle_mesh_graph(&req, &storage, &None);
+        let resp = handle_mesh_graph(&req, &storage, &tok);
         assert_eq!(resp.status, StatusCode::OK);
         let body = String::from_utf8_lossy(&resp.body);
         assert!(body.contains("/root/new/work/测试项目"), "URL 解码后的节点必须命中: {}", body);
@@ -983,8 +1026,9 @@ mod tests {
             ))
             .expect("q edge");
 
-        let req = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
-        let resp = handle_mesh_graph(&req, storage.provider().as_ref(), &None);
+        let tok = Some("graph-secret".to_string());
+        let req = make_req(Method::Get, "/api/v1/mesh/graph", Some("graph-secret"), vec![]);
+        let resp = handle_mesh_graph(&req, storage.provider().as_ref(), &tok);
         assert_eq!(resp.status, StatusCode::OK);
         let val: serde_json::Value = serde_json::from_slice(&resp.body).expect("json body");
         let edges = val

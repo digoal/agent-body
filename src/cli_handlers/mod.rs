@@ -37,6 +37,12 @@ fn enforce_cli_policy(
         Commands::Mesh { action: MeshCommands::TransferAccept { dest_dir, .. } } => {
             ("mesh_transfer_accept", Some(dest_dir.clone()), false, env_confirmed())
         }
+        Commands::Close { clean_temp: true, dry_run: false, .. } => {
+            ("session_close_clean", None, false, env_confirmed())
+        }
+        Commands::Links { action: LinksCommands::Audit { fix: true } } => {
+            ("links_audit_fix", None, false, true)
+        }
         Commands::Links { action: LinksCommands::Repair { apply: true } } => {
             ("link_repair_apply", None, false, true)
         }
@@ -261,5 +267,67 @@ mod tests {
             },
         };
         assert!(enforce_cli_policy(&release_cmd, &release_pol).is_ok());
+    }
+
+    #[test]
+    fn cli_policy_blocks_close_clean_temp_and_links_audit_fix() {
+        let close_clean = Commands::Close {
+            session_id: "sess-1".to_string(),
+            clean_temp: true,
+            dry_run: false,
+            handoff_goal: None,
+            from_brain: None,
+            next_steps: vec![],
+            active_files: vec![],
+            workspace_root: None,
+        };
+        let close_dry = Commands::Close {
+            session_id: "sess-1".to_string(),
+            clean_temp: true,
+            dry_run: true,
+            handoff_goal: None,
+            from_brain: None,
+            next_steps: vec![],
+            active_files: vec![],
+            workspace_root: None,
+        };
+        let close_no_clean = Commands::Close {
+            session_id: "sess-1".to_string(),
+            clean_temp: false,
+            dry_run: false,
+            handoff_goal: None,
+            from_brain: None,
+            next_steps: vec![],
+            active_files: vec![],
+            workspace_root: None,
+        };
+        let links_fix = Commands::Links {
+            action: LinksCommands::Audit { fix: true },
+        };
+        let links_ro = Commands::Links {
+            action: LinksCommands::Audit { fix: false },
+        };
+
+        let default_pol = agent_body::body::PolicyConfig::default();
+        assert!(enforce_cli_policy(&close_clean, &default_pol).is_err());
+        assert!(enforce_cli_policy(&close_dry, &default_pol).is_ok());
+        assert!(enforce_cli_policy(&close_no_clean, &default_pol).is_ok());
+        // `links_audit_fix` is L1_AUTONOMIC: allowed under default policy, blocked under L0_READONLY / frozen / narrow allowlist
+        assert!(enforce_cli_policy(&links_fix, &default_pol).is_ok());
+        assert!(enforce_cli_policy(&links_ro, &default_pol).is_ok());
+
+        let readonly_pol = agent_body::body::PolicyConfig {
+            allowed_actions: vec!["links_audit_fix".to_string(), "session_close_clean".to_string()],
+            max_autonomy: "L0_READONLY".to_string(),
+            ..Default::default()
+        };
+        assert!(enforce_cli_policy(&links_fix, &readonly_pol).is_err());
+        assert!(enforce_cli_policy(&close_clean, &readonly_pol).is_err());
+
+        let frozen_pol = agent_body::body::PolicyConfig {
+            admin_frozen: true,
+            ..Default::default()
+        };
+        assert!(enforce_cli_policy(&links_fix, &frozen_pol).is_err());
     }
 }

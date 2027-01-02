@@ -146,7 +146,7 @@ fn resolve_transfer_allowed_roots(allowed_roots: &[String]) -> Vec<PathBuf> {
             defaults.push(canon);
         }
     }
-    if let Ok(canon) = std::fs::canonicalize(crate::config::default_data_dir()) {
+    if let Ok(canon) = std::fs::canonicalize(crate::config::effective_data_dir()) {
         defaults.push(canon);
     }
     defaults

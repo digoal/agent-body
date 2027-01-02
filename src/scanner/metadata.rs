@@ -184,11 +184,18 @@ impl HeuristicMetadataExtractor {
 
         let description = format!("[{}] {}", domain, purpose);
         kv.insert("description".to_string(), json!(description));
+        let default_sec = crate::config::Config::load_effective_or_default()
+            .placement
+            .default_security_level;
         ExtractedMetadata {
             description,
             usage: usage_hint,
             desc_kv: Value::Object(kv),
-            security_level: "internal".to_string(),
+            security_level: if default_sec.trim().is_empty() {
+                "internal".to_string()
+            } else {
+                default_sec
+            },
             extra_tags,
         }
     }
@@ -885,7 +892,7 @@ mod tests {
         assert!(!out.contains("MyDbPass99"), "URI 密码必须脱敏: {}", out);
         assert!(!out.contains("cliSecret42"), "CLI --password= 必须脱敏: {}", out);
         assert!(!out.contains("tokVal9988"), "CLI --token 空格参数必须脱敏: {}", out);
-        assert!(out.contains("postgres://agent_body:<REDACTED>@127.0.0.1:5432/prod"));
+        assert!(out.contains("postgres://agent_body:<REDACTED_URI_SECRET>@127.0.0.1:5432/prod"));
         assert!(out.contains("中文备注"));
         assert!(!out.ends_with('\n'), "单行脱敏不应追加换行");
 

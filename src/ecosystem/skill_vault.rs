@@ -41,12 +41,12 @@ pub const HONEST_CONTEXT_LEAK_NOTICE: &str = "诚实提示：只要 SKILL.md 仍
 
 /// 默认冷库根目录：`<default_data_dir>/skill_vault`
 pub fn default_vault_root() -> PathBuf {
-    crate::config::default_data_dir().join("skill_vault")
+    crate::config::effective_data_dir().join("skill_vault")
 }
 
 /// 默认按需唤醒一次性队列目录：`<default_data_dir>/skill_wake`
 pub fn default_wake_dir() -> PathBuf {
-    crate::config::default_data_dir().join("skill_wake")
+    crate::config::effective_data_dir().join("skill_wake")
 }
 
 /// 默认宿主原生 SKILL 自动扫描目录集合（去重，合并配置中的 effective_skills_dirs）
@@ -60,7 +60,7 @@ pub fn default_native_skill_dirs() -> Vec<PathBuf> {
         home.join(".claude/skills"),
         home.join(".cursor/skills"),
         home.join(".hermes/skills"),
-        crate::config::default_data_dir().join("skills"),
+        crate::config::effective_data_dir().join("skills"),
     ];
     let mut out = Vec::new();
     for dir in candidates {

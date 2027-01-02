@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -28,6 +29,11 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+try:
+    import tomllib  # Python 3.11+
+except ImportError:
+    tomllib = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[3]
 CST = timezone(timedelta(hours=8))
@@ -1491,19 +1497,67 @@ def _detect_outreach_version_staleness(app_version: str | None) -> list[str]:
     return warnings
 
 
-def _collect_local_runtime_drift(app_version: str | None) -> dict[str, Any]:
+def _resolve_runtime_paths(config_arg: str | None = None) -> tuple[Path | None, Path, Path]:
+    """Resolve (config_path_opt, data_dir, db_path) from --config, AGENT_BODY_CONFIG, AGENT_BODY_DATA_DIR."""
+    cfg_raw = (config_arg or "").strip() or os.environ.get("AGENT_BODY_CONFIG", "").strip()
+    env_data_dir = os.environ.get("AGENT_BODY_DATA_DIR", "").strip()
+    default_dir = Path(env_data_dir).expanduser() if env_data_dir else (Path.home() / ".agent-body")
+
+    cfg_path: Path | None = Path(cfg_raw).expanduser() if cfg_raw else None
+    if cfg_path is not None and not cfg_path.is_absolute():
+        cfg_path = cfg_path.resolve()
+
+    data_dir = default_dir
+    db_path: Path | None = None
+
+    effective_cfg = cfg_path if cfg_path is not None else (default_dir / "config.toml")
+    if effective_cfg.is_file():
+        parsed: dict[str, Any] = {}
+        raw_bytes = effective_cfg.read_bytes()
+        if tomllib is not None:
+            try:
+                parsed = tomllib.loads(raw_bytes.decode("utf-8", errors="replace"))
+            except Exception:
+                parsed = {}
+        else:
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
+            for key in ("data_dir", "db_path"):
+                m = re.search(rf'(?m)^{key}\s*=\s*"([^"]+)"', raw_text)
+                if m:
+                    parsed[key] = m.group(1)
+        raw_dd = parsed.get("data_dir")
+        if isinstance(raw_dd, str) and raw_dd.strip():
+            data_dir = Path(raw_dd.strip()).expanduser()
+        raw_db = parsed.get("db_path")
+        if isinstance(raw_db, str) and raw_db.strip():
+            db_path = Path(raw_db.strip()).expanduser()
+
+    if db_path is None:
+        db_path = data_dir / "body.db"
+    return cfg_path, data_dir, db_path
+
+
+def _collect_local_runtime_drift(
+    app_version: str | None,
+    config_path: Path | None = None,
+    db_path_override: Path | None = None,
+) -> dict[str, Any]:
     installed_bin = shutil.which("agent-body")
     installed_version = None
     if installed_bin:
-        rc, out, _ = run_cmd([installed_bin, "--version"], timeout=5)
+        cli_cmd = [installed_bin]
+        if config_path is not None:
+            cli_cmd.extend(["-c", str(config_path)])
+        cli_cmd.append("--version")
+        rc, out, _ = run_cmd(cli_cmd, timeout=5)
         if rc == 0 and out:
             installed_version = out.strip()
     version_mismatch = bool(
         installed_version and app_version and app_version not in installed_version
     )
 
-    db_path = Path.home() / ".agent-body" / "body.db"
-    db_info: dict[str, Any] = {"exists": db_path.exists()}
+    db_path = db_path_override or (Path.home() / ".agent-body" / "body.db")
+    db_info: dict[str, Any] = {"exists": db_path.exists(), "path": str(db_path)}
     if db_path.exists():
         try:
             db_info["size_mib"] = round(db_path.stat().st_size / (1024 * 1024), 2)
@@ -2081,7 +2135,13 @@ def render_markdown(snap: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None) -> dict[str, Any]:
+def build_snapshot(
+    since: str | None,
+    include_github: bool,
+    eval_dir: str | None,
+    config_arg: str | None = None,
+) -> dict[str, Any]:
+    cfg_path, resolved_data_dir, resolved_db_path = _resolve_runtime_paths(config_arg)
     git_info = collect_git(since)
     gh_info = collect_github() if include_github else {"enabled": False}
     published_tags = set(git_info.get("local_tags") or [])
@@ -2093,8 +2153,13 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
     release_tag, release_tag_source = _resolve_latest_release_tag(
         gh_info, git_info.get("local_tags")
     )
+    effective_eval_dir = (
+        Path(eval_dir)
+        if eval_dir
+        else (resolved_data_dir / "eval" / "real_tasks")
+    )
     eval_gov = collect_eval_and_governance(
-        Path(eval_dir) if eval_dir else None,
+        effective_eval_dir,
         published_tags=published_tags,
         release_tag=release_tag,
         release_tag_source=release_tag_source,
@@ -2104,19 +2169,25 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
     return {
         "schema_version": "retro_snapshot.v7",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
+        "config_path": str(cfg_path) if cfg_path else None,
+        "data_dir": str(resolved_data_dir),
+        "db_path": str(resolved_db_path),
         "git": git_info,
         "manifest_and_loc": man_section,
         "mcp_surface": collect_mcp_surface(),
         "runtime_parity": collect_runtime_parity(),
         "eval_and_governance": eval_gov,
         "stop_loss_breaches": _collect_stop_loss_breaches(man_section, traj),
-        "local_runtime_drift": _collect_local_runtime_drift(app_version),
+        "local_runtime_drift": _collect_local_runtime_drift(
+            app_version, config_path=cfg_path, db_path_override=resolved_db_path
+        ),
         "github": gh_info,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v7)")
+    parser.add_argument("-c", "--config", default=None, help="指定 config.toml 路径（优先于 AGENT_BODY_CONFIG / AGENT_BODY_DATA_DIR）")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
     parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")
@@ -2125,7 +2196,7 @@ def main() -> int:
     fmt.add_argument("--markdown", action="store_true", help="输出 Markdown 摘要格式")
     args = parser.parse_args()
 
-    snap = build_snapshot(args.since, args.github, args.eval_dir)
+    snap = build_snapshot(args.since, args.github, args.eval_dir, config_arg=args.config)
     if args.markdown:
         print(render_markdown(snap), end="")
     else:

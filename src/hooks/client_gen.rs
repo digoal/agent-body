@@ -128,16 +128,120 @@ impl ClientHookGenerator {
         "agent-body".to_string()
     }
 
-    /// 通用 Hook JSON 模板渲染：将裸 `agent-body hooks bridge` 替换为已解析并经过 JSON 字符串转义的可执行文件路径。
+    /// 解析当前进程显式传入的配置文件绝对路径（若未传 `-c` 则返回 `None`）。
+    pub(crate) fn resolved_process_config_abs() -> Option<String> {
+        let p = crate::config::process_config_path()?;
+        let abs = std::fs::canonicalize(&p).unwrap_or_else(|_| {
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().map(|c| c.join(&p)).unwrap_or(p)
+            }
+        });
+        Some(abs.to_string_lossy().to_string())
+    }
+
+    fn shell_quote_single(input: &str) -> String {
+        format!("'{}'", input.replace('\'', "'\\''"))
+    }
+
+    /// 在 Hook 命令/规则文本中按需注入 `-c '<abs_config>'`（无 `-c` 时原样返回，保持快照零变更）。
+    pub(crate) fn inject_config_flag_in_hook_text(text: &str, abs_config: Option<&str>) -> String {
+        let Some(cfg) = abs_config.map(str::trim).filter(|s| !s.is_empty()) else {
+            return text.to_string();
+        };
+        let quoted = Self::shell_quote_single(cfg);
+        let mut out = text.to_string();
+        for (needle, sub) in [
+            ("agent-body hooks bridge ", "hooks bridge "),
+            ("agent-body distill", "distill"),
+            ("agent-body brief", "brief"),
+            ("agent-body env port ", "env port "),
+            ("agent-body platform ports", "platform ports"),
+            ("agent-body place ", "place "),
+            ("agent-body coordination ", "coordination "),
+            ("agent-body memory ", "memory "),
+            ("agent-body body ", "body "),
+            ("agent-body hooks token-audit", "hooks token-audit"),
+            ("agent-body hooks replay-bench", "hooks replay-bench"),
+            ("agent-body hooks outline", "hooks outline"),
+            ("agent-body hooks read-ledger", "hooks read-ledger"),
+            ("agent-body hooks post", "hooks post"),
+            ("agent-body gc ", "gc "),
+            ("agent-body asset scan ", "asset scan "),
+        ] {
+            out = out.replace(needle, &format!("agent-body -c {} {}", quoted, sub));
+        }
+        out.replace(
+            "\"$BODY_BIN\" asset scan ",
+            &format!("\"$BODY_BIN\" -c {} asset scan ", quoted),
+        )
+    }
+
+    /// 在 Python 桥接脚本模板中按需注入 `CONFIG_ARGS = ["-c", "<abs_config>"]`（无 `-c` 时原样返回）。
+    pub(crate) fn inject_config_flag_in_python_bridge(script: &str, abs_config: Option<&str>) -> String {
+        let Some(cfg) = abs_config.map(str::trim).filter(|s| !s.is_empty()) else {
+            return script.to_string();
+        };
+        let py_cfg = serde_json::to_string(cfg).unwrap_or_else(|_| format!("\"{}\"", cfg));
+        let marker = format!("CONFIG_ARGS = [\"-c\", {}]", py_cfg);
+        let mut out = if let Some(idx) = script.find("BODY_BIN = ") {
+            if let Some(nl) = script[idx..].find('\n') {
+                // Handle multi-line `BODY_BIN = ... (\n ... \n)`
+                let after_start = idx + nl;
+                let rest = &script[idx..];
+                let insert_at = if rest.starts_with("BODY_BIN = shutil.which(\"agent-body\") or next(") {
+                    rest.find("\n)\n").map(|k| idx + k + 3).unwrap_or(after_start + 1)
+                } else {
+                    after_start + 1
+                };
+                let mut buf = String::with_capacity(script.len() + marker.len() + 2);
+                buf.push_str(&script[..insert_at]);
+                buf.push_str(&marker);
+                buf.push('\n');
+                buf.push_str(&script[insert_at..]);
+                buf
+            } else {
+                format!("{script}\n{marker}\n")
+            }
+        } else {
+            script.to_string()
+        };
+        out = out.replace("[BODY_BIN] + args", "[BODY_BIN] + CONFIG_ARGS + args");
+        out = out.replace("[BODY_BIN,", "[BODY_BIN, *CONFIG_ARGS,");
+        out = out.replace("[\n                    BODY_BIN,", "[\n                    BODY_BIN,\n                    *CONFIG_ARGS,");
+        out = out.replace("[\n                BODY_BIN,", "[\n                BODY_BIN,\n                *CONFIG_ARGS,");
+        out = out.replace("[\n            BODY_BIN,", "[\n            BODY_BIN,\n            *CONFIG_ARGS,");
+        out
+    }
+
+    /// 通用 Hook JSON 模板渲染：将裸 `agent-body hooks bridge` 替换为已解析并经过 JSON 字符串转义的可执行文件路径，
+    /// 并在当前进程显式传入 `-c` 时注入 `-c '<abs_config>'`。
     pub(crate) fn render_hooks_json(template: &str, bin: &str) -> String {
+        Self::render_hooks_json_with_config(
+            template,
+            bin,
+            Self::resolved_process_config_abs().as_deref(),
+        )
+    }
+
+    pub(crate) fn render_hooks_json_with_config(
+        template: &str,
+        bin: &str,
+        abs_config: Option<&str>,
+    ) -> String {
         let cmd_prefix = if bin.trim().is_empty() {
             "agent-body"
         } else {
             bin.trim()
         };
-        let escaped_prefix = serde_json::to_string(cmd_prefix)
+        let raw_prefix = match abs_config.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(cfg) => format!("{} -c {}", cmd_prefix, Self::shell_quote_single(cfg)),
+            None => cmd_prefix.to_string(),
+        };
+        let escaped_prefix = serde_json::to_string(&raw_prefix)
             .map(|s| s.trim_matches('"').to_string())
-            .unwrap_or_else(|_| cmd_prefix.to_string());
+            .unwrap_or_else(|_| raw_prefix.clone());
         template.replace(
             "\"agent-body hooks bridge ",
             &format!("\"{} hooks bridge ", escaped_prefix),
@@ -151,11 +255,13 @@ impl ClientHookGenerator {
 
     /// 配套生成文件清单（如 AGY / Claude / Hermes 的配置与桥接脚本）
     pub fn companion_templates(client: ClientType) -> Vec<(&'static str, String, bool)> {
+        let abs_cfg = Self::resolved_process_config_abs();
+        let cfg_ref = abs_cfg.as_deref();
         match client {
             ClientType::Agy => vec![
                 (
                     ".gemini/config/hooks/body_bridge.py",
-                    AGY_BRIDGE_SCRIPT_TEMPLATE.to_string(),
+                    Self::inject_config_flag_in_python_bridge(AGY_BRIDGE_SCRIPT_TEMPLATE, cfg_ref),
                     true,
                 ),
                 (
@@ -173,7 +279,7 @@ impl ClientHookGenerator {
                 ),
                 (
                     ".claude/hooks/body_claude_bridge.py",
-                    CLAUDE_BRIDGE_SCRIPT_TEMPLATE.to_string(),
+                    Self::inject_config_flag_in_python_bridge(CLAUDE_BRIDGE_SCRIPT_TEMPLATE, cfg_ref),
                     true,
                 ),
                 (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
@@ -189,7 +295,7 @@ impl ClientHookGenerator {
             ClientType::Codex => vec![
                 (
                     ".codex/hooks/body_codex_bridge.py",
-                    CODEX_BRIDGE_SCRIPT_TEMPLATE.to_string(),
+                    Self::inject_config_flag_in_python_bridge(CODEX_BRIDGE_SCRIPT_TEMPLATE, cfg_ref),
                     true,
                 ),
                 (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
@@ -197,7 +303,7 @@ impl ClientHookGenerator {
             ClientType::Hermes => vec![
                 (
                     ".hermes/hooks/body_bridge.py",
-                    HERMES_BRIDGE_SCRIPT_TEMPLATE.to_string(),
+                    Self::inject_config_flag_in_python_bridge(HERMES_BRIDGE_SCRIPT_TEMPLATE, cfg_ref),
                     true,
                 ),
                 (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
@@ -376,12 +482,18 @@ exit 0
     ) -> Result<GeneratedHookConfig> {
         let relative_path = Self::default_relative_path(client);
         let (template_content, executable) = Self::render_template(client);
-        let rendered_agy;
+        let rendered_content: String;
         let content: &str = if client == ClientType::Agy {
-            rendered_agy = Self::render_hooks_json(template_content, &Self::resolve_hook_binary());
-            &rendered_agy
+            rendered_content = Self::render_hooks_json(template_content, &Self::resolve_hook_binary());
+            &rendered_content
         } else {
-            template_content
+            let abs_cfg = Self::resolved_process_config_abs();
+            if abs_cfg.is_some() {
+                rendered_content = Self::inject_config_flag_in_hook_text(template_content, abs_cfg.as_deref());
+                &rendered_content
+            } else {
+                template_content
+            }
         };
         let normalized_dir = target_dir.map(|d| Self::normalize_target_dir(client, d));
         let base_dir_ref = normalized_dir.as_deref();
@@ -492,11 +604,15 @@ fn resolve_agent_body_command() -> String {
 }
 
 fn format_stdio_mcp_json(command: &str) -> String {
+    let args: Vec<String> = match ClientHookGenerator::resolved_process_config_abs() {
+        Some(abs_cfg) => vec!["-c".to_string(), abs_cfg, "mcp".to_string()],
+        None => vec!["mcp".to_string()],
+    };
     serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": {
             "agent-body": {
                 "command": command,
-                "args": ["mcp"]
+                "args": args
             }
         }
     }))
@@ -566,9 +682,16 @@ pub fn client_mcp_snippet(ct: ClientType) -> Option<(&'static str, String)> {
         )),
         ClientType::Codex => {
             let escaped = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+            let args_toml = match ClientHookGenerator::resolved_process_config_abs() {
+                Some(abs_cfg) => {
+                    let esc_cfg = abs_cfg.replace('\\', "\\\\").replace('"', "\\\"");
+                    format!("[\"-c\", \"{}\", \"mcp\"]", esc_cfg)
+                }
+                None => "[\"mcp\"]".to_string(),
+            };
             Some((
                 "~/.codex/config.toml",
-                format!("[mcp_servers.agent-body]\ncommand = \"{}\"\nargs = [\"mcp\"]", escaped),
+                format!("[mcp_servers.agent-body]\ncommand = \"{}\"\nargs = {}", escaped, args_toml),
             ))
         }
         ClientType::Agy => Some((

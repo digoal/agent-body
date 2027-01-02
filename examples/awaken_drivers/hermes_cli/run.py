@@ -147,12 +147,32 @@ def synthesize_offline(impulse: dict, cards: list[dict], thread: dict) -> dict:
     }
 
 
-def try_hermes_live(impulse: dict, cards: list[dict], thread: dict) -> dict | None:
-    if os.environ.get("AGENT_BODY_AWAKEN_LIVE") != "1":
-        return None
+def is_live_mode() -> bool:
+    return (
+        os.environ.get("AGENT_BODY_AWAKEN_LIVE") == "1"
+        or os.environ.get("LIVE") == "1"
+    )
+
+
+def make_error(msg: str) -> dict:
+    return {
+        "protocol_version": "awaken_driver.v1",
+        "status": "error",
+        "error": msg[:400],
+        "monologue_summary": "",
+        "evidence_refs": [],
+        "resolved_conflicts": [],
+        "proposed_memory_note": None,
+        "expected_prediction": None,
+        "tokens_spent": 0,
+        "driver_model": "hermes-cli-live",
+    }
+
+
+def try_hermes_live(impulse: dict, cards: list[dict], thread: dict) -> dict:
     bin_path = shutil.which("hermes")
     if not bin_path:
-        return None
+        return make_error("hermes CLI binary not found in PATH")
     digests = summarize_cards(cards, 4)
     thread_hint = summarize_thread(thread)
     prompt = (
@@ -170,8 +190,11 @@ def try_hermes_live(impulse: dict, cards: list[dict], thread: dict) -> dict | No
             check=False,
         )
         text = proc.stdout.strip()
-        if proc.returncode != 0 or not text:
-            return None
+        if proc.returncode != 0:
+            err_detail = proc.stderr.strip() or text or "no error output"
+            return make_error(f"hermes exited with code {proc.returncode}: {err_detail}")
+        if not text:
+            return make_error("hermes returned empty stdout")
         refs = list(impulse.get("evidence_refs") or [])
         actions = derive_conflict_actions(refs, cards)
         return {
@@ -182,11 +205,11 @@ def try_hermes_live(impulse: dict, cards: list[dict], thread: dict) -> dict | No
             "resolved_conflicts": actions[:4],
             "proposed_memory_note": text[:360],
             "expected_prediction": derive_expected_prediction(actions, refs),
-            "tokens_spent": 480,
+            "tokens_spent": 0,
             "driver_model": "hermes-cli-live",
         }
-    except Exception:
-        return None
+    except Exception as exc:
+        return make_error(f"hermes live call failed: {exc}")
 
 
 def main() -> int:
@@ -195,7 +218,11 @@ def main() -> int:
     impulse = req.get("impulse") or {}
     cards = list(req.get("context_cards") or [])
     thread = req.get("introspection_thread") or {}
-    out = try_hermes_live(impulse, cards, thread) or synthesize_offline(impulse, cards, thread)
+    if is_live_mode():
+        out = try_hermes_live(impulse, cards, thread)
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0 if out.get("status") == "ok" else 1
+    out = synthesize_offline(impulse, cards, thread)
     sys.stdout.write(json.dumps(out, ensure_ascii=False))
     return 0
 

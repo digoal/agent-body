@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.7.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）、**M0–M4 终局控制面与记忆品质治理**，以及 **RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）**。
+> **章节目标**: 详细介绍 Agent Body (`v1.7.2`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）、**M0–M4 终局控制面与记忆品质治理**，以及 **RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）**。
 
 ---
 
@@ -200,7 +200,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 12. SKILL 按需唤醒真相与冷库托管（Cold-Vault）
+## 13. SKILL 按需唤醒真相与冷库托管（Cold-Vault）
 
 - **诚实边界**：只要 `SKILL.md` 仍位于宿主 Agent 的原生自动扫描目录（如 `~/.agents/skills/`、`~/.gemini/config/skills/`、`~/.gemini/antigravity-cli/skills/`、`~/.claude/skills/`），宿主运行时在构造 System Prompt 时仍会全量读取所有 `description` 并注入上下文；`agent-body` 的 Hook **无法拦截或删除**宿主原生构造的 System Prompt。单纯使用 `ContextBudgetRouter`（`skill route` / `body_skill_route`）只在路由/Brief 阶段推荐 Top-K，并不能减少原生目录的常驻泄漏。
 - **真正降税方案（Cold-Vault + 按需唤醒）**：
@@ -212,16 +212,16 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 13. 错误记忆召回分级降级与原子权威覆盖（Append-Only 防成环血缘）
+## 14. 错误记忆召回分级降级与原子权威覆盖（Append-Only 防成环血缘）
 
-### 13.1 错误召回分级降级与熔断
+### 14.1 错误召回分级降级与熔断
 当某条记忆在召回后被证明错误或过时，`memories` 表通过 `demote_count`、`demote_reason`、`demoted_at` 三个字段实施可逆分级治理：
 - **软降级**：`agent-body memory demote <ID> --reason "端口已变更"`（全检索通道不再召回，记录降级次数与脱敏原因）；
 - **硬熔断**：`agent-body memory demote <ID> --hard --reason "严重误导"`（直接置 `status=outdated`）；
 - **查看与平反**：`agent-body memory demoted --limit 20`；若误伤，执行 `agent-body memory restore <ID> --trust-level medium` 恢复；
 - **三端对齐**：MCP `body_state(action="memory_demote"|"memory_restore"|"memory_demoted")`、Web `POST /api/v1/memories/:id/demote` 与 `POST /api/v1/memories/:id/restore`。
 
-### 13.2 矛盾与修订记忆的原子权威覆盖
+### 14.2 矛盾与修订记忆的原子权威覆盖
 遵循 **Append-Only 不可变血缘**（绝不硬删除历史记录或反转边造成 DAG 环路）：
 - **查看活跃矛盾**：`agent-body memory conflicts --limit 50`（Web `GET /api/v1/memories/conflicts`）；
 - **`keep_existing`（保留既有权威 + 防成环前向克隆）**：`agent-body memory override --keep <ID> --reason "确认现行有效"`。若目标记录历史上曾被其他记忆 supersede，引擎自动前向克隆新权威版本并指向双方，彻底避免血缘成环；
@@ -229,7 +229,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 14. 内容级与多模态语义切片（`asset_segments`）及事实层三端手工收工录入
+## 15. 内容级与多模态语义切片（`asset_segments`）及事实层三端手工收工录入
 
 - **双表多模态切片**：新增 `asset_segments` 与 `asset_segments_fts`，使用纯 Rust 零外部工具提取 `.docx` / `.xlsx` / `.pptx` / PDF / 字幕时间码 / PNG `tEXt` 元数据，并支持可选本地 Ollama L2 语义增强；
 - **查询切片**：`agent-body asset segments <PATH> --limit 50`（MCP `body_state(action="asset_segments")` / `body_asset_search` 自动融合分段召回）；
@@ -240,7 +240,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 15. 用户态三道同步写穿屏障（非 eBPF / 零特权）
+## 16. 用户态三道同步写穿屏障（非 eBPF / 零特权）
 
 明确回答“write-through 失效是不是 eBPF、是不是异步触发”：
 - **刻意不依赖 eBPF**：无需 `root`/`CAP_BPF`，macOS 与非特权容器开箱即用；
@@ -252,7 +252,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 16. 多 Agent 沉淀资产统一注册表与 4D 碰撞防重治理（`agent_artifacts`）
+## 17. 多 Agent 沉淀资产统一注册表与 4D 碰撞防重治理（`agent_artifacts`）
 
 防止多个 Agent 各自重复创建 `skill` / `mcp` / `script` / `verify_env`：
 - **四维碰撞检测**：1) 同名异源；2) 异名同 SHA-256 哈希；3) 描述 Jaccard 语义重叠；4) 实证环境端口与路径冲突；
@@ -265,7 +265,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 17. 任务后临时实证环境回收账本与可复用环境笔记停服
+## 18. 任务后临时实证环境回收账本与可复用环境笔记停服
 
 - **会话资源账本**：持久化于 `~/.agent-body/session_resources/<session_id>.jsonl`，跟踪 `temp_file` / `temp_clone` / `verify_process` / `docker_container` / `reusable_env`；
 - **安全分级回收流程**：
@@ -276,7 +276,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ---
 
-## 18. 活元数据 6D 反熵增巡检与自纠错闭环（`AntiEntropyEngine`）
+## 19. 活元数据 6D 反熵增巡检与自纠错闭环（`AntiEntropyEngine`）
 
 ```mermaid
 flowchart LR
@@ -296,7 +296,7 @@ flowchart LR
 
 ---
 
-## 19. 环境变量全量参考（源码实证口径）
+## 20. 环境变量全量参考（源码实证口径）
 
 以下环境变量直接对应 `src/` 与 `tests/common/pg.rs` 中的读取点，默认值与解析规则均以源码为准：
 
@@ -351,7 +351,7 @@ flowchart LR
 
 ---
 
-## 20. v1.3.0 进阶能力：M0–M4 终局控制面与记忆治理
+## 21. v1.3.0 进阶能力：M0–M4 终局控制面与记忆治理
 
 - **M0 核心收敛与冷导出**：`ColdExportReport`（`src/storage/sqlite_provider/cold_export.rs`）支持离线一致性快照导出并阻断 `L3_FORBIDDEN` 与源库覆盖；`kernel/body-kernel/src/fault_injection.rs` 提供故障注入原语。
 - **M1 中央安全控制面**：中央 PDP（`src/body/pdp_engine.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`src/body/ifc_vault.rs`，`secret_ref` 零明文）与 `src/body/trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**。
@@ -361,7 +361,7 @@ flowchart LR
 
 ---
 
-## 21. v1.4.0 进阶能力：RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）
+## 22. v1.4.0 进阶能力：RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）
 
 - **B1 · 脑体神经总线**：`src/hooks/bus/{mod,pipeline,types}.rs` 统一 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
 - **B2 · MCP Gateway**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；支持 `--gateway-profile minimal|full`（`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`，`core` / 别名 `minimal` 的 `tools` 数组 `3,589 B`）。
@@ -369,7 +369,7 @@ flowchart LR
 
 ---
 
-## 22. Wave N2d 进阶收敛：审计归档锚点、证据漂移降级与 A 层自动让位
+## 23. Wave N2d 进阶收敛：审计归档锚点、证据漂移降级与 A 层自动让位
 
 - **审计链归档 SHA-256 锚点与锁统计**：超限归档删除前由 `src/audit/chain_anchor.rs` 流式计算 SHA-256 与首尾元数据写入 `<stem>.anchors.jsonl` 并 `flush`/`sync_data`；`src/audit/chain.rs` 暴露 `AuditChainLockStats` / `chain_lock_stats()`；`AGENT_BODY_AUDIT_ASYNC_FANOUT` 默认关闭（严格同步），开启后使用有界 `sync_channel(1024)` 异步扇出并在队满/断开时回退同步执行。
 - **知识图谱默认跳过未验证 `L3_SEMANTIC` 边**：`src/fact/epistemic.rs` `is_unverified_l3_semantic_edge()` 在 `src/fact/knowledge_graph.rs` 默认召回路径仅保留 `verified` / `corroborated` 的 `L3_SEMANTIC` 边与全部 `L1_*` / `L2_*` 边。
@@ -379,7 +379,7 @@ flowchart LR
 
 ---
 
-## 23. Wave N3a 进阶收敛：修复前快照、物理漂移冲突与回放让位推荐
+## 24. Wave N3a 进阶收敛：修复前快照、物理漂移冲突与回放让位推荐
 
 - **反熵增修复前 CoW 状态分支快照**：`StateBranchManager::create_pre_mutation_branch`（`src/storage/state_branch.rs`）接入 `AntiEntropyEngine::repair`（`src/feedback/anti_entropy.rs`）：仅当 `dry_run=false`、`before.total_defects > 0` 且为文件型 SQLite 时，在正式写入前生成 TTL `24h` 的 CoW 状态分支快照并将 ID 填入 `pre_repair_branch_id`（非 SQLite 或 `:memory:` 返回 `Ok(None)`，失败仅记录 `warnings` 不阻断修复）。
 - **`OUT_OF_AGENT` 物理漂移冲突信号**：`detect_out_of_agent_conflicts` / `record_drift_conflict_audit`（`src/watcher/handler.rs`）在文件变更与删除事件上按路径边界匹配活跃路径锁与活跃 `BodyCheckpointRecord` 接力胶囊（检查 `workspace_root` 与 `active_files`）；命中冲突时原事件 `fs_watch_sync` / `fs_watch_delete` 的 delta 附带 `drift_conflict: true`，并额外记录 `category="drift_conflict"`、`action="out_of_agent_drift_conflict"`、`outcome="warn"` 审计事件。
@@ -387,7 +387,7 @@ flowchart LR
 
 ---
 
-## 24. Wave N3b 稳态感知联动、周期审计进化与规范投影摘要对账
+## 25. Wave N3b 稳态感知联动、周期审计进化与规范投影摘要对账
 
 - **预防性模块拆分**：物理漂移冲突检测拆至 `src/watcher/drift_conflict.rs`（`496L`），`src/watcher/handler.rs` 降至 `496L`（生产 `294L`）；回放仿真账本拆至 `src/hooks/replay_bench_sim.rs`（`115L`），`src/hooks/replay_bench.rs` 生产行数降至 `887L`。
 - **`HomeostasisVitals` 漂移冲突感知与只读反熵增联动**：`src/body/vitals.rs` 零额外查询复用已加载审计记录统计 `drift_conflict` / `warn` 数量，写入 `recommended_l1_actions` 与 `immune_traceability` 维度详情（不影响 `immune_score` 权重）；`run_l1_autonomic_heal` 联动只读 `AntiEntropyEngine::audit`，发现缺陷时仅输出摘要并提示 `agent-body feedback anti-entropy --repair`，绝不自动执行 `repair`。
@@ -396,7 +396,7 @@ flowchart LR
 
 ---
 
-## 25. Wave N3c 状态分支回滚闭环与规范投影对账入口
+## 26. Wave N3c 状态分支回滚闭环与规范投影对账入口
 
 - **CoW 状态分支管理与安全回滚（`agent-body body branches`）**：
   - `agent-body body branches [--branch-dir <dir>] [--json]`：默认只读列出分支快照（`active`/`expired`/`missing`、字节数、创建与过期时间）。
@@ -414,7 +414,7 @@ flowchart LR
 
 ---
 
-## 26. Wave N3d WebUI 只读状态分支与审计投影对账视图
+## 27. Wave N3d WebUI 只读状态分支与审计投影对账视图
 
 - **审计链验签 + 投影摘要对账卡片（审计视图）**：
   - 在 `🔐 审计链 SHA-256 验签` 卡片中保留 `🔐 立即验签`（`GET /api/v1/audit/chain/verify`，镜像 `agent-body audit verify`），新增 `⚖️ 验签+投影对账`（`GET /api/v1/audit/chain/verify?reconcile_projection=1&limit=500`，镜像 `agent-body audit verify --reconcile-projection --projection-limit 500`）。
@@ -427,7 +427,7 @@ flowchart LR
 
 ---
 
-## 27. Wave N3e Daemon 巡检提速、AOPCC 尾错诊断与审计意图对账
+## 28. Wave N3e Daemon 巡检提速、AOPCC 尾错诊断与审计意图对账
 
 - **`audit verify --reconcile-projection` 增量字段（`pending_kernel_intents`）**：
   - 在 `src/cli_handlers/governance/audit.rs` 中新增 `pending_kernel_intents: Option<usize>` JSON 增量字段。
@@ -441,19 +441,19 @@ flowchart LR
   - **`rg`/`grep` exit-1 去噪**：`is_benign_search_no_match` 过滤 0 命中且无 stderr 错误的 exit-1 误报，真实报错（如 `os error 2`）仍正常触发诊断。
   - **两条新自愈处方**：`src/hooks/diagnoser_rules.rs` 新增 `SQLITE_SCHEMA_OR_SQL_ERROR` 与 `PYTHON_INLINE_SCRIPT_ERROR`。
 
-## 14. 意识觉醒与自动逆熵（第七涌现中枢 · RFC 42）
+## 29. 意识觉醒与自动逆熵（第七涌现中枢 · RFC 42）
 
-### 14.1 痛点
+### 29.1 痛点
 Agent 只在被提问时才“思考”，记忆里的矛盾、反复出现的摩擦、未被发现的跨域关联会一直躺着；而让模型后台自言自语，又会烧 Token、陷入反刍、把幻觉写进长期记忆。
 
-### 14.2 原理与机制（v3.0 连续内观线程 × 主动推断可证伪假设 × 全通道逆熵闭环）
+### 29.2 原理与机制（v3.0 连续内观线程 × 主动推断可证伪假设 × 全通道逆熵闭环）
 - **三网耦合 + 变构稳态 0-Token 底座**：Core 内持续计算自由能 `F = 0.48·D + 0.34·R + 0.18·S − P`，并基于近 7 天反刍与正向支撑（高产结晶 `ΔF ≥ 2.0` + 已证实假设）动态标定有界变构阈值 `θ_eff = clamp(θ_base + Δθ, 10, 99)`（`Δθ ∈ [-6, +12]`）。越阈时由突显网络（SN）锁定主导通道并嵌入可执行 `impulse_id` 点火。
 - **连续内观线程 (`IntrospectionThreadSummary <= 1 KiB`)**：跨脉冲自动携带 `thread_continuity_id`、前置结晶摘要、待验假设与近期证伪惊奇，避免外置慢思考每次“失忆重启”。
 - **主动推断可证伪假设与认识论惊奇**：每次 accepted 结晶自动签发 4 类 0-Token 确定性谓词之一（`zero_conflicts:<key>`、`memory_pair_unlinked:<id_a>:<id_b>`、`no_friction_recurrence:<tool_or_kind>`、`free_energy_below:<score>`）；后续脉动中违背谓词立即判 `falsified` 并向摩擦/惊奇张力注入 `+18.0`（附 `hyp:<id>` 证据锚点）。
 - **摩擦复盘闭环与涌现引擎去噪**：已结案 `retro:*`/`gap:*` 不再计入活跃摩擦张力，账本诚实拆分 `tier0_negentropy_delta` 与 `crystal_negentropy_delta`；涌现火花剔除 `sleep-sum-*` / `mem-errfix-*` / `body:consciousness` 及通用工程停用词，并按 14 天结晶去重。
 - **具身带标签水合与大脑外置**：调用 `awaken_driver.v1`（v3.0、JSON-over-stdio、SHA-256 钉扎）前，Core 自动水合最多 8 张经脱敏防注入的 `SomaticContextCard`（`≤4 KiB`，含 `tags`）；可选 `auto_dispatch_in_daemon` 默认 `false` 保持零意外外调。
 
-### 14.3 使用方式
+### 29.3 使用方式
 ```bash
 agent-body body awaken status          # F(t)、阈值、模式、线程、假设账本与诚实 ΔF 拆账
 agent-body body awaken pulse           # 0-Token 脉动 + 假设核验（默认 dry-run）

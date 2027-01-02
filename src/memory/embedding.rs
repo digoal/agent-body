@@ -39,9 +39,7 @@ impl EmbeddingClient {
     }
 
     pub fn from_global_config() -> Self {
-        let cfg = Config::load_or_default(None)
-            .map(|c| c.embedding)
-            .unwrap_or_default();
+        let cfg = Config::load_effective_or_default().embedding;
         Self::from_config(&cfg)
     }
 

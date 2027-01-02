@@ -176,7 +176,7 @@ pub fn handle_employee_card_get(
     if let Some(resp) = check_auth(req, auth_token) {
         return resp;
     }
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     match crate::body::employee_shift::build_employee_agent_card(&cfg, storage, emp_id) {
         Ok(card) => WebResponse::success(json!(card)),
         Err(e) => WebResponse::error(StatusCode::NOT_FOUND, &e.to_string()),
@@ -198,7 +198,7 @@ pub fn handle_employee_shift_dispatch(
             return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}"));
         }
     };
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     match crate::body::employee_shift::dispatch_employee_shift(&cfg, storage, emp_id, &body) {
         Ok(res) => WebResponse::success(json!(res)),
         Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
@@ -220,7 +220,7 @@ pub fn handle_employee_shift_complete(
             return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {e}"));
         }
     };
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     match crate::body::employee_shift::complete_employee_shift(&cfg, storage, emp_id, &body) {
         Ok(res) => WebResponse::success(json!(res)),
         Err(e) => WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),

@@ -390,7 +390,7 @@ pub struct RuntimeConfig {
     #[serde(default = "default_runtime_mode")]
     pub mode: String,
 
-    /// MCP 工具暴露与调用档位: "core" (默认10核心工具) | "dev" (18工具) | "ops" (20工具) | "full" (43工具)
+    /// MCP 工具暴露与调用档位: "core" (默认10核心工具) | "dev" (21工具) | "ops" (23工具) | "full" (47工具)
     #[serde(default = "default_mcp_profile")]
     pub mcp_profile: String,
 
@@ -434,11 +434,11 @@ pub struct RuntimeConfig {
     #[serde(default = "default_true_flag")]
     pub token_guard_distill_enabled: bool,
 
-    /// Phase 81: `agent-body distill` 蒸馏输出的最大保留行数（默认 120）
+    /// Phase 81: `agent-body distill` 蒸馏输出的最大保留行数（默认 160）
     #[serde(default = "default_token_guard_distill_max_lines")]
     pub token_guard_distill_max_lines: usize,
 
-    /// Phase 81: `agent-body distill` 蒸馏输出的最大保留字节数（默认 6144 = 6KB）
+    /// Phase 81: `agent-body distill` 蒸馏输出的最大保留字节数（默认 12288 = 12KB）
     #[serde(default = "default_token_guard_distill_max_bytes")]
     pub token_guard_distill_max_bytes: usize,
 

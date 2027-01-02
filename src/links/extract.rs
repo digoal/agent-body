@@ -256,6 +256,108 @@ fn record_link(
     }
 }
 
+/// 轻量收集 Shell 脚本顶层简单变量赋值，支持 `SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)` 等自定位写法。
+fn collect_shell_vars(asset_path: &str, content: &str) -> std::collections::HashMap<String, String> {
+    let mut vars = std::collections::HashMap::new();
+    let parent_dir = std::path::Path::new(asset_path)
+        .parent()
+        .map(|p| normalize_lexical_path(p).to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !parent_dir.is_empty() {
+        vars.insert("PWD".to_string(), parent_dir.clone());
+    }
+    let assign_re = Regex::new(r#"^(?:(?:export|readonly)\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$"#).ok();
+    let Some(re) = assign_re else {
+        return vars;
+    };
+    for raw_line in content.lines() {
+        if raw_line.starts_with(' ') || raw_line.starts_with('\t') {
+            continue;
+        }
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(cap) = re.captures(line) else {
+            continue;
+        };
+        let name = cap[1].to_string();
+        let rhs_raw = cap[2].trim();
+        // Strip trailing inline comment outside quotes for simple assignments
+        let rhs = if (rhs_raw.starts_with('"') && rhs_raw.ends_with('"') && rhs_raw.len() >= 2)
+            || (rhs_raw.starts_with('\'') && rhs_raw.ends_with('\'') && rhs_raw.len() >= 2)
+        {
+            rhs_raw
+        } else {
+            rhs_raw.split(" #").next().unwrap_or(rhs_raw).trim()
+        };
+        let is_single_quoted = rhs.starts_with('\'') && rhs.ends_with('\'') && rhs.len() >= 2;
+        let inner = if (rhs.starts_with('"') && rhs.ends_with('"') && rhs.len() >= 2)
+            || is_single_quoted
+        {
+            &rhs[1..rhs.len() - 1]
+        } else {
+            rhs
+        };
+        let lower_inner = inner.to_ascii_lowercase();
+        if lower_inner.contains("dirname")
+            && (inner.contains("BASH_SOURCE") || inner.contains("$0"))
+            && !parent_dir.is_empty()
+        {
+            vars.insert(name, parent_dir.clone());
+            continue;
+        }
+        if inner.contains("$(") || inner.contains('`') {
+            continue;
+        }
+        let resolved = if is_single_quoted {
+            inner.to_string()
+        } else {
+            expand_shell_vars(inner, &vars)
+        };
+        if !resolved.is_empty() && !resolved.contains('$') {
+            vars.insert(name, resolved);
+        }
+    }
+    vars
+}
+
+/// 展开字符串中的 `$VAR` 与 `${VAR}` 引用。
+fn expand_shell_vars(input: &str, vars: &std::collections::HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' && i + 1 < chars.len() {
+            if chars[i + 1] == '{' {
+                if let Some(end_rel) = chars[i + 2..].iter().position(|&c| c == '}') {
+                    let key: String = chars[i + 2..i + 2 + end_rel].iter().collect();
+                    let var_name = key.split([':', '-', '+']).next().unwrap_or(&key);
+                    if let Some(val) = vars.get(var_name) {
+                        out.push_str(val);
+                        i = i + 2 + end_rel + 1;
+                        continue;
+                    }
+                }
+            } else if chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_' {
+                let mut j = i + 1;
+                while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                    j += 1;
+                }
+                let var_name: String = chars[i + 1..j].iter().collect();
+                if let Some(val) = vars.get(&var_name) {
+                    out.push_str(val);
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// 自动分析脚本/代码文件内容中的跨资产引用或服务依赖 (支持精准行号、切片与多语言语法抽取)
 pub(super) fn discover_links_from_script(
     storage: &Storage,
@@ -298,6 +400,11 @@ pub(super) fn discover_links_from_script(
     let sh_source_re = Regex::new(r#"^(?:source|\.)\s+["']?([^"'\s]+)"#).context("编译 sh_source_re 失败")?;
     let sh_exec_re = Regex::new(r#"^(?:bash|sh|python3|python)\s+["']?([^"'\s]+)"#).context("编译 sh_exec_re 失败")?;
     let js_import_re = Regex::new(r#"(?:require\(|from\s+)["']([^"']+)["']"#).context("编译 js_import_re 失败")?;
+    let shell_vars = if is_shell {
+        collect_shell_vars(asset_path, content)
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut in_fenced_code = false;
 
     for (line_idx, line) in content.lines().enumerate() {
@@ -348,27 +455,40 @@ pub(super) fn discover_links_from_script(
             }
         }
 
-        // 2. 语法级 Shell source 或外部脚本调用
+        // 2. 语法级 Shell source 或外部脚本调用（含轻量顶层变量展开）
         if is_shell {
             if let Some(cap) = sh_source_re.captures(trimmed).or_else(|| sh_exec_re.captures(trimmed)) {
                 let raw_target = cap[1].to_string();
-                let script_target = if !raw_target.starts_with('/') && !raw_target.contains('$') {
+                let expanded = if raw_target.contains('$') {
+                    expand_shell_vars(&raw_target, &shell_vars)
+                } else {
+                    raw_target.clone()
+                };
+                let was_expanded = expanded != raw_target;
+                let script_target = if !expanded.starts_with('/') && !expanded.contains('$') {
                     if let Some(parent) = std::path::Path::new(asset_path).parent() {
-                        let candidate = normalize_lexical_path(&parent.join(&raw_target));
+                        let candidate = normalize_lexical_path(&parent.join(&expanded));
                         let cand_str = candidate.to_string_lossy().to_string();
                         if candidate.exists() || base_prefixes.iter().any(|p| cand_str.starts_with(p)) {
                             cand_str
                         } else {
-                            raw_target
+                            expanded
                         }
                     } else {
-                        raw_target
+                        expanded
                     }
                 } else {
-                    raw_target
+                    normalize_lexical_path(std::path::Path::new(&expanded))
+                        .to_string_lossy()
+                        .to_string()
                 };
                 let in_workspace = base_prefixes.iter().any(|p| script_target.starts_with(p));
-                if in_workspace || script_target.ends_with(".sh") || script_target.ends_with(".py") {
+                if !script_target.contains('$')
+                    && (in_workspace
+                        || script_target.ends_with(".sh")
+                        || script_target.ends_with(".py")
+                        || was_expanded)
+                {
                     record_link(storage, asset_path, "asset", script_target, "depends_on", 0.95, line_num, &snippet_str, "ast_import");
                     count += 1;
                 }

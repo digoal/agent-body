@@ -508,7 +508,7 @@ pub fn tool_schemas_with_defer_loading(profile: McpToolProfile, defer_loading: b
     schemas
 }
 
-/// 返回 43 个原生 MCP 工具的完整 JSON Schema 定义（从 mcp_tools.rs 拆分以遵守规约 #28 复杂度红线）
+/// 返回 47 个原生 MCP 工具的完整 JSON Schema 定义（从 mcp_tools.rs 拆分以遵守规约 #28 复杂度红线）
 pub fn all_tool_schemas() -> Vec<Value> {
     let mut schemas = super::mcp_schemas_core::core_tool_schemas();
     schemas.extend(super::mcp_schemas_ops::ops_tool_schemas());

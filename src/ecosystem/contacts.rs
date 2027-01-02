@@ -3,6 +3,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use crate::config::Config;
+use crate::scanner::redactor::SecretRedactor;
 use crate::storage::Storage;
 use crate::storage::models::ExternalServiceRecord;
 
@@ -124,17 +125,20 @@ impl ExternalContactsManager {
         Self { storage }
     }
 
-    /// 校验字段中是否包含疑似硬编码明文凭证（规约：绝不充当 Vault 存明文密钥）
+    /// 校验字段中是否包含疑似硬编码明文凭证（基于统一 SecretRedactor，绝不充当 Vault 存明文密钥）
     pub fn validate_no_secret_leak(text: &str) -> Result<()> {
+        let norm = text.replace("\r\n", "\n");
+        let redacted = SecretRedactor::redact_preserving_newlines(&norm);
+        if redacted != norm {
+            anyhow::bail!(
+                "安全拦截：检测到疑似明文凭据！external_services 仅允许通过 auth_env_var 引用环境变量名，严禁存储明文密钥。"
+            );
+        }
         let lower = text.to_lowercase();
-        let forbidden_prefixes = ["sk-", "ghp_", "gho_", "xoxb-", "xoxp-", "aiza"];
-        for prefix in forbidden_prefixes {
-            if lower.contains(prefix) {
-                anyhow::bail!(
-                    "安全拦截：检测到疑似明文密钥前缀 '{}'！external_services 仅允许通过 auth_env_var 引用环境变量名，严禁存储明文密钥。",
-                    prefix
-                );
-            }
+        if lower.contains("aiza") {
+            anyhow::bail!(
+                "安全拦截：检测到疑似 Google API 密钥前缀！external_services 仅允许通过 auth_env_var 引用环境变量名，严禁存储明文密钥。"
+            );
         }
         if lower.contains("password=") && !lower.contains("${") {
             anyhow::bail!("安全拦截：检测到明文 password= 参数，请改用环境变量引用。");
@@ -142,15 +146,57 @@ impl ExternalContactsManager {
         Ok(())
     }
 
-    /// 登记或更新一条外部服务名片
-    pub fn register_service(&self, rec: &ExternalServiceRecord) -> Result<()> {
-        Self::validate_no_secret_leak(&rec.endpoint)?;
-        if let Some(ref ex) = rec.usage_example {
-            Self::validate_no_secret_leak(ex)?;
+    /// 校验外部服务名片全部字段（含 auth_env_var 仅允许环境变量名引用）
+    pub fn validate_record(rec: &ExternalServiceRecord) -> Result<()> {
+        for (field, val) in [
+            ("service_name", rec.service_name.as_str()),
+            ("category", rec.category.as_str()),
+            ("endpoint", rec.endpoint.as_str()),
+            ("protocol", rec.protocol.as_str()),
+            ("capabilities", rec.capabilities.as_str()),
+            ("auth_type", rec.auth_type.as_str()),
+        ] {
+            if let Err(err) = Self::validate_no_secret_leak(val) {
+                anyhow::bail!("字段 '{}' 触发{}", field, err);
+            }
         }
         if let Some(ref env_var) = rec.auth_env_var {
-            Self::validate_no_secret_leak(env_var)?;
+            Self::validate_no_secret_leak(env_var).map_err(|_| {
+                anyhow::anyhow!(
+                    "安全拦截：auth_env_var 仅允许环境变量名引用，严禁填入明文凭据。"
+                )
+            })?;
+            let trimmed = env_var.trim();
+            let valid_env_name = trimmed.is_empty()
+                || (trimmed
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && trimmed
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_'));
+            if !valid_env_name {
+                anyhow::bail!(
+                    "安全拦截：auth_env_var 仅允许合法环境变量名引用（如 OPENAI_API_KEY），严禁填入明文凭据或复杂表达式。"
+                );
+            }
         }
+        if let Some(ref hp) = rec.health_endpoint {
+            if let Err(err) = Self::validate_no_secret_leak(hp) {
+                anyhow::bail!("字段 'health_endpoint' 触发{}", err);
+            }
+        }
+        if let Some(ref ex) = rec.usage_example {
+            if let Err(err) = Self::validate_no_secret_leak(ex) {
+                anyhow::bail!("字段 'usage_example' 触发{}", err);
+            }
+        }
+        Ok(())
+    }
+
+    /// 登记或更新一条外部服务名片
+    pub fn register_service(&self, rec: &ExternalServiceRecord) -> Result<()> {
+        Self::validate_record(rec)?;
         self.storage.upsert_external_service(rec)
     }
 

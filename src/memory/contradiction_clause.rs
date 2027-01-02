@@ -1,7 +1,7 @@
 //! 子句级极性冲突回退检测（从 `contradiction.rs` 拆分以控制单文件生产代码行上限）。
 
 use super::contradiction::{
-    extract_cjk_content_bigrams, extract_explicit_ports, extract_polarity, extract_strong_anchors,
+    extract_explicit_ports, extract_polarity, extract_strong_anchors,
     ContradictionKind, ContradictionMatch, PolarityHit, PolaritySign,
 };
 
@@ -80,6 +80,7 @@ fn detect_env_scope(text: &str) -> Option<EnvScope> {
 }
 
 /// 纯环境作用域 bigram，不得单独作为主题重合依据（防 `FP_CL` 误报）。
+#[allow(dead_code)]
 pub(super) fn is_env_scope_bigram(bg: &str) -> bool {
     matches!(
         bg,
@@ -126,12 +127,9 @@ pub(super) fn detect_clause_pair_conflict(
                 continue;
             }
             let strong_overlap = ca_strong.intersection(&cb_strong).next().is_some();
-            let non_env_bg_overlap = extract_cjk_content_bigrams(ca)
-                .into_iter()
-                .filter(|bg| !is_env_scope_bigram(bg))
-                .filter(|bg| extract_cjk_content_bigrams(cb).contains(bg))
-                .count();
-            if !strong_overlap && non_env_bg_overlap < 2 {
+            let specific_cjk_overlap =
+                super::contradiction_extract::has_specific_cjk_topic_overlap(ca, cb);
+            if !strong_overlap && !specific_cjk_overlap {
                 continue;
             }
 

@@ -470,14 +470,46 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 return Ok(());
             }
             if let Some(fk) = tombstone_fact.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                let tx_prov = cfg.build_tx_memory_provider(storage.clone())?;
-                let n = tx_prov.tombstone_fact(
-                    &agent_body::body::manifest::compute_body_id(),
-                    &cfg.memory.pg_tenant_scope,
-                    fk,
-                    "cli_memory_audit_tombstone",
-                )?;
-                println!("✅ 已将 fact_key='{}' 墓碑化（清理 {} 条事件，0% 僵尸召回）。", fk, n);
+                let tx_count = match cfg.build_tx_memory_provider(storage.clone()) {
+                    Ok(tx_prov) => tx_prov.tombstone_fact(
+                        &agent_body::body::manifest::compute_body_id(),
+                        &cfg.memory.pg_tenant_scope,
+                        fk,
+                        "cli_memory_audit_tombstone",
+                    )?,
+                    Err(e) => {
+                        eprintln!("[MemoryAudit][WARN] 事务记忆后端不可用，仅清理本地 SQLite: {e}");
+                        0
+                    }
+                };
+                let fk_tag = format!("fact_key:{fk}");
+                let mut sqlite_count = 0usize;
+                for m in storage.list_all_active_memories(10_000)? {
+                    if m.tags.iter().any(|t| t == &fk_tag || t == fk) {
+                        match agent_body::memory::retire_memory(
+                            &storage,
+                            &m.id,
+                            None,
+                            Some("cli_memory_audit_tombstone"),
+                            Some("cli"),
+                        ) {
+                            Ok(_) => sqlite_count += 1,
+                            Err(e) => eprintln!(
+                                "[MemoryAudit][WARN] 淘汰 SQLite 记忆 '{}' 失败: {e}",
+                                m.id
+                            ),
+                        }
+                    }
+                }
+                let total = tx_count + (sqlite_count as u64);
+                if total == 0 {
+                    println!("ℹ️ 未匹配到 fact_key='{}' 的活跃条目（事务后端 0 条，本地 SQLite 0 条）。", fk);
+                } else {
+                    println!(
+                        "✅ 已将 fact_key='{}' 墓碑化（总计 {} 条：事务后端 {} 条，本地 SQLite {} 条，0% 僵尸召回）。",
+                        fk, total, tx_count, sqlite_count
+                    );
+                }
             }
             if tx_status {
                 let tx_prov = cfg.build_tx_memory_provider(storage.clone())?;

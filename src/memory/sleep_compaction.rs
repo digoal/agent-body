@@ -415,10 +415,16 @@ impl SleepCompactionOrchestrator {
         let mut by_topic: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
         for (idx, m) in active.iter().enumerate() {
             if m.pinned
+                || m.memory_type.eq_ignore_ascii_case("decision")
                 || !m.is_recallable()
                 || m.is_quarantined()
                 || m.is_demoted()
-                || m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary" || t == "quarantined")
+                || m.tags.iter().any(|t| {
+                    t == "sleep_compacted"
+                        || t == "sleep_summary"
+                        || t == "quarantined"
+                        || t.eq_ignore_ascii_case("L1_EXPLICIT")
+                })
             {
                 continue;
             }

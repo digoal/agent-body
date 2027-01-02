@@ -88,7 +88,7 @@ fn is_safe_deck_filename(filename: &str) -> bool {
 /// 2. `<current_exe_dir>/presentation/<filename>`
 /// 3. `<current_exe_dir>/../share/agent-body/presentation/<filename>`
 /// 4. `./presentation/<filename>`
-/// 5. `$HOME/.agent-body/presentation/<filename>`
+/// 5. `<effective_data_dir>/presentation/<filename>`
 pub fn load_deck_html(filename: &str) -> Option<String> {
     if !is_safe_deck_filename(filename) {
         return None;
@@ -126,7 +126,7 @@ pub fn load_deck_html(filename: &str) -> Option<String> {
             }
         }
         candidates.push(Path::new("presentation").join(filename));
-        candidates.push(crate::config::default_data_dir().join("presentation").join(filename));
+        candidates.push(crate::config::effective_data_dir().join("presentation").join(filename));
         for path in candidates {
             if path.is_file() {
                 if let Ok(content) = std::fs::read_to_string(&path) {
@@ -139,8 +139,15 @@ pub fn load_deck_html(filename: &str) -> Option<String> {
 }
 
 fn deck_not_found_response(filename: &str) -> HttpResponse {
+    #[cfg(not(feature = "embedded-decks"))]
+    let data_deck_dir = crate::config::effective_data_dir()
+        .join("presentation")
+        .display()
+        .to_string();
+    #[cfg(feature = "embedded-decks")]
+    let data_deck_dir = String::from("(embedded-decks enabled)");
     let body = format!(
-        "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>404 - Deck Not Found</title></head><body style=\"font-family:sans-serif;padding:2rem;line-height:1.6\"><h2>404 未找到演说文件：{filename}</h2><p>默认构建已剥离内嵌演说 HTML 以瘦身二进制（~759 KiB）。请按以下任一方式提供：</p><ul><li>设置环境变量 <code>AGENT_BODY_DECKS_DIR=/path/to/presentation</code></li><li>将文件放入 <code>~/.agent-body/presentation/{filename}</code></li><li>或使用 <code>cargo build --features embedded-decks</code> 重新编译</li></ul></body></html>"
+        "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>404 - Deck Not Found</title></head><body style=\"font-family:sans-serif;padding:2rem;line-height:1.6\"><h2>404 未找到演说文件：{filename}</h2><p>默认构建已剥离内嵌演说 HTML 以瘦身二进制（~759 KiB）。请按以下任一方式提供：</p><ul><li>设置环境变量 <code>AGENT_BODY_DECKS_DIR=/path/to/presentation</code></li><li>将文件放入 <code>{data_deck_dir}/{filename}</code></li><li>或使用 <code>cargo build --features embedded-decks</code> 重新编译</li></ul></body></html>"
     );
     HttpResponse::new(StatusCode::NOT_FOUND)
         .header("Content-Type", "text/html; charset=utf-8")

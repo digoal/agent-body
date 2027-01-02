@@ -266,6 +266,15 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             {
                 return None;
             }
+            if let Some((code, reason)) =
+                crate::hooks::cmd_escape_norm::check_command_bypass_and_persistence(
+                    cmd,
+                    cwd,
+                    Some(&cfg.db_path),
+                )
+            {
+                return Some(decision_deny(format!("[agent-body 阻断:{code}] {reason}")));
+            }
             // B/C 安全红线：CaMeL 会话污点提级绝不可受 A 层让位影响
             let sid = extract_session_id(payload);
             if let Some(esc) = crate::hooks::session_taint::evaluate_pre_command_taint_escalation(
@@ -659,7 +668,15 @@ pub(super) fn try_post_tool_fast(
     let mapped_lower = crate::hooks::bridge_clients::map_tool_name(&tname)
         .trim()
         .to_ascii_lowercase();
-    crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, args, cwd);
+    let tool_out = crate::hooks::session_taint::extract_tool_response_text(payload);
+    crate::hooks::session_taint::observe_post_tool_taint_with_output(
+        cfg,
+        conv_id,
+        &mapped_lower,
+        args,
+        cwd,
+        tool_out.as_deref(),
+    );
     if matches!(
         mapped_lower.as_str(),
         "write_file" | "edit_file" | "replace_file_content" | "multi_replace_file_content" | "apply_patch"

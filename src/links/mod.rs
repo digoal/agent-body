@@ -310,10 +310,51 @@ impl LinksEngine {
             Err(_) => return Ok(0),
         };
         let path_str = asset_path.to_string_lossy().to_string();
+        // 保留旧的自动发现断链边（当目标绝对路径已不存在且源码仍包含原引用片段时，避免增量重扫静默丢失 MISSING_ASSET）
+        let prev_broken: Vec<LinkRecord> = self
+            .storage
+            .query_links_for_node("asset", &path_str)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|l| {
+                l.auto_discovered
+                    && l.source_id == path_str
+                    && l.target_type == "asset"
+                    && std::path::Path::new(&l.target_id).is_absolute()
+                    && !std::path::Path::new(&l.target_id).exists()
+                    && l.snippet
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty() && content.contains(s))
+            })
+            .collect();
         if let Err(e) = self.storage.delete_auto_links_for_source(&path_str) {
             eprintln!("[Links][WARN] 清理旧自动链接失败 ({}): {}", path_str, e);
         }
-        self.discover_links_from_script(&path_str, &content)
+        let mut count = self.discover_links_from_script(&path_str, &content)?;
+        if !prev_broken.is_empty() {
+            let current_targets: std::collections::HashSet<String> = self
+                .storage
+                .query_links_for_node("asset", &path_str)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|l| l.source_id == path_str && l.target_type == "asset")
+                .map(|l| l.target_id)
+                .collect();
+            for old in prev_broken {
+                if !current_targets.contains(&old.target_id) {
+                    if let Err(e) = self.storage.add_link(&old) {
+                        eprintln!(
+                            "[Links][WARN] 保留断链边失败 ({} -> {}): {}",
+                            old.source_id, old.target_id, e
+                        );
+                    } else {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        Ok(count)
     }
 
     /// 自动分析脚本/代码文件内容中的跨资产引用或服务依赖 (支持精准行号、切片与多语言语法抽取)
@@ -649,6 +690,56 @@ mod tests {
             py_links.iter().any(|l| l.source_id == app.to_string_lossy()),
             "relative python import pkg/a.py -> pkg/helper.py should be linked: {:?}",
             py_links
+        );
+    }
+
+    #[test]
+    fn test_shell_var_expansion_and_incremental_broken_link_preservation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lib_sh = dir.path().join("lib.sh");
+        let run_sh = dir.path().join("run.sh");
+        std::fs::write(&lib_sh, "echo hi\n").expect("write lib.sh");
+        std::fs::write(
+            &run_sh,
+            "#!/bin/bash\nSCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nsource \"$SCRIPT_DIR/lib.sh\"\n",
+        )
+        .expect("write run.sh");
+
+        let storage = std::sync::Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let engine = LinksEngine::new(storage.clone());
+        let cnt = engine.refresh_links_for_asset(&run_sh).expect("refresh run.sh");
+        assert!(cnt >= 1, "expected shell var expanded link");
+        let links = engine.query_links("asset", &run_sh.to_string_lossy()).expect("query");
+        assert!(
+            links.iter().any(|l| l.target_id.ends_with("lib.sh") && !l.target_id.contains('$')),
+            "SCRIPT_DIR should expand cleanly: {links:?}"
+        );
+
+        // Incremental rescan must preserve previously recorded broken import edge when snippet still present
+        let app_py = dir.path().join("app.py");
+        let missing_py = dir.path().join("missing_mod.py");
+        std::fs::write(&app_py, "import missing_mod\n").expect("write app.py");
+        storage
+            .add_link(&LinkRecord {
+                id: None,
+                source_type: "asset".to_string(),
+                source_id: app_py.to_string_lossy().to_string(),
+                target_type: "asset".to_string(),
+                target_id: missing_py.to_string_lossy().to_string(),
+                relation: "depends_on".to_string(),
+                confidence: 0.95,
+                auto_discovered: true,
+                line_number: Some(1),
+                snippet: Some("import missing_mod".to_string()),
+                provenance: Some("ast_import".to_string()),
+                created_at: None,
+            })
+            .expect("seed broken link");
+        let _ = engine.refresh_links_for_asset(&app_py).expect("rescan app.py");
+        let after = engine.query_links("asset", &app_py.to_string_lossy()).expect("query after");
+        assert!(
+            after.iter().any(|l| l.target_id == missing_py.to_string_lossy()),
+            "incremental rescan must retain broken import edge: {after:?}"
         );
     }
 }

@@ -184,7 +184,7 @@ pub fn resolve_awaken_drivers_dir(configured: &str) -> PathBuf {
             }
         }
     }
-    crate::config::default_data_dir().join("awaken_drivers")
+    crate::config::effective_data_dir().join("awaken_drivers")
 }
 
 /// 发现并验签目录下的所有 `awaken_driver.v1` 驱动。

@@ -79,7 +79,7 @@ struct SubagentClaimFileLock {
 
 impl SubagentClaimFileLock {
     fn lock_dir() -> std::path::PathBuf {
-        crate::config::default_data_dir().join(".locks")
+        crate::config::effective_data_dir().join(".locks")
     }
 
     fn acquire(lock_id: &str) -> Option<Self> {

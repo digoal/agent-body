@@ -469,7 +469,7 @@ mod tests {
         let sanitized = crate::scanner::metadata::SecretRedactor::redact_single_line(raw);
         assert!(!sanitized.contains("TopSecret9"));
         assert!(!sanitized.contains("sk-1234567890abcdef"));
-        assert!(sanitized.contains("postgres://admin:<REDACTED>@10.0.0.5:5432/app"));
+        assert!(sanitized.contains("postgres://admin:<REDACTED_URI_SECRET>@10.0.0.5:5432/app"));
     }
 
     #[test]

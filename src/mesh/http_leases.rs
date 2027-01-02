@@ -105,7 +105,7 @@ pub fn handle_mesh_lock_renew(
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     handle_mesh_lock_renew_with_cfg(req, storage, auth_token, &cfg.mesh, global_replay_cache())
 }
 
@@ -232,7 +232,7 @@ pub fn handle_mesh_lock_release(
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    let cfg = crate::config::Config::load_effective_or_default();
     handle_mesh_lock_release_with_cfg(req, storage, auth_token, &cfg.mesh, global_replay_cache())
 }
 

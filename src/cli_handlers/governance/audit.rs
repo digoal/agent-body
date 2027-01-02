@@ -62,7 +62,18 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
             } => {
                 let p = path
                     .map(std::path::PathBuf::from)
-                    .or_else(agent_body::audit::chain::default_path)
+                    .or_else(|| {
+                        if let Ok(env_p) = std::env::var("AGENT_BODY_AUDIT_CHAIN") {
+                            let trimmed = env_p.trim();
+                            if trimmed.eq_ignore_ascii_case("off") || trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(std::path::PathBuf::from(trimmed))
+                            }
+                        } else {
+                            Some(cfg.data_dir.join("audit_chain.jsonl"))
+                        }
+                    })
                     .ok_or_else(|| anyhow::anyhow!("审计链已通过 AGENT_BODY_AUDIT_CHAIN=off 关闭，请用 --path 指定账本"))?;
                 let rep = agent_body::audit::chain::verify_with(
                     &p,
@@ -223,7 +234,18 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
             AuditCommands::Agent { agent_id, path, limit, export, json } => {
                 let p = path
                     .map(std::path::PathBuf::from)
-                    .or_else(agent_body::audit::chain::default_path)
+                    .or_else(|| {
+                        if let Ok(env_p) = std::env::var("AGENT_BODY_AUDIT_CHAIN") {
+                            let trimmed = env_p.trim();
+                            if trimmed.eq_ignore_ascii_case("off") || trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(std::path::PathBuf::from(trimmed))
+                            }
+                        } else {
+                            Some(cfg.data_dir.join("audit_chain.jsonl"))
+                        }
+                    })
                     .ok_or_else(|| anyhow::anyhow!("审计链已通过 AGENT_BODY_AUDIT_CHAIN=off 关闭，请用 --path 指定账本"))?;
                 if let Some(out) = export {
                     let pack = agent_body::audit::chain::export_pack(
@@ -356,7 +378,7 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(agent_body::storage::canonical::default_audit_outbox_path);
+                    .unwrap_or_else(|| cfg.data_dir.join("audit-outbox.jsonl"));
                 let flushed = agent_body::storage::canonical::flush_audit_outbox(
                     storage.provider().as_ref(),
                     &outbox_path,

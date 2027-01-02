@@ -348,7 +348,7 @@ pub fn handle_governance(req: &HttpRequest, storage: &dyn StorageProvider) -> Ht
     };
     let recent_changes = storage.list_changes(80).unwrap_or_default();
 
-    let cfg = Config::load_or_default(None).unwrap_or_default();
+    let cfg = Config::load_effective_or_default();
     let preflight = PreflightChecker::run_all(&cfg.data_dir, Some(&cfg));
 
     WebResponse::success(serde_json::json!({
@@ -362,7 +362,7 @@ pub fn handle_governance(req: &HttpRequest, storage: &dyn StorageProvider) -> Ht
 
 /// 处理 GET /api/v1/mesh/status (本机跨平台探针与多机 Peer Mesh 态势)
 pub fn handle_mesh_status(storage: &dyn StorageProvider) -> HttpResponse {
-    let cfg = Config::load_or_default(None).unwrap_or_default();
+    let cfg = Config::load_effective_or_default();
     let probe = crate::platform::current_probe();
     let local_facts = build_local_facts();
     let active_locks_count = storage.list_coordination_locks(None).map(|l| l.len()).unwrap_or(0);

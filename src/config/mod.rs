@@ -75,6 +75,11 @@ pub use defaults::{
     default_temp_dir, default_workspace_base, default_workspace_roots, home_dir, is_loopback_url,
     process_config_path, set_process_config_path,
 };
+mod effective;
+pub use effective::{
+    check_unknown_config_keys, clear_process_effective_config, detect_unknown_toml_keys,
+    effective_data_dir, process_effective_config, set_process_effective_config,
+};
 mod types;
 mod types_ext;
 pub use types::*;
@@ -267,43 +272,6 @@ pub fn resolve_config_path_with(
 }
 
 impl Config {
-    /// 加载配置，若不存在则创建默认配置
-    pub fn load_or_default(custom_path: Option<&Path>) -> Result<Self> {
-        let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
-        let config_path = resolve_config_path_with(
-            custom_path,
-            ab_env.as_deref(),
-        );
-
-        if config_path.exists() {
-            let content = std::fs::read_to_string(&config_path)
-                .with_context(|| format!("读取配置文件失败: {:?}", config_path))?;
-            warn_misplaced_storage_keys(&content, &config_path);
-            let mut cfg: Config = toml::from_str(&content)
-                .with_context(|| format!("解析配置文件 TOML 失败: {:?}", config_path))?;
-            cfg.normalize_paths();
-            cfg.apply_env_overrides();
-            cfg.validate()
-                .with_context(|| format!("配置文件校验未通过: {:?}", config_path))?;
-            Ok(cfg)
-        } else {
-            let mut cfg = Config::default();
-            if let Some(parent) = config_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("创建配置目录失败: {:?}", parent))?;
-                restrict_private_permissions(parent, true);
-            }
-            let toml_str = toml::to_string_pretty(&cfg)
-                .context("序列化默认配置失败")?;
-            std::fs::write(&config_path, toml_str)
-                .with_context(|| format!("写入默认配置文件失败: {:?}", config_path))?;
-            restrict_private_permissions(&config_path, false);
-            cfg.apply_env_overrides();
-            cfg.validate()?;
-            Ok(cfg)
-        }
-    }
-
     /// 展开 `~/` 路径；当 `data_dir` 被自定义而 `db_path` 仍为默认值时自动联动到 `<data_dir>/body.db`
     pub fn normalize_paths(&mut self) {
         defaults::normalize_config_paths(self);
@@ -312,20 +280,6 @@ impl Config {
     /// 注入文档承诺的环境变量覆盖（如 `AGENT_BODY_WEB_TOKEN`）
     pub fn apply_env_overrides(&mut self) {
         defaults::apply_config_env_overrides(self);
-    }
-
-    /// 仅在已显式配置且配置文件已存在时读取 TOML；测试态或未初始化时返回默认值且绝不写盘
-    pub fn load_effective_or_default() -> Self {
-        if let Some(p) = process_config_path() {
-            return if p.exists() { Self::load_or_default(Some(&p)).unwrap_or_default() } else { Self::default() };
-        }
-        if cfg!(test) && std::env::var_os("AGENT_BODY_CONFIG").is_none() {
-            return Self::default();
-        }
-        let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
-        let config_path = resolve_config_path_with(None, ab_env.as_deref());
-        if !config_path.exists() { return Self::default(); }
-        Self::load_or_default(None).unwrap_or_default()
     }
 
     /// 获取有效工作区基准目录
@@ -862,6 +816,29 @@ impl Config {
                 self.knowledge_graph.pmi_threshold
             );
         }
+        if !self.knowledge_graph.hierarchy_boost.is_finite()
+            || self.knowledge_graph.hierarchy_boost < 0.0
+        {
+            anyhow::bail!(
+                "knowledge_graph.hierarchy_boost ({}) 必须为非负有限数值",
+                self.knowledge_graph.hierarchy_boost
+            );
+        }
+        if !self.knowledge_graph.doc_link_boost.is_finite()
+            || self.knowledge_graph.doc_link_boost < 0.0
+        {
+            anyhow::bail!(
+                "knowledge_graph.doc_link_boost ({}) 必须为非负有限数值",
+                self.knowledge_graph.doc_link_boost
+            );
+        }
+        match self.placement.default_security_level.trim().to_ascii_lowercase().as_str() {
+            "public" | "internal" | "confidential" | "restricted" | "secret" => {}
+            other => anyhow::bail!(
+                "未知 placement.default_security_level: '{}'，仅支持 'public' / 'internal' / 'confidential' / 'restricted' / 'secret'",
+                other
+            ),
+        }
         if self.knowledge_graph.relate_timeout_ms == 0 {
             anyhow::bail!("knowledge_graph.relate_timeout_ms 必须大于 0");
         }
@@ -957,7 +934,7 @@ fn detect_misplaced_storage_keys(content: &str) -> Vec<(String, &'static str)> {
     found
 }
 
-fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
+pub(super) fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
     type WarnedKeySet =
         std::sync::Mutex<std::collections::HashSet<(PathBuf, String, &'static str)>>;
     static WARNED_KEYS: std::sync::OnceLock<WarnedKeySet> = std::sync::OnceLock::new();
@@ -1482,5 +1459,105 @@ timeout_ms = 1000
             let mode = std::fs::metadata(&cfg_path).expect("meta").permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn test_effective_data_dir_and_readonly_no_disk_write() {
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                set_process_config_path(None);
+                clear_process_effective_config();
+            }
+        }
+        let _guard = ResetGuard;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing_cfg = tmp.path().join("missing_sub").join("config.toml");
+        let loaded = Config::load_readonly_or_default(Some(&missing_cfg)).expect("readonly load");
+        assert!(!missing_cfg.exists(), "readonly load must not create config.toml");
+        assert!(
+            !missing_cfg.parent().expect("parent").exists(),
+            "readonly load must not create parent directory"
+        );
+        assert_eq!(loaded.data_dir, default_data_dir());
+
+        set_process_config_path(Some(&missing_cfg));
+        assert_eq!(effective_data_dir(), tmp.path().join("missing_sub"));
+
+        let custom_data = tmp.path().join("custom_data");
+        let existing_cfg = tmp.path().join("real.toml");
+        std::fs::write(
+            &existing_cfg,
+            format!("data_dir = \"{}\"\n", custom_data.display()),
+        )
+        .expect("write real.toml");
+        set_process_config_path(Some(&existing_cfg));
+        assert_eq!(effective_data_dir(), custom_data);
+
+        set_process_config_path(None);
+        let snap = Config {
+            data_dir: tmp.path().join("snap_data"),
+            ..Config::default()
+        };
+        set_process_effective_config(&snap);
+        assert_eq!(effective_data_dir(), tmp.path().join("snap_data"));
+
+        clear_process_effective_config();
+        assert_eq!(effective_data_dir(), default_data_dir());
+    }
+
+    #[test]
+    fn test_validate_kg_boosts_security_level_and_unknown_toml_keys() {
+        let mut cfg = Config::default();
+        cfg.knowledge_graph.hierarchy_boost = -0.1;
+        assert!(cfg.validate().is_err());
+        cfg.knowledge_graph.hierarchy_boost = f64::NAN;
+        assert!(cfg.validate().is_err());
+        cfg.knowledge_graph.hierarchy_boost = 0.8;
+
+        cfg.knowledge_graph.doc_link_boost = -1.0;
+        assert!(cfg.validate().is_err());
+        cfg.knowledge_graph.doc_link_boost = f64::INFINITY;
+        assert!(cfg.validate().is_err());
+        cfg.knowledge_graph.doc_link_boost = 0.7;
+
+        cfg.placement.default_security_level = "top_secret_invalid".to_string();
+        assert!(cfg.validate().is_err());
+        for valid in ["public", "internal", "confidential", "restricted", "secret"] {
+            cfg.placement.default_security_level = valid.to_string();
+            assert!(cfg.validate().is_ok(), "security_level '{valid}' should pass");
+        }
+
+        let toml_with_unknown_and_dynamic = r#"
+mystery_top = true
+
+[knowledge_graph]
+fuzzy_enabled = false
+hierarchy_boost = 1.2
+doc_link_boost = 0.4
+unknown_kg_knob = 42
+
+[knowledge_graph.aliases]
+pg = "postgresql"
+
+[mesh.peer_keys]
+node-a = "secret-a"
+
+[mesh.peer_scopes]
+node-a = ["read:facts"]
+
+[placement]
+default_security_level = "restricted"
+typo_key = "oops"
+"#;
+        let unknown = detect_unknown_toml_keys(toml_with_unknown_and_dynamic);
+        assert_eq!(
+            unknown,
+            vec![
+                "knowledge_graph.unknown_kg_knob".to_string(),
+                "mystery_top".to_string(),
+                "placement.typo_key".to_string(),
+            ]
+        );
     }
 }

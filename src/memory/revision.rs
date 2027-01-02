@@ -27,8 +27,25 @@ use crate::storage::{LinkRecord, MemoryRecord, Storage};
 
 pub const VERSION_TAG_PREFIX: &str = "rev:v";
 pub const EVIDENCE_TAG_PREFIX: &str = "evidence:";
+pub const EVIDENCE_SHA256_TAG_PREFIX: &str = "evidence_sha256:";
 const MAX_CHAIN_DEPTH: usize = 64;
 const MAX_EVIDENCE_LEN: usize = 512;
+
+fn compute_file_sha256_hex16(path: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let p = std::path::Path::new(path);
+    let meta = std::fs::metadata(p).ok()?;
+    if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(p).ok()?;
+    let digest = Sha256::digest(&bytes);
+    let mut out = String::with_capacity(16);
+    for b in &digest[..8] {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Some(out)
+}
 
 /// 解析单条证据引用的结构化结果
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,7 +200,7 @@ pub fn parse_evidence_refs(raw_refs: &[String]) -> Result<Vec<ParsedEvidenceRef>
     Ok(parsed)
 }
 
-/// 组装带版本号与证据引用的标准标签集合，剔除调用方手写伪造的 `rev:v*` / `evidence:*` 前缀标签
+/// 组装带版本号与证据引用的标准标签集合，剔除调用方手写伪造的 `rev:v*` / `evidence:*` / `evidence_sha256:*` 前缀标签
 pub fn with_revision_tags(
     base_tags: &[String],
     version: u32,
@@ -196,6 +213,7 @@ pub fn with_revision_tags(
         if trimmed.is_empty()
             || trimmed.starts_with(VERSION_TAG_PREFIX)
             || trimmed.starts_with(EVIDENCE_TAG_PREFIX)
+            || trimmed.starts_with(EVIDENCE_SHA256_TAG_PREFIX)
         {
             continue;
         }
@@ -210,7 +228,15 @@ pub fn with_revision_tags(
     for ev in parsed_evidence {
         let ev_tag = format!("{EVIDENCE_TAG_PREFIX}{}", ev.canonical);
         if seen.insert(ev_tag.clone()) {
-            out.push(ev_tag);
+            out.push(ev_tag.clone());
+        }
+        if let Some(norm_path) = extract_evidence_anchor_path(&ev_tag) {
+            if let Some(hex16) = compute_file_sha256_hex16(&norm_path) {
+                let sha_tag = format!("{EVIDENCE_SHA256_TAG_PREFIX}{norm_path}={hex16}");
+                if seen.insert(sha_tag.clone()) {
+                    out.push(sha_tag);
+                }
+            }
         }
     }
     out
@@ -692,13 +718,27 @@ pub fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
     (!norm.is_empty()).then_some(norm)
 }
 
-/// 返回记忆标签中已不存在（磁盘缺失）的本地文件证据路径列表。
+/// 返回记忆标签中已不存在（磁盘缺失）或内容 SHA-256 发生漂移的本地文件证据路径列表。
 pub fn find_stale_file_evidences(tags: &[String]) -> Vec<String> {
     let mut stale = Vec::new();
     for tag in tags {
         if let Some(p) = extract_evidence_anchor_path(tag) {
             if !std::path::Path::new(&p).exists() && !stale.contains(&p) {
                 stale.push(p);
+            }
+        } else if let Some(rest) = tag.strip_prefix(EVIDENCE_SHA256_TAG_PREFIX) {
+            if let Some((path, recorded_hex)) = rest.rsplit_once('=') {
+                let p = path.trim();
+                let expected = recorded_hex.trim();
+                if !p.is_empty() && !expected.is_empty() {
+                    let current = compute_file_sha256_hex16(p);
+                    if current.as_deref() != Some(expected) {
+                        let ps = p.to_string();
+                        if !stale.contains(&ps) {
+                            stale.push(ps);
+                        }
+                    }
+                }
             }
         }
     }
@@ -877,5 +917,25 @@ mod tests {
         assert!(hits.len() >= 2, "expected both memories in search hits");
         assert_eq!(hits[0].id, fresh_id, "fresh memory should rank above stale-evidence memory");
         assert_eq!(hits[1].id, stale_id);
+    }
+
+    #[test]
+    fn test_evidence_sha256_detects_content_drift() {
+        let dir = tempfile::tempdir().unwrap();
+        let ev_path = dir.path().join("policy.md");
+        std::fs::write(&ev_path, "v1 content").unwrap();
+
+        let parsed = parse_evidence_refs(&[format!("file:{}", ev_path.display())]).unwrap();
+        let tags = with_revision_tags(&[], 1, &parsed);
+        assert!(
+            tags.iter().any(|t| t.starts_with(EVIDENCE_SHA256_TAG_PREFIX)),
+            "expected evidence_sha256 tag in {tags:?}"
+        );
+        assert!(find_stale_file_evidences(&tags).is_empty());
+
+        std::fs::write(&ev_path, "v2 modified content").unwrap();
+        let stale = find_stale_file_evidences(&tags);
+        assert_eq!(stale.len(), 1, "content drift must trigger stale evidence: {stale:?}");
+        assert!(stale[0].ends_with("policy.md"));
     }
 }

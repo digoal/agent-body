@@ -428,32 +428,61 @@ async fn p0_5_rest_decide_rejects_missing_actor_agent_headers_and_agent_name() {
     .expect("req");
 
     let token = "rest-secret-token";
-    let (port, handle) = spawn_test_web(storage, token).await;
+    let approver_tok = "separate-approver-token";
+    let (port, handle) = spawn_test_web(storage.clone(), token).await;
+
+    // 1. Default-deny in static --auth-token mode when AGENT_BODY_APPROVER_TOKEN is unset and OIDC disabled
+    let default_deny_body = json!({
+        "request_id": req.request_id,
+        "decision": "approved",
+        "decided_by": "sec-lead"
+    })
+    .to_string();
+    let default_deny_raw = format!(
+        "POST /api/v1/body/approvals/decide HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{default_deny_body}",
+        default_deny_body.len()
+    );
+    let deny_req = HttpRequest::parse(default_deny_raw.as_bytes()).expect("parse");
+    let deny_resp = agent_body::web::parity_api::enterprise_endpoints::handle_body_approvals_decide_with_approver_token(
+        &deny_req,
+        Arc::clone(storage.provider()),
+        &Some(token.to_string()),
+        None,
+        false,
+        None,
+    );
+    assert_eq!(deny_resp.status, StatusCode::FORBIDDEN);
 
     let cases = vec![
         (
             json!({ "request_id": req.request_id, "decision": "approved" }).to_string(),
-            "",
+            format!("X-Agent-Body-Approver-Token: {approver_tok}\r\n"),
             400u16,
             "missing decided_by",
         ),
         (
             json!({ "request_id": req.request_id, "decision": "approved", "decided_by": "agent-2" }).to_string(),
-            "",
+            format!("X-Agent-Body-Approver-Token: {approver_tok}\r\n"),
             400u16,
             "agent-2 actor",
         ),
         (
             json!({ "request_id": req.request_id, "decision": "approved", "decided_by": "sec-lead" }).to_string(),
-            "X-Agent-Body-Session: sess-abc\r\n",
+            "X-Agent-Body-Session: sess-abc\r\n".to_string(),
             403u16,
             "X-Agent-Body-Session header",
         ),
         (
             json!({ "request_id": req.request_id, "decision": "approved", "decided_by": "sec-lead" }).to_string(),
-            "X-Agent-Caller: agent\r\n",
+            "X-Agent-Caller: agent\r\n".to_string(),
             403u16,
             "X-Agent-Caller header",
+        ),
+        (
+            json!({ "request_id": req.request_id, "decision": "approved", "decided_by": "sec-lead" }).to_string(),
+            "X-Agent-Body-Approver-Token: wrong-approver\r\n".to_string(),
+            403u16,
+            "wrong approver token",
         ),
     ];
 
@@ -462,11 +491,23 @@ async fn p0_5_rest_decide_rejects_missing_actor_agent_headers_and_agent_name() {
             "POST /api/v1/body/approvals/decide HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n{extra_hdr}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        let (code, text) = send_raw_http(port, &raw).await;
-        assert_eq!(code, expected, "{label}: {text}");
+        let parsed = HttpRequest::parse(raw.as_bytes()).expect("parse case");
+        let resp = agent_body::web::parity_api::enterprise_endpoints::handle_body_approvals_decide_with_approver_token(
+            &parsed,
+            Arc::clone(storage.provider()),
+            &Some(token.to_string()),
+            None,
+            false,
+            Some(approver_tok),
+        );
+        assert_eq!(resp.status.0, expected, "{label}: {}", String::from_utf8_lossy(&resp.body));
     }
 
-    // Valid human actor succeeds
+    // Also verify live HTTP server defaults to 403 without AGENT_BODY_APPROVER_TOKEN
+    let (code, text) = send_raw_http(port, &default_deny_raw).await;
+    assert_eq!(code, 403, "live server must deny static token approval without approver token: {text}");
+
+    // Valid human actor with matching separate approver token succeeds
     let ok_body = json!({
         "request_id": req.request_id,
         "decision": "approved",
@@ -474,11 +515,19 @@ async fn p0_5_rest_decide_rejects_missing_actor_agent_headers_and_agent_name() {
     })
     .to_string();
     let ok_raw = format!(
-        "POST /api/v1/body/approvals/decide HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ok_body}",
+        "POST /api/v1/body/approvals/decide HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nX-Agent-Body-Approver-Token: {approver_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ok_body}",
         ok_body.len()
     );
-    let (code, text) = send_raw_http(port, &ok_raw).await;
-    assert_eq!(code, 200, "valid approve failed: {text}");
+    let ok_req = HttpRequest::parse(ok_raw.as_bytes()).expect("parse ok");
+    let ok_resp = agent_body::web::parity_api::enterprise_endpoints::handle_body_approvals_decide_with_approver_token(
+        &ok_req,
+        Arc::clone(storage.provider()),
+        &Some(token.to_string()),
+        None,
+        false,
+        Some(approver_tok),
+    );
+    assert_eq!(ok_resp.status, StatusCode::OK, "valid approve failed: {}", String::from_utf8_lossy(&ok_resp.body));
     handle.abort();
 }
 

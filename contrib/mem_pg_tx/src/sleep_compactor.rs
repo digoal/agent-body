@@ -211,18 +211,66 @@ fn contains_atomic_fact_anchor(s: &str) -> bool {
         || lower.contains("配置")
 }
 
-/// 计算聚类归属主题：提取 `fact_key` 第一段前缀或首标签
+/// 判断是否为系统自动元数据标签（不得用于主题聚类，防止仅因共享 `rev:v1` 等将无关记忆串簇）
+fn is_system_metadata_tag(tag: &str) -> bool {
+    let t = tag.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let lower = t.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "auto_sync"
+            | "episodic"
+            | "sleep_compacted"
+            | "sleep_summary"
+            | "sleep_snapshot"
+            | "quarantined"
+            | "unverified_destructive"
+    ) || lower.starts_with("rev:v")
+        || lower.starts_with("fact_key:")
+        || lower.starts_with("coexist_with:")
+        || lower.starts_with("evidence_sha256:")
+        || lower.starts_with("evidence:")
+        || lower.starts_with("evidence_count:")
+        || lower.starts_with("lineage_sources:")
+        || lower.starts_with("conflict:")
+        || lower.starts_with("sleep:")
+        || lower.starts_with("sleep_")
+        || lower.starts_with("src:")
+        || lower.starts_with("source:")
+}
+
+/// 计算聚类归属主题：提取 `fact_key` 第一段前缀或首业务标签（严格过滤系统元数据前缀）
 pub fn derive_cluster_topic(fact_key: &str, tags: &[String]) -> String {
     if let Some((prefix, _)) = fact_key.split_once(':') {
         let p = prefix.trim();
-        if !p.is_empty() && !matches!(p, "auto_sync" | "episodic" | "sqlite_mem") {
+        let lower_p = p.to_ascii_lowercase();
+        if !p.is_empty()
+            && !matches!(
+                lower_p.as_str(),
+                "auto_sync"
+                    | "episodic"
+                    | "sqlite_mem"
+                    | "rev"
+                    | "fact_key"
+                    | "coexist_with"
+                    | "evidence"
+                    | "evidence_sha256"
+                    | "conflict"
+                    | "sleep"
+                    | "sleep_summary"
+                    | "src"
+                    | "source"
+            )
+        {
             return p.to_string();
         }
     }
     if let Some(tag) = tags
         .iter()
         .map(|t| t.trim())
-        .find(|t| !t.is_empty() && !matches!(*t, "auto_sync" | "episodic" | "sleep_compacted" | "sleep_summary"))
+        .find(|t| !is_system_metadata_tag(t))
     {
         return tag.to_string();
     }
@@ -433,9 +481,14 @@ impl PgTxEngine {
         let raw_events: Vec<PgTxEventRow> = rows.iter().map(map_event_row).collect();
         let events_scanned = raw_events.len();
 
-        // 筛选可压缩候选：低显著性或同主题冗余长情景事件
+        // 筛选可压缩候选：低显著性或同主题冗余长情景事件；豁免核心 decision 与 L1_EXPLICIT
         let mut by_topic: BTreeMap<String, Vec<PgTxEventRow>> = BTreeMap::new();
         for ev in raw_events {
+            if ev.memory_type.eq_ignore_ascii_case("decision")
+                || ev.evidence_tier.eq_ignore_ascii_case("L1_EXPLICIT")
+            {
+                continue;
+            }
             let is_auto = SalienceScorer::looks_like_auto_sync(&ev.fact_key, &ev.content, &ev.tags);
             if ev.salience_score <= cfg.salience_ceiling
                 || is_auto
@@ -730,5 +783,29 @@ impl PgTxEngine {
             elapsed_us: t0.elapsed().as_micros(),
             clusters,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derive_cluster_topic_ignores_system_metadata_tags() {
+        let tags = vec![
+            "rev:v1".to_string(),
+            "fact_key:pg_pool".to_string(),
+            "coexist_with:mem-1".to_string(),
+            "evidence_sha256:/tmp/a=0123456789abcdef".to_string(),
+            "conflict:c1".to_string(),
+            "sleep:s1".to_string(),
+            "src:cli".to_string(),
+            "storage_tuning".to_string(),
+        ];
+        assert_eq!(derive_cluster_topic("rev:v1", &tags), "storage_tuning");
+        assert_eq!(
+            derive_cluster_topic("sqlite_mem:abc", &["rev:v1".to_string()]),
+            "general"
+        );
     }
 }

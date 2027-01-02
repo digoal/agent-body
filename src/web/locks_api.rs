@@ -384,17 +384,20 @@ pub(crate) fn handle_lock_release_with_policy(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            if let (Some(ls), Some(rs)) = (lock_session, req_session) {
-                if ls != rs {
+            let active_tok =
+                crate::coordination::CoordinationEngine::extract_fencing_token(&lock);
+            let has_matching_fencing_tok = payload
+                .fencing_token
+                .is_some_and(|req_tok| active_tok == Some(req_tok));
+            if let Some(ls) = lock_session {
+                if req_session != Some(ls) && !has_matching_fencing_tok {
                     return WebResponse::error(
                         StatusCode::FORBIDDEN,
-                        "Session mismatch: lock held by another session",
+                        "Session mismatch: lock held by another session (provide matching session_id or fencing_token)",
                     );
                 }
             }
             if let Some(req_tok) = payload.fencing_token {
-                let active_tok =
-                    crate::coordination::CoordinationEngine::extract_fencing_token(&lock);
                 if active_tok != Some(req_tok) {
                     return WebResponse::error(
                         StatusCode::CONFLICT,

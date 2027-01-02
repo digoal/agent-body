@@ -150,8 +150,8 @@ classDiagram
 借鉴 PostgreSQL `src/backend/` + `contrib/` 插件体系，项目完成微内核与周边的物理和逻辑分离（详见 [20-plugin-microkernel-architecture-spec.md](../design_doc/20-plugin-microkernel-architecture-spec.md)）：
 
 - **纯机制微内核 (`kernel/`)**：由 `body-sdk`（6 大开放 Routine + 7 大 Lifecycle Hook + 只读 `ObservabilityProvider` + `body_module_magic!()`）、`body-protocol`（`.control.toml` 前缀隔离校验与 JSON-RPC 2.0 线协议）及 `body-kernel`（8 张 `body_cat_*` 目录表 + 5 张基表 + `ScopedSqlExecutor` + `KernelDispatcher` 四端自动派发 + `KernelStatsRegistry` / `InFlightRegistry` / `SlowOpRing` + 轨 B `OutOfProcessFdwAdapter` 超时强杀沙盒）组成，`make arch-check` 强制守卫零跨层依赖与零周边业务/观测协议词污染；
-- **独立周边扩展 (`contrib/`)**：统一采用标准五件套（`Cargo.toml` + `.control.toml` + `sql/` `ext_<id>__*` + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs`），已落地 12 个模块（`idx_fts_fuzzy`、`probe_db_engines` 及面向运维/政务云/可观测/事务海马体 `M1~M3` 与嵌入式 openCypher 图谱的 `probe_linux_ops`、`probe_jvm_middleware`、`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket`、`obs_telemetry`、`mem_pg_tx`、`mem_seekdb`、`graph_relate`）；
-- **四大发行版谱系 (`distributions/`)**：旗舰全功能版 `agent-body`（全量 47 原生 MCP 工具与 DuckDB/WebUI，支持 `GET /metrics`、W3C `traceparent` 与 `AGENT_BODY_LOG_FORMAT=json`）与三大零 C++/零 DuckDB 精简发行版——`agent-body-kernel-minimal`（3.9 MB，0 `contrib`）、`agent-body-probe`（6.7 MB，政务云/AIOps 极简探针）及 `agent-body-dba`（6.4 MB，PG/达梦/人大金仓专项哨兵，详见 [21-observability-and-telemetry-spec.md](../design_doc/21-observability-and-telemetry-spec.md)）。
+- **独立周边扩展 (`contrib/`)**：统一采用标准五件套（`Cargo.toml` + `.control.toml` + `sql/` `ext_<id>__*` + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs`），共 13 个模块：workspace 活跃实装插件 4 个（`mem_pg_tx`、`mem_seekdb`、`graph_relate`、`workforce_hr_adapter`），其余 9 个（`idx_fts_fuzzy`、`probe_db_engines`、`probe_linux_ops`、`probe_jvm_middleware`、`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket`、`obs_telemetry`）为微内核 SPI 参考骨架，经 `make check-extensions` 独立校验；
+- **四大发行版谱系 (`distributions/`)**：旗舰全功能版 `agent-body`（全量 47 原生 MCP 工具与 DuckDB/WebUI，支持 `GET /metrics`、W3C `traceparent` 与 `AGENT_BODY_LOG_FORMAT=json`）与三大零 C++/零 DuckDB 内存参考发行版——`agent-body-kernel-minimal`（`~3.9 MB`，0 `contrib`）、`agent-body-probe`（`~6.7~8.4 MiB`，政务云/AIOps 探针参考）及 `agent-body-dba`（`~6.4~8.0 MiB`，PG/达梦/人大金仓哨兵参考，详见 [21-observability-and-telemetry-spec.md](../design_doc/21-observability-and-telemetry-spec.md)）。
 
 ---
 
@@ -236,7 +236,7 @@ sequenceDiagram
 
 ## 六、活体治理与自愈免疫架构（六大器官映射）
 
-面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 81 actions / WebUI）语义 1:1:1 对等”：
+面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` `105` actions / WebUI）语义 1:1:1 对等”：
 
 | 归属生理器官 | 活体治理能力 | 关键机制与数据契约 |
 |:---|:---|:---|
@@ -279,7 +279,7 @@ sequenceDiagram
         │  派单 / 上下文切换
         ▼
 瞬态 AI 大脑 (Claude Code / Cursor / Codex / Antigravity / Hermes)
-        │  MCP (core 10 / dev 18 / ops 20 / full 43) · CLI (34 组) · Web :8765
+        │  MCP (core 10 / dev 21 / ops 23 / full 47) · CLI (34 组) · Web :8765
         ▼
 ┌─────────────────── Agent Body 控制面 (单二进制 · 零新增依赖) ───────────────────┐
 │ 1. 外部接驳：mcp --gateway (SHA-256 钉扎 + 注入扫描 + [[gateway.secret_bindings]]) │
@@ -288,13 +288,13 @@ sequenceDiagram
 │              + loop_breaker + verify_gate (默认 warn) + budget_guard              │
 │ 4. 多体秩序：task_claim (单调 fencing_token, 12 Agent 0 脑裂) + 协作锁/WFG + PDP   │
 │ 5. 审计验收：work_receipt 防篡改回执 + failure_taxonomy 零 Token 故障分类         │
-│              + canonical 双域审计 + FEATURE_CATALOG (18 特征 6 态记分卡 + 慢漂移) │
+│              + canonical 双域审计 + FEATURE_CATALOG (27 特征 6 态记分卡 + 慢漂移) │
 └───────────────────────────────────────────────────────────────────────────────────┘
         │  按需冻结参考扩展 (contrib/)：
         ▼
 hook_auth_mtls_rbac · hook_gov_compliance · hook_audit_siem · fdw_cmdb_ticket · mem_pg_tx
 ```
 
-- **零额外 Token 可观测先行与反虚胖校准（Rule #16）**：Wave 3/4（RFC 25 / RFC 26，[25-digital-employee-wave3-anti-vaporware-spec.md](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)、[26-digital-employee-wave4-enterprise-workflow-spec.md](../design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）/ 0 新 CLI 组（`34`）** 约束下，将 18 个核心特征注册于 `FEATURE_CATALOG`（含 Wave 4 新增 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`），复用 `kernel_event_log`（`hook_telemetry` / `evolution_obs` / `task_claim`）、`audit_events` 与 `prescription_injections.jsonl`，输出 `Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented` 六态裁决、`failure_taxonomy_summary` 与最近 5 次 `v2_endgame` 快照慢漂移检测，并导出 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` 与 `agent_body_evolution_slow_drift_alerts`。
-- **企业合规与扩展接驳**：通过 `contrib/` 标准五件套按需装配（其中 `mem_pg_tx` 与 `graph_relate` 为主仓活跃扩展；`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket` 等 9 套按 ADR 保持冻结参考维护），避免核心微内核被行业业务逻辑污染。
-- **CI 防漂移护栏**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制校验 18 项特征定义与非测试 `src/` 遥测发射点覆盖完整性；任何行为干预类新能力须先登记 `FEATURE_CATALOG` 并补零 Token 埋点。
+- **零额外 Token 可观测先行与反虚胖校准（Rule #16）**：Wave 3/4/5/6/RFC 42（[25-digital-employee-wave3-anti-vaporware-spec.md](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)、[26-digital-employee-wave4-enterprise-workflow-spec.md](../design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新 CLI 组（`34`）** 约束下，将 **27** 个核心特征注册于 `FEATURE_CATALOG`（含 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`、`consciousness_negentropy`），复用 `kernel_event_log`（`hook_telemetry` / `evolution_obs` / `task_claim`）、`audit_events` 与 `prescription_injections.jsonl`，输出 `Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented` 六态裁决、`failure_taxonomy_summary` 与最近 5 次 `v2_endgame` 快照慢漂移检测，并导出 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` 与 `agent_body_evolution_slow_drift_alerts`。
+- **企业合规与扩展接驳**：通过 `contrib/` 标准五件套按需装配（其中 `mem_pg_tx`、`mem_seekdb`、`graph_relate`、`workforce_hr_adapter` 为 workspace 活跃实装插件；`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket` 等 9 个参考骨架扩展（`contrib/*`）为微内核 SPI 参考实现），避免核心微内核被行业业务逻辑污染。
+- **CI 防漂移护栏**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制校验 **27** 项特征定义与非测试 `src/` 遥测发射点覆盖完整性；任何行为干预类新能力须先登记 `FEATURE_CATALOG` 并补零 Token 埋点。

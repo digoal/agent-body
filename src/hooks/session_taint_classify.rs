@@ -260,17 +260,25 @@ pub fn classify_egress_or_mutation(cmd: &str) -> Option<&'static str> {
         let bin = bin_basename(toks[0]).to_ascii_lowercase();
         match bin.as_str() {
             "curl" => {
-                if !all_urls_loopback(&seg) && has_curl_egress_flags(&toks[1..]) {
-                    return Some("HTTP 数据外发/上传");
+                if !all_urls_loopback(&seg) {
+                    if has_curl_egress_flags(&toks[1..]) {
+                        return Some("HTTP 数据外发/上传");
+                    }
+                    if !extract_urls(&seg).is_empty() {
+                        return Some("HTTP 外部网络访问");
+                    }
                 }
             }
             "wget" => {
-                if !all_urls_loopback(&seg)
-                    && toks[1..].iter().any(|t| {
+                if !all_urls_loopback(&seg) {
+                    if toks[1..].iter().any(|t| {
                         t.starts_with("--post-data") || t.starts_with("--post-file")
-                    })
-                {
-                    return Some("HTTP 数据外发/上传");
+                    }) {
+                        return Some("HTTP 数据外发/上传");
+                    }
+                    if !extract_urls(&seg).is_empty() {
+                        return Some("HTTP 外部网络访问");
+                    }
                 }
             }
             "nc" | "ncat" | "netcat" | "socat" | "telnet" => {
