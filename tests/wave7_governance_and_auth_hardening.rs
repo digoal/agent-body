@@ -167,7 +167,14 @@ fn p0_1_saga_compensate_fail_closed_and_real_command_exec() {
     assert!(execute_registered_saga_compensation(&storage, &saga_guard.saga_id, "cli").is_err());
     assert_eq!(get_saga(&storage, &saga_guard.saga_id).expect("reloaded").state, SagaState::Aborted);
 
-    // 3. Real command with non-zero exit code fails closed
+    // 3. Real command with non-zero exit code fails closed (portable across Linux / macOS)
+    let false_cmd = if std::path::Path::new("/usr/bin/false").exists() {
+        "/usr/bin/false"
+    } else if std::path::Path::new("/bin/false").exists() {
+        "/bin/false"
+    } else {
+        "false"
+    };
     let saga_nz = begin_saga(&storage, "s-nz", "tx-nz", "test").expect("begin");
     record_savepoint(
         &storage,
@@ -175,14 +182,21 @@ fn p0_1_saga_compensate_fail_closed_and_real_command_exec() {
         "s-nz",
         "failing-cmd",
         "cmd",
-        vec!["/bin/false".to_string()],
+        vec![false_cmd.to_string()],
         "test",
     )
     .expect("savepoint");
     assert!(execute_registered_saga_compensation(&storage, &saga_nz.saga_id, "cli").is_err());
     assert_eq!(get_saga(&storage, &saga_nz.saga_id).expect("reloaded").state, SagaState::Aborted);
 
-    // 4. Real non-guarded command exiting 0 marks Compensated
+    // 4. Real non-guarded command exiting 0 marks Compensated (macOS has /usr/bin/true, not /bin/true)
+    let true_cmd = if std::path::Path::new("/usr/bin/true").exists() {
+        "/usr/bin/true"
+    } else if std::path::Path::new("/bin/true").exists() {
+        "/bin/true"
+    } else {
+        "true"
+    };
     let saga_ok = begin_saga(&storage, "s-ok", "tx-ok", "test").expect("begin");
     record_savepoint(
         &storage,
@@ -190,12 +204,12 @@ fn p0_1_saga_compensate_fail_closed_and_real_command_exec() {
         "s-ok",
         "ok-cmd",
         "cmd",
-        vec!["/bin/true".to_string()],
+        vec![true_cmd.to_string()],
         "test",
     )
     .expect("savepoint");
     let done = execute_registered_saga_compensation(&storage, &saga_ok.saga_id, "cli")
-        .expect("real /bin/true command succeeds");
+        .expect("real true command succeeds");
     assert_eq!(done.state, SagaState::Compensated);
     assert_eq!(done.steps[0].status, SagaStepStatus::Compensated);
 }

@@ -58,9 +58,16 @@ async fn http_get(port: u16, path: &str) -> (u16, String, serde_json::Value) {
 }
 
 fn spawn_and_reap_dead_pid() -> u32 {
-    let mut child = Command::new("/bin/true").spawn().expect("spawn /bin/true");
+    let true_cmd = if std::path::Path::new("/usr/bin/true").exists() {
+        "/usr/bin/true"
+    } else if std::path::Path::new("/bin/true").exists() {
+        "/bin/true"
+    } else {
+        "true"
+    };
+    let mut child = Command::new(true_cmd).spawn().expect("spawn true");
     let pid = child.id();
-    let status = child.wait().expect("wait /bin/true");
+    let status = child.wait().expect("wait true");
     assert!(status.success());
     pid
 }
