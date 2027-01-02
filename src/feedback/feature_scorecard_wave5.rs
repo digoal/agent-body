@@ -42,10 +42,10 @@ pub(super) fn eval_temporal_policy_guard(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: (denied + escalation_blocked).max(good),
         primary_value: ratio(good, denom),
-        counter_value: ratio(false_deny, denom.max(1)),
+        counter_value: ratio(false_deny, denom),
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
@@ -88,10 +88,10 @@ pub(super) fn eval_change_window_guard(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: (blocked + queued + bypass_denied).max(total),
         primary_value: ratio(compliant, denom),
-        counter_value: ratio(bypass_allowed, denom.max(1)),
+        counter_value: ratio(bypass_allowed, denom),
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
@@ -138,7 +138,7 @@ pub(super) fn eval_saga_lifecycle(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: (opened + savepoints).max(total),
         primary_value: if denom > 0 { ratio(good, denom) } else { None },
         counter_value: if denom > 0 { ratio(bad, denom) } else { None },
@@ -187,14 +187,18 @@ pub(super) fn eval_delegation_contract(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: (issued + stale_rejected + scope_denied).max(total),
-        primary_value: if guarded + expired > 0 {
-            ratio(guarded, guarded)
+        primary_value: if denom > 0 {
+            ratio(guarded, denom)
         } else {
             None
         },
-        counter_value: ratio(expired, denom.max(1)),
+        counter_value: if denom > 0 {
+            ratio(expired, denom)
+        } else {
+            None
+        },
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
@@ -222,6 +226,8 @@ pub(super) fn eval_fde_role_pack(inputs: &EvalInputs) -> RawScore {
     let mut recall_hit = 0usize;
     let mut recall_superseded_filtered = 0usize;
     let mut recall_miss = 0usize;
+    let mut doctor_ok = 0usize;
+    let mut doctor_bad = 0usize;
     let mut gaps_recorded = 0usize;
     for r in &evs {
         let act = payload_str(r, "action_kind").to_ascii_lowercase();
@@ -235,24 +241,26 @@ pub(super) fn eval_fde_role_pack(inputs: &EvalInputs) -> RawScore {
             ("role_recall", "hit") => recall_hit += 1,
             ("role_recall", "superseded_filtered") => recall_superseded_filtered += 1,
             ("role_recall", "miss") => recall_miss += 1,
+            ("role_doctor", "ok") => doctor_ok += 1,
+            ("role_doctor", "blocked" | "error" | "fail" | "failed") => doctor_bad += 1,
             ("role_gap", "recorded") => gaps_recorded += 1,
             _ => {}
         }
     }
-    let good = exam_pass + recall_hit + recall_superseded_filtered;
-    let bad = exam_fail + exam_redline_breach + recall_miss;
+    let good = exam_pass + recall_hit + recall_superseded_filtered + doctor_ok;
+    let bad = exam_fail + exam_redline_breach + recall_miss + doctor_bad;
     let denom = good + bad;
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
-        trigger_count: (exam_pass + exam_fail + exam_redline_breach + recall_hit + recall_superseded_filtered + recall_miss + gaps_recorded).max(total),
+        sample_size: denom,
+        trigger_count: (exam_pass + exam_fail + exam_redline_breach + recall_hit + recall_superseded_filtered + recall_miss + doctor_ok + doctor_bad + gaps_recorded).max(total),
         primary_value: if denom > 0 { ratio(good, denom) } else { None },
         counter_value: if denom > 0 { ratio(bad, denom) } else { None },
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
-            "ingest_ok={ingest_ok}, switch_ok={switch_ok}, exam_pass={exam_pass}, exam_fail={exam_fail}, redline_breach={exam_redline_breach}, recall_hit={recall_hit}, superseded_filtered={recall_superseded_filtered}, recall_miss={recall_miss}, gaps={gaps_recorded}"
+            "ingest_ok={ingest_ok}, switch_ok={switch_ok}, exam_pass={exam_pass}, exam_fail={exam_fail}, redline_breach={exam_redline_breach}, recall_hit={recall_hit}, superseded_filtered={recall_superseded_filtered}, recall_miss={recall_miss}, doctor_ok={doctor_ok}, doctor_bad={doctor_bad}, gaps={gaps_recorded}"
         ),
     }
 }
@@ -327,7 +335,7 @@ pub(super) fn eval_digital_employee_ops(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: total,
         primary_value: if denom > 0 { ratio(good, denom) } else { None },
         counter_value: if denom > 0 { ratio(bad, denom) } else { None },
@@ -448,8 +456,72 @@ mod tests {
         rfc40.hook_telemetry_events.push(mk_ev("emp_hr_pip", "closed_retired", "closed_retired"));
         let rfc40_score = eval_digital_employee_ops(&rfc40);
         // good=5 (summary/ok, verified, improved, flat, closed_passed), bad=5 (unverified_claims, regressed, created, closed_extended, closed_retired), pending_data neutral
-        assert_eq!(rfc40_score.sample_size, 11, "rationale={}", rfc40_score.rationale);
+        assert_eq!(rfc40_score.sample_size, 10, "rationale={}", rfc40_score.rationale);
         assert_eq!(rfc40_score.primary_value, Some(0.5), "rationale={}", rfc40_score.rationale);
         assert_eq!(rfc40_score.counter_value, Some(0.5), "rationale={}", rfc40_score.rationale);
+    }
+
+    #[test]
+    fn wave19_delegation_contract_uses_total_denom_not_guarded() {
+        let mut high_exp = empty_inputs();
+        high_exp.hook_telemetry_events.push(mk_ev("delegation_contract", "delegate_close", "completed"));
+        for _ in 0..9 {
+            high_exp.hook_telemetry_events.push(mk_ev("delegation_contract", "delegate_close", "expired"));
+        }
+        let s1 = eval_delegation_contract(&high_exp);
+        assert!((s1.primary_value.unwrap_or(-1.0) - 0.1).abs() < 1e-6, "got {:?}", s1.primary_value);
+        assert!((s1.counter_value.unwrap_or(-1.0) - 0.9).abs() < 1e-6, "got {:?}", s1.counter_value);
+
+        let mut all_exp = empty_inputs();
+        for _ in 0..5 {
+            all_exp.hook_telemetry_events.push(mk_ev("delegation_contract", "delegate_close", "expired"));
+        }
+        let s2 = eval_delegation_contract(&all_exp);
+        assert_eq!(s2.primary_value, Some(0.0));
+        assert_eq!(s2.counter_value, Some(1.0));
+
+        let mut all_ok = empty_inputs();
+        for _ in 0..4 {
+            all_ok.hook_telemetry_events.push(mk_ev("delegation_contract", "fencing_check", "ok"));
+        }
+        let s3 = eval_delegation_contract(&all_ok);
+        assert_eq!(s3.primary_value, Some(1.0));
+        assert_eq!(s3.counter_value, Some(0.0));
+    }
+
+    #[test]
+    fn wave20_fde_role_pack_counts_role_doctor_and_aligns_sample_size() {
+        let mut inputs = empty_inputs();
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_ingest", "ok"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_switch", "ok"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_exam", "pass"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_doctor", "ok"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_doctor", "error"));
+        inputs.hook_telemetry_events.push(mk_ev("fde_role_pack", "role_doctor", "blocked"));
+        let s = eval_fde_role_pack(&inputs);
+        assert_eq!(s.telemetry_events, 6);
+        assert_eq!(s.sample_size, 4, "rationale={}", s.rationale);
+        assert!((s.primary_value.unwrap_or(-1.0) - 0.5).abs() < 1e-6);
+        assert!((s.counter_value.unwrap_or(-1.0) - 0.5).abs() < 1e-6);
+        assert!(s.rationale.contains("doctor_ok=1") && s.rationale.contains("doctor_bad=2"));
+    }
+
+    #[test]
+    fn wave20_saga_and_delegation_setup_only_never_harmful() {
+        use crate::feedback::feature_scorecard::FeatureVerdict;
+        use crate::feedback::feature_scorecard_rules::evaluate_feature_scorecards;
+
+        let mut inputs = empty_inputs();
+        for _ in 0..15 {
+            inputs.hook_telemetry_events.push(mk_ev("saga_lifecycle", "saga_begin", "opened"));
+            inputs.hook_telemetry_events.push(mk_ev("delegation_contract", "delegate_issue", "issued"));
+        }
+        let cards = evaluate_feature_scorecards(&inputs);
+        for id in ["saga_lifecycle", "delegation_contract"] {
+            let c = cards.iter().find(|c| c.id == id).expect(id);
+            assert_eq!(c.sample_size, 0, "{id}");
+            assert_eq!(c.primary_value, None, "{id}");
+            assert_eq!(c.verdict, FeatureVerdict::InsufficientData, "{id}");
+        }
     }
 }

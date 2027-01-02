@@ -27,6 +27,7 @@ pub static JS_WORKFORCE_REVIEWS: &str = include_str!("js/14_workforce_reviews.js
 pub static JS_FDE_WORKBENCH: &str = include_str!("js/15_fde_workbench.js");
 pub static JS_WORKFORCE_PERSONAS: &str = include_str!("js/16_workforce_personas.js");
 pub static JS_ISSUE_FLYWHEEL: &str = include_str!("js/17_issue_flywheel.js");
+pub static JS_CONSCIOUSNESS: &str = include_str!("js/18_consciousness.js");
 
 pub fn app_js() -> &'static str {
     static JS_BUNDLE: OnceLock<String> = OnceLock::new();
@@ -49,6 +50,7 @@ pub fn app_js() -> &'static str {
             JS_FDE_WORKBENCH,
             JS_WORKFORCE_PERSONAS,
             JS_ISSUE_FLYWHEEL,
+            JS_CONSCIOUSNESS,
         ]
         .join("\n")
     })

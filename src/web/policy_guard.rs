@@ -169,6 +169,15 @@ pub(crate) fn enforce_http_policy_with_policy(
         (Method::Post, "/api/v1/body/heal") => {
             actions.push(("homeostasis_heal", pick_str(&["target", "path"])));
         }
+        (Method::Post, "/api/v1/body/awaken/pulse") => {
+            actions.push(("awaken_pulse", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/awaken/run") => {
+            actions.push(("awaken_run", pick_str(&["driver_id", "impulse_id", "target"])));
+        }
+        (Method::Post, "/api/v1/body/awaken/settle") => {
+            actions.push(("awaken_settle", pick_str(&["impulse_id", "driver_id", "target"])));
+        }
         (Method::Post, "/api/v1/body/handoff") => {
             actions.push(("handoff_save", pick_str(&["target", "path", "from_brain"])));
         }

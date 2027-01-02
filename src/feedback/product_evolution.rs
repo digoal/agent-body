@@ -543,13 +543,29 @@ impl ProductEvolutionEngine {
 }
 
 fn normalize_window(w: &str) -> String {
-    match w.trim().to_ascii_lowercase().as_str() {
-        "24h" | "1d" => "24h",
-        "30d" => "30d",
-        "all" => "all",
-        _ => "7d",
+    let trimmed = w.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "24h" | "1d" => return "24h".to_string(),
+        "7d" => return "7d".to_string(),
+        "14d" => return "14d".to_string(),
+        "30d" => return "30d".to_string(),
+        "all" => return "all".to_string(),
+        _ => {}
     }
-    .to_string()
+    if trimmed.len() >= 2 {
+        let (num_str, unit) = trimmed.split_at(trimmed.len() - 1);
+        if let Ok(n) = num_str.parse::<u32>() {
+            let valid = match unit {
+                "h" => (1..=8760).contains(&n),
+                "d" => (1..=365).contains(&n),
+                _ => false,
+            };
+            if valid {
+                return format!("{n}{unit}");
+            }
+        }
+    }
+    "7d".to_string()
 }
 
 pub(super) fn round2(v: f64) -> f64 {
@@ -1337,6 +1353,31 @@ mod tests {
         let got = query_stream_window(storage.provider().as_ref(), HOOK_TELEMETRY_STREAM, None);
         assert_eq!(got.len(), 2_005);
         assert_eq!(got.last().and_then(|e| e.payload.get("seq").and_then(Value::as_u64)), Some(2_004));
+        Ok(())
+    }
+
+    #[test]
+    fn test_normalize_window_preserves_14d_and_custom_windows() -> Result<()> {
+        assert_eq!(normalize_window("14d"), "14d");
+        assert_eq!(normalize_window("14D"), "14d");
+        assert_eq!(normalize_window("7d"), "7d");
+        assert_eq!(normalize_window("30d"), "30d");
+        assert_eq!(normalize_window("24h"), "24h");
+        assert_eq!(normalize_window("1d"), "24h");
+        assert_eq!(normalize_window("all"), "all");
+        assert_eq!(normalize_window("48h"), "48h");
+        assert_eq!(normalize_window("90d"), "90d");
+
+        assert_eq!(normalize_window(""), "7d");
+        assert_eq!(normalize_window("0d"), "7d");
+        assert_eq!(normalize_window("invalid"), "7d");
+        assert_eq!(normalize_window("9999d"), "7d");
+
+        let storage = Storage::open_in_memory()?;
+        let report = ProductEvolutionEngine::evaluate_provider(storage.provider().as_ref(), "14d", 1);
+        assert_eq!(report.window, "14d");
+        let md = crate::feedback::product_evolution_ops::render_evolution_markdown(&report);
+        assert!(md.contains("(14d)"), "markdown header should contain (14d), got:\n{}", md.lines().next().unwrap_or(""));
         Ok(())
     }
 }

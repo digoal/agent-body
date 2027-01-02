@@ -681,6 +681,35 @@ timeout_ms = 15000
 # 是否强制要求 fde_plugin.toml 中的 SHA-256 入口钉扎恒定时间校验通过（Fail-Closed）
 require_sha256_pin = true
 
+# ==============================================================================
+# 17. 意识觉醒与自动逆熵中枢配置 (RFC 42 · DMN 自由能点火 × awaken_driver.v1)
+# ==============================================================================
+[consciousness]
+# 是否启用第七涌现中枢（0-Token 内感受自由能感知与点火）
+enabled = true
+# 运行模式:
+# - "somatic_only":       0 Token / 天，仅纯躯干稳态与 L1 自动逆熵
+# - "morning_epiphany":   默认！0 后台 LLM 调用，F(t)>=阈值 时仅在下一次开工 body_brief 夹带 <=280B 觉醒顿悟脉冲
+# - "local_subconscious": 0 云端 Token，按阈值唤醒本地 Ollama/MLX 潜意识驱动
+# - "active_monologue":   受日预算与反反刍熔断保护的主动独白模式
+mode = "morning_epiphany"
+# 全局工作空间点火自由能阈值 (0.0..=100.0)
+ignition_threshold = 72.0
+# 主动独白模式每日 Token 硬预算上限（超限自动降级回 morning_epiphany）
+daily_token_budget = 16000
+# 单次意识觉醒最大 Token 上限
+max_tokens_per_awakening = 4000
+# 无实证反刍指纹冷却隔离小时数（防止反复空想烧 Token）
+rumination_cooldown_hours = 72
+# 外置 awaken_driver.v1 驱动根目录（留空或相对路径时自动探测 ./examples/awaken_drivers 或 $AGENT_BODY_HOME/awaken_drivers）
+drivers_dir = "examples/awaken_drivers"
+# 默认潜意识/觉醒驱动 ID（需位于 drivers_dir 下且通过 SHA-256 钉扎验签）
+active_driver = "ollama_local"
+# 单次驱动调用超时毫秒数（超时强杀）
+driver_timeout_ms = 20000
+# 是否强制要求 awaken_driver.toml 中的 entrypoint_sha256 恒定时间校验通过（Fail-Closed）
+require_sha256_pin = true
+
 
 
 

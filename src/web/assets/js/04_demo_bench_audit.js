@@ -208,6 +208,31 @@ function renderDemoSceneWidget(res) {
     `;
   }
 
+  if (res.scenario_id === "scene-8") {
+    const rum = ws.rumination_attempt || {};
+    const cry = ws.negentropy_crystal || {};
+    const epiLine = ws.epiphany_brief_line || "";
+    const epiBytes = Number(ws.epiphany_bytes ?? epiLine.length);
+    return `
+      <div class="widget-panel">
+        <div class="widget-title"><span>🌅 自由能点火与晨间顿悟 (0-Token)</span><span class="badge badge-ok">F=${Number(ws.free_energy_before || 0).toFixed(1)} · ${epiBytes}/280 B</span></div>
+        <div class="mono muted-text" style="font-size:12px;margin-bottom:6px;word-break:break-word;">${esc(epiLine || "(静息态无待注入顿悟)")}</div>
+        <div class="tag-cloud">
+          <span class="badge badge-err">🚫 反刍拦截: ${esc(rum.status || "quarantined_rumination")}</span>
+          <span class="badge badge-ok">💎 逆熵结晶: ${esc(cry.status || "settled_negentropy")}</span>
+        </div>
+      </div>
+      <div class="widget-panel">
+        <div class="widget-title"><span>🧠 传出副本门禁实证核验</span><span class="badge badge-ok">ΔF = ${Number(cry.delta_f || 0).toFixed(1)}</span></div>
+        <div class="summary-kpi-row" style="margin-bottom:0;">
+          <div class="summary-kpi"><span class="sk-label">引用实证锚点</span><span class="sk-val c-cyan">${(cry.verified_refs || []).length}</span></div>
+          <div class="summary-kpi"><span class="sk-label">收敛冲突副本</span><span class="sk-val c-green">${cry.conflicts_closed ?? 0}</span></div>
+          <div class="summary-kpi"><span class="sk-label">后台 Token 账单</span><span class="sk-val c-green">0 tok</span></div>
+        </div>
+      </div>
+    `;
+  }
+
   if (res.scenario_id === "scene-7") {
     const vit = ws.vitals || {};
     const orgs = ws.organs || [];

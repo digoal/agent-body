@@ -243,7 +243,7 @@ impl SessionManager {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         if is_hook_auto && effective_goal.is_some() && merged_active_files.is_empty() {
-            self.collect_hook_fallback_files(workspace_root, &mut merged_active_files);
+            self.collect_hook_fallback_files(session_id, workspace_root, &mut merged_active_files);
         }
 
         let saved_checkpoint_id = if let Some(raw_goal) = effective_goal.take() {
@@ -517,7 +517,12 @@ impl SessionManager {
     }
 
     /// 当 `Stop`/`SessionEnd` 自动接力缺少显式文件列表时，从最近 `hook_post_exec` 审计记录及工作区 `git status` 补充活跃变更文件。
-    fn collect_hook_fallback_files(&self, workspace_root: Option<&str>, out: &mut Vec<String>) {
+    fn collect_hook_fallback_files(
+        &self,
+        session_id: &str,
+        workspace_root: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
         let push_unique = |candidate: &str, buf: &mut Vec<String>| {
             let trimmed = candidate.trim();
             if !trimmed.is_empty()
@@ -534,12 +539,21 @@ impl SessionManager {
         let norm_ws = workspace_root
             .and_then(crate::body::ContinuityManager::normalize_workspace_root);
 
-        if let Ok(events) = self.storage.query_audit_events(&crate::storage::AuditQueryFilter {
-            category: Some("hook_post_exec".to_string()),
-            window: Some("1h".to_string()),
-            limit: 20,
-            ..Default::default()
-        }) {
+        let sid = session_id.trim();
+        let events = if sid.is_empty() {
+            Vec::new()
+        } else {
+            self.storage
+                .query_audit_events(&crate::storage::AuditQueryFilter {
+                    category: Some("hook_post_exec".to_string()),
+                    session_id: Some(sid.to_string()),
+                    window: Some("1h".to_string()),
+                    limit: 20,
+                    ..Default::default()
+                })
+                .unwrap_or_default()
+        };
+        if !events.is_empty() {
             for ev in events {
                 if ev.target_type != "file" {
                     continue;
@@ -910,6 +924,7 @@ mod tests {
         crate::audit::AuditLogger::record_best_effort(
             &storage,
             crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", "Write")
+                .with_session("sess-with-edit")
                 .with_target("file", edited_file.to_string_lossy().as_ref()),
         );
 
@@ -1014,7 +1029,7 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
         let sm = SessionManager::new(storage);
         let mut out = Vec::new();
-        sm.collect_hook_fallback_files(Some(&ws.to_string_lossy()), &mut out);
+        sm.collect_hook_fallback_files("sess-noise-filter", Some(&ws.to_string_lossy()), &mut out);
         assert!(out.contains(&"main.rs".to_string()), "out={out:?}");
         assert!(!out.iter().any(|p| p.contains("node_modules") || p.contains("target")), "out={out:?}");
     }
@@ -1154,5 +1169,62 @@ mod tests {
             assert_eq!(count, 1);
             assert_eq!(bytes, 10);
         }
+    }
+
+    #[test]
+    fn test_readonly_session_stop_does_not_inherit_other_session_hook_post_exec_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path();
+        let ws_str = ws.to_string_lossy().to_string();
+        std::process::Command::new("git").args(["-C", &ws_str, "init"]).output().expect("git init");
+        let file_a = ws.join("a.rs");
+        let file_legacy = ws.join("legacy.rs");
+        std::fs::write(&file_a, "pub fn a() {}\n").unwrap();
+        std::fs::write(&file_legacy, "pub fn legacy() {}\n").unwrap();
+        std::process::Command::new("git").args(["-C", &ws_str, "add", "a.rs", "legacy.rs"]).output().unwrap();
+        std::process::Command::new("git")
+            .args(["-C", &ws_str, "-c", "user.name=t", "-c", "user.email=t@t.com", "commit", "-m", "init"])
+            .output()
+            .unwrap();
+
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        crate::audit::AuditLogger::record_best_effort(
+            &storage,
+            crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", "write_file")
+                .with_session("sess-agy-edit")
+                .with_target("file", file_a.to_string_lossy().as_ref()),
+        );
+        crate::audit::AuditLogger::record_best_effort(
+            &storage,
+            crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", "write_file")
+                .with_target("file", file_legacy.to_string_lossy().as_ref()),
+        );
+
+        let sm = SessionManager::new(storage.clone());
+        let ro_res = sm
+            .close_session_with_handoff_details_in_workspace(
+                "sess-claude-ro",
+                false,
+                false,
+                Some("只读核验任务"),
+                Some("hook:claude:stop"),
+                Some("核验完成"),
+                &[],
+                Some(&ws_str),
+            )
+            .expect("close readonly session");
+        assert!(ro_res.saved_checkpoint_id.is_some());
+        let cps = storage.list_body_checkpoints(Some("active"), 10).expect("list checkpoints");
+        let ro_cp = cps.into_iter().find(|c| c.session_id == "sess-claude-ro").expect("ro cp");
+        assert!(
+            ro_cp.active_files.is_empty(),
+            "readonly session must not inherit other session files: {:?}",
+            ro_cp.active_files
+        );
+
+        let mut out_a = Vec::new();
+        sm.collect_hook_fallback_files("sess-agy-edit", Some(&ws_str), &mut out_a);
+        assert!(out_a.iter().any(|p| p.ends_with("a.rs")), "expected a.rs in {out_a:?}");
+        assert!(!out_a.iter().any(|p| p.ends_with("legacy.rs")), "legacy.rs must not leak into {out_a:?}");
     }
 }

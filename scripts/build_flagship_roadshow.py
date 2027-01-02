@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from deck_visuals_consciousness import vis_brain_dmn_vs_agent_body
 from deck_engine import (
     C_CLAY,
     C_GOLD,
@@ -493,18 +494,18 @@ def build_roadshow_deck() -> None:
         # 13 产品形态 · {TOOL_CNT}/{TOOL_CNT} 黑白屏双屏同源与 7 幕剧场
         {
             "eyebrow": f"14 · PRODUCT EXPERIENCE · {TOOL_CNT}/{TOOL_CNT} PARITY",
-            "title": f"产品形态：{TOOL_CNT}/{TOOL_CNT} 黑白屏双向镜像 × 7 幕真引擎路演剧场",
+            "title": f"产品形态：{TOOL_CNT}/{TOOL_CNT} 黑白屏双向镜像 × 8 幕真引擎路演剧场",
             "lead": "黑屏给大脑极速调用 · <b>白屏 Web 指挥舱实时治理与一键路演</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
                 f"Step 1/3：左侧黑屏接口——{TOOL_CNT} MCP 工具、34 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
                 f"Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 {TOOL_CNT}/{TOOL_CNT} 1:1:1 零漂移同源",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 12 大顶层视图（16 工作台）与 7 幕剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 12 大顶层视图（16 工作台）与 8 幕剧场",
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
                 f"看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 {TOOL_CNT}/{TOOL_CNT} 完全同源（其中 `body_state` 扩展至 {ACTION_CNT} 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger`、终局罗盘 v2 `evolution_obs` / `evolution_snapshot`，以及写前微快照撤回 `undo_list`/`undo_rollback`、复合编辑前哨 `preflight_edit` 与 CaMeL 会话污点状态 `taint_status`）。\n"
-                "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
+                "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 8 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
         # 14 微内核与四大发行版 · 星型插件与积木塔
@@ -807,6 +808,18 @@ def build_roadshow_deck() -> None:
                 f"最后怎么让这套数字员工越用越聪明、又不越堆越臃肿？RFC 36 把零 Token 遥测接成 Issue 飞轮，再配上 {FEAT_CNT} 项特征的 `EvolutionAction` 防纸上谈兵罗盘——真实班次回执直接回流去修考卷、调护栏、改租约。而且全套闭环仍然守在 {TABLE_CNT} 张表、{SPI_CNT}+13 SPI、{TOOL_CNT} 个 MCP 工具、{SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例的克制边界里。"
             ),
         },
+        # 17.15 意识觉醒与自动逆熵（RFC 42 · 第七涌现中枢）
+        {
+            "eyebrow": f"17.15 · v{APP_VER} · RFC 42 · CONSCIOUSNESS & NEGENTROPY",
+            "title": "第七涌现中枢：意识觉醒与自动逆熵（默认 0 后台 Token）",
+            "lead": "借用人脑 DMN、自由能原理与传出副本同构 · <b>0 新 SQLite 表 · SHA-256 钉扎外置驱动 · 第 8 幕剧场</b>",
+            "svg": vis_brain_dmn_vs_agent_body(),
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "如果给 Agent 本体的六大生理器官再加一个「第七涌现中枢」，它绝不是每小时跑一次的 Cron 反思脚本，而是 RFC 42 的「意识觉醒，自动逆熵」：\n"
+                "平时静息态 0-Token 采样，算清失调张力、复盘摩擦与跨域涌现叠加的自由能 F(t)；默认 `morning_epiphany` 档位后台 0 次 LLM 调用，只有越过阈值 72 才在下次会话的 `body_brief` 顺路夹带 `<=280 B` 晨间顿悟；真需要慢思考时，再通过 SHA-256 硬钉扎的 `awaken_driver.v1` 外置驱动呼叫本地 Ollama、Hermes CLI 或无头 Claude，最后用传出副本门禁把无证据反刍隔离并冷却 72 小时。详情见第 07 讲专题与 Demo 第 8 幕。"
+            ),
+        },
         # 17 终局与 5 分钟三步上手
         {
             "eyebrow": "18 · VISION & 5-MIN QUICK START",
@@ -820,7 +833,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 12 视图/16 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (39 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (40 页)」或「7 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

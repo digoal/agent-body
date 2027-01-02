@@ -21,6 +21,8 @@ use crate::memory::lifecycle::MemoryLifecycleManager;
 use crate::placement::{PlacementEngine, PlacementRequest};
 use crate::storage::{Storage, StorageProvider};
 
+pub mod act8_consciousness;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DemoScenarioMeta {
     pub id: String,
@@ -95,7 +97,7 @@ pub struct RoiReport {
 pub struct DemoEngine;
 
 impl DemoEngine {
-    /// 列出 7 大黄金路演剧目元数据
+    /// 列出 8 大黄金路演剧目元数据
     pub fn list_scenarios() -> Vec<DemoScenarioMeta> {
         vec![
             DemoScenarioMeta {
@@ -182,6 +184,7 @@ impl DemoEngine {
                 mcp_tools: vec!["body_state".into(), "body_brief".into()],
                 cli_command: "agent-body body manifest && agent-body body vitals".to_string(),
             },
+            act8_consciousness::scenario_meta(),
         ]
     }
 
@@ -826,6 +829,8 @@ impl DemoEngine {
                 })
             }
 
+            "scene-8" => act8_consciousness::run_scene_8(),
+
             other => bail!("Unknown demo scenario: {}", other),
         }
     }
@@ -843,7 +848,7 @@ mod tests {
         provider.init().expect("schema init");
 
         let list = DemoEngine::list_scenarios();
-        assert_eq!(list.len(), 7);
+        assert_eq!(list.len(), 8);
 
         for meta in &list {
             assert!(!meta.analogy.is_empty(), "analogy should not be empty for {}", meta.id);

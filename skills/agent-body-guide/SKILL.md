@@ -171,6 +171,8 @@ agent-body links codegraph <repo-root> StorageProvider                     # 6. 
 agent-body memory search "数据库连接池应急"                                   # 7. 混合检索长期记忆
 agent-body memory add --type decision --content "PG 连接池溢出优先调 pgbouncer" --summary "PG 连接池决策"
 agent-body close session-20261115-01 --clean-temp                          # 8. 会话完工结算与清理
+agent-body body awaken status                                              # 9. 第七涌现中枢 DMN 自由能与驱动状态
+agent-body body awaken pulse                                               # 10. 0-Token 自由能脉动与晨间顿悟检测（默认 dry-run）
 ```
 
 > 全部 **34 个顶层 CLI 子命令**分组、多模态 `kv_filter`、Benchmark v4.1 / Shadow A/B 以及活体治理九大特色速查，见 [references/full-reference.md](references/full-reference.md#四34-个顶层-cli-子命令全览)。

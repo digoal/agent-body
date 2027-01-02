@@ -363,12 +363,21 @@ impl OptimisticFailureDiagnoser {
             });
         }
 
+        let cmd_lower = cmd_str.to_ascii_lowercase();
+        let is_test_or_gate_cmd = cmd_lower.contains("cargo test")
+            || cmd_lower.contains("pytest")
+            || cmd_lower.contains("unittest")
+            || cmd_lower.contains("make quality-gate")
+            || cmd_lower.contains("make test")
+            || cmd_lower.contains("make check");
+
         // 模式 1：服务连接拒绝 (ECONNREFUSED / Connection refused / could not connect to server)
-        if err_lower.contains("connection refused")
-            || err_lower.contains("econnrefused")
-            || err_lower.contains("could not connect to server")
-            || err_lower.contains("failed to connect")
-            || err_lower.contains("is the server running")
+        if !is_test_or_gate_cmd
+            && (err_lower.contains("connection refused")
+                || err_lower.contains("econnrefused")
+                || err_lower.contains("could not connect to server")
+                || err_lower.contains("failed to connect")
+                || err_lower.contains("is the server running"))
         {
             let port = extract_port_hint(args, &combined_err, cmd_str).unwrap_or_else(|| {
                 if cmd_str.contains("psql") || err_lower.contains("postgres") {
@@ -424,7 +433,7 @@ impl OptimisticFailureDiagnoser {
                         (port == 5432 && nl.contains("postgres"))
                             || (port == 11434 && nl.contains("ollama"))
                             || (port == 6379 && nl.contains("redis"))
-                            || (port == 8765 && nl.contains("agent-body"))
+                            || ((port == 8756 || port == 8765) && nl.contains("agent-body"))
                     })
                     .take(2)
                     .map(|u| u.service_name)
@@ -950,5 +959,17 @@ mod tests {
             "thread 'tests::calc' panicked at 'assertion `left == right` failed\n  left: 2\n right: 3'",
         );
         assert!(test_assert_err.is_none(), "test assertion must return None: {:?}", test_assert_err);
+    }
+
+    #[test]
+    fn wave20_connection_refused_skips_test_runner_logs() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let rx = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"CommandLine": "make quality-gate"}),
+            "test mock_net ... Connection refused on port 5432",
+        );
+        assert!(rx.is_none(), "test runner log must not trigger CONNECTION_REFUSED: {:?}", rx);
     }
 }

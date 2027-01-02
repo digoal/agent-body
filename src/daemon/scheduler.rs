@@ -56,6 +56,10 @@ pub struct SchedulerCycleReport {
     pub canonical_projection_drifts: usize,
     #[serde(default)]
     pub emp_reports_swept: usize,
+    #[serde(default)]
+    pub consciousness_free_energy: f64,
+    #[serde(default)]
+    pub consciousness_impulse_staged: bool,
 }
 
 fn parse_auto_emp_report_cadences(
@@ -649,6 +653,27 @@ impl BackgroundScheduler {
             }
         }
 
+        // 10.6 RFC 42 0-Token 躯体 DMN 静息自由能脉动（跳过 `:memory:` 测试库，绝不发起后台 LLM 调用）
+        let mut consciousness_free_energy = 0.0f64;
+        let mut consciousness_impulse_staged = false;
+        if cfg.consciousness.enabled
+            && crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some()
+        {
+            match crate::body::consciousness::pulse_consciousness(
+                &self.storage,
+                &cfg.consciousness,
+                false,
+            ) {
+                Ok(out) => {
+                    consciousness_free_energy = out.after.free_energy_score;
+                    consciousness_impulse_staged = out.impulse.is_some();
+                }
+                Err(e) => {
+                    eprintln!("[Scheduler][Consciousness][WARN] DMN 静息脉动失败: {}", e);
+                }
+            }
+        }
+
         let total_elapsed_us = t0.elapsed().as_micros() as i64;
         let core_elapsed_ms =
             (total_elapsed_us.saturating_sub(enrichment_elapsed_us).max(0) / 1000) as u64;
@@ -680,6 +705,8 @@ impl BackgroundScheduler {
             canonical_projection_checked,
             canonical_projection_drifts,
             emp_reports_swept,
+            consciousness_free_energy,
+            consciousness_impulse_staged,
         };
 
         crate::audit::AuditLogger::record_best_effort(

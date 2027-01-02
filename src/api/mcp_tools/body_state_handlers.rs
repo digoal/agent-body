@@ -881,7 +881,13 @@ impl McpToolRegistry {
                 }))
             }
             other => {
-                if let Some(res) = super::workforce_handlers::dispatch_workforce_action(
+                if let Some(res) = super::awaken_handlers::dispatch_awaken_action(
+                    &self.storage,
+                    other,
+                    args,
+                ) {
+                    res
+                } else if let Some(res) = super::workforce_handlers::dispatch_workforce_action(
                     &self.storage,
                     other,
                     args,

@@ -59,6 +59,9 @@ pub struct Config {
     pub fde_plugins: FdePluginConfig,
 
     #[serde(default)]
+    pub consciousness: ConsciousnessConfig,
+
+    #[serde(default)]
     pub hooks: Vec<crate::hooks::HookRule>,
 
     #[serde(default)]
@@ -132,6 +135,63 @@ impl Default for FdePluginConfig {
     }
 }
 
+pub(super) fn default_consciousness_enabled() -> bool {
+    true
+}
+
+pub(super) fn default_consciousness_mode() -> String {
+    "morning_epiphany".to_string()
+}
+
+pub(super) fn default_consciousness_ignition_threshold() -> f64 {
+    72.0
+}
+
+pub(super) fn default_consciousness_daily_token_budget() -> u64 {
+    16_000
+}
+
+pub(super) fn default_consciousness_max_tokens_per_awakening() -> u64 {
+    4_000
+}
+
+pub(super) fn default_consciousness_rumination_cooldown_hours() -> u64 {
+    72
+}
+
+pub(super) fn default_consciousness_drivers_dir() -> String {
+    "examples/awaken_drivers".to_string()
+}
+
+pub(super) fn default_consciousness_active_driver() -> String {
+    "ollama_local".to_string()
+}
+
+pub(super) fn default_consciousness_driver_timeout_ms() -> u64 {
+    20_000
+}
+
+pub(super) fn default_consciousness_require_sha256_pin() -> bool {
+    true
+}
+
+impl Default for ConsciousnessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_consciousness_enabled(),
+            mode: default_consciousness_mode(),
+            ignition_threshold: default_consciousness_ignition_threshold(),
+            daily_token_budget: default_consciousness_daily_token_budget(),
+            max_tokens_per_awakening: default_consciousness_max_tokens_per_awakening(),
+            rumination_cooldown_hours: default_consciousness_rumination_cooldown_hours(),
+            drivers_dir: default_consciousness_drivers_dir(),
+            active_driver: default_consciousness_active_driver(),
+            driver_timeout_ms: default_consciousness_driver_timeout_ms(),
+            require_sha256_pin: default_consciousness_require_sha256_pin(),
+        }
+    }
+}
+
 pub(super) fn default_ignore_patterns() -> Vec<String> {
     vec![
         ".git".to_string(),
@@ -180,6 +240,7 @@ impl Default for Config {
             policy: crate::body::PolicyConfig::default(),
             gateway: GatewayConfig::default(),
             fde_plugins: FdePluginConfig::default(),
+            consciousness: ConsciousnessConfig::default(),
             hooks: vec![],
             pipelines: vec![],
         }

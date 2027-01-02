@@ -584,7 +584,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.21 `demo` — 路演场景演示与黑白屏同步自检引擎 (Phase 22)
-- `agent-body demo <list|run <scenario_id>|roi|parity|reset>`: 列出或用真实宿主机引擎执行 7 大黄金路演剧目（`scene-1`~`scene-7`）、核算实时商业价值 ROI、检查 47 工具黑白屏同步矩阵，或一键清理 `demo:*` 沙盒锁（对应 `body_demo_scenario`）。
+- `agent-body demo <list|run <scenario_id>|roi|parity|reset>`: 列出或用真实宿主机引擎执行 8 大黄金路演剧目（`scene-1`~`scene-8`，第 8 幕为 RFC 42 意识觉醒与自动逆熵）、核算实时商业价值 ROI、检查 47 工具黑白屏同步矩阵，或一键清理 `demo:*` 沙盒锁（对应 `body_demo_scenario`）。
 
 ---
 
@@ -710,6 +710,12 @@ agent-body [OPTIONS] <COMMAND>
   - `envelope [--action <ACT>] [--target <PATH>] [--dry-run] [--json]`: 展示 `L0~L3` 策略矩阵或判定特定动作的自治边界。
   - `handoff --goal <TEXT> [--from-brain <NAME>] [--files <CSV>] [--facts <CSV>] [--blockers <CSV>] [--next-step <TEXT>] [--base-model-id <ID>] [--fast-weight-snapshot-id <UUID>]`: 脱敏防投毒后保存 `<=300 tok` 接力胶囊（可选绑定基座模型与活跃快权重快照）。
   - `resume [--by-brain <NAME>] [--session-id <ID>] [--checkpoint-id <ID>] [--base-model-id <ID>] [--json]`: 恢复最新未消费接力胶囊并标注接替大脑；若提供 `--base-model-id` 且与胶囊绑定的快权重同基座即热挂载（`Attached`），异构或不可达自动优雅回退纯文本胶囊（`Fallback`）。
+  - `awaken status [--limit N] [--json]`: **（RFC 42 第七涌现中枢）** 查看 DMN 自由能 F(t)、分项张力、运行模式、24h Token 热力学账本与外置驱动状态（默认 `morning_epiphany`，0 后台 LLM）。
+  - `awaken pulse [--dry-run true|false] [--json]`: 触发一次 0-Token 躯体 DMN 脉冲；仅当 `F(t) ≥ θ`（默认 72）才点火并暂存 ≤280 B 冲动，等待搭载下一次 `body_brief`。
+  - `awaken run [--driver ID] [--impulse-id ID] [--max-tokens N] [--dry-run] [--json]`: 调用经 SHA-256 钉扎的外置 `awaken_driver.v1` 驱动执行一轮觉醒，并自动回流伴随放电验真；无待处理冲动报 `NO_ACTIVE_IMPULSE`，入口哈希不符报 `SHA256_MISMATCH`。
+  - `awaken settle --impulse-id ID --summary TEXT [--evidence-ref REF]... [--resolve-conflict ID]... [--note TEXT] [--tokens-spent N] [--driver-id ID] [--dry-run] [--json]`: 外部大脑提交独白/提案结案；无真实锚点判 `quarantined_rumination`（72h 冷却、不写长期记忆），通过判据才 `settled_negentropy`。
+  - `awaken stream [--limit N] [--json]`: 浏览 `body_consciousness` 事件流（脉动 / 点火 / 晨间顿悟 / 结晶 / 反刍隔离）。
+  - `awaken drivers [--json]`: 列出并校验 `examples/awaken_drivers/` 外置驱动清单与 SHA-256 钉扎状态。
   - `heal [--json]`: 严格在 `L1_AUTONOMIC` 包络内执行过期锁清理、租约校准与新鲜度对账。
   - `peers [--json]`: 拉取多机 Mesh 节点 `/api/v1/mesh/body_manifest` 本体名片。
   - `perf-snapshot [--label <NAME>] [--set-baseline] [--json]`: 抓取本体内生 6 类 18 种等待事件与 `/proc/self` 内核性能快照（可选设为 `Golden Baseline` 黄金性能基准）。
@@ -761,6 +767,9 @@ agent-body [OPTIONS] <COMMAND>
   ```bash
   agent-body body manifest
   agent-body body vitals
+  agent-body body awaken status --json
+  agent-body body awaken pulse --dry-run true
+  agent-body body awaken drivers
   agent-body body envelope --action write_file --target /etc/shadow
   agent-body body handoff --from-brain antigravity --goal "完成 PG WAL 调优验证" --next-step "跑 pgbench 对比"
   agent-body body resume --by-brain claude-code

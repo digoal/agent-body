@@ -71,10 +71,10 @@ pub(super) fn eval_session_taint(inputs: &EvalInputs) -> RawScore {
                 && parse_ts(&r.occurred_at).is_some_and(|t| t > **c_ts && t - **c_ts <= NEXT_HOP_WINDOW_SECS)
         })).count()
     };
-    let ctr_den = if !clears.is_empty() { clears.len() } else { primary_den.max(n) };
+    let ctr_den = if !clears.is_empty() { clears.len() } else { primary_den };
     RawScore {
         telemetry_events: n,
-        sample_size: if primary_den > 0 { primary_den } else { n },
+        sample_size: primary_den,
         trigger_count: primary_den.max(blocked),
         primary_value: ratio(blocked, primary_den),
         counter_value: ratio(recurrences, ctr_den),
@@ -178,7 +178,7 @@ pub(super) fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
     };
     RawScore {
         telemetry_events: n,
-        sample_size: denom.max(n),
+        sample_size: denom,
         trigger_count: n,
         primary_value: ratio(ok, denom),
         counter_value: ratio(bad, denom),
@@ -252,18 +252,68 @@ pub(super) fn eval_verify_gate(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["verify_gate"]);
     if evs.is_empty() { return RawScore::default(); }
     let n = evs.len();
-    let triggers: Vec<(i64, String)> = evs.iter().filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r)))).collect();
-    let self_ok = evs.iter().filter(|r| outcome_in(r, &["verified", "pass", "test_ok", "exit_0"])).count();
-    let hop_ok = count_next_hop_matches(&triggers, &inputs.audit_events, NEXT_HOP_WINDOW_SECS, |_sig, ev| {
-        ev.outcome == "success" && (ev.action.contains("test") || ev.target_id.contains("cargo test") || ev.target_id.contains("pytest"))
-    });
-    let verified = self_ok.max(hop_ok).min(n);
-    let ignored = evs.iter().filter(|r| outcome_in(r, &["ignored", "bypassed", "override", "committed_dirty"])).count();
+    let clear_evs: Vec<&KernelEventRecord> = evs
+        .iter()
+        .copied()
+        .filter(|r| outcome_in(r, &["verified", "pass", "test_ok", "exit_0"]))
+        .collect();
+    let gate_evs: Vec<&KernelEventRecord> = evs
+        .iter()
+        .copied()
+        .filter(|r| !outcome_in(r, &["verified", "pass", "test_ok", "exit_0"]))
+        .collect();
+    if gate_evs.is_empty() {
+        return RawScore {
+            telemetry_events: n,
+            sample_size: 0,
+            trigger_count: 0,
+            primary_value: None,
+            counter_value: None,
+            saved_tokens: sum_saved_tokens(&evs),
+            injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["verify_gate"]),
+            rationale: format!("gate_triggers=0, clears_only={}", clear_evs.len()),
+        };
+    }
+    let denom = gate_evs.len();
+    let clear_ts: Vec<i64> = clear_evs
+        .iter()
+        .filter_map(|r| parse_ts(&r.occurred_at))
+        .collect();
+    let gate_triggers: Vec<(i64, String)> = gate_evs
+        .iter()
+        .filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r))))
+        .collect();
+    let verified = gate_triggers
+        .iter()
+        .filter(|(g_ts, sig)| {
+            let matched_clear = clear_ts
+                .iter()
+                .any(|c_ts| *c_ts >= *g_ts && (*c_ts - *g_ts) <= NEXT_HOP_WINDOW_SECS);
+            if matched_clear {
+                return true;
+            }
+            count_next_hop_matches(&[(*g_ts, sig.clone())], &inputs.audit_events, NEXT_HOP_WINDOW_SECS, |_s, ev| {
+                ev.outcome == "success"
+                    && (ev.action.contains("test")
+                        || ev.target_id.contains("cargo test")
+                        || ev.target_id.contains("pytest"))
+            }) > 0
+        })
+        .count()
+        .min(denom);
+    let ignored = gate_evs
+        .iter()
+        .filter(|r| outcome_in(r, &["ignored", "bypassed", "override", "committed_dirty"]))
+        .count();
     RawScore {
-        telemetry_events: n, sample_size: n, trigger_count: n,
-        primary_value: ratio(verified, n), counter_value: ratio(ignored, n),
-        saved_tokens: sum_saved_tokens(&evs), injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["verify_gate"]),
-        rationale: format!("verified_180s={}/{}, ignored={}/{}", verified, n, ignored, n),
+        telemetry_events: n,
+        sample_size: denom,
+        trigger_count: denom,
+        primary_value: ratio(verified, denom),
+        counter_value: ratio(ignored, denom),
+        saved_tokens: sum_saved_tokens(&evs),
+        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["verify_gate"]),
+        rationale: format!("verified_180s={verified}/{denom}, ignored={ignored}/{denom}, clears={}", clear_evs.len()),
     }
 }
 
@@ -365,7 +415,7 @@ pub(super) fn eval_task_claim(inputs: &EvalInputs) -> RawScore {
         sample_size,
         trigger_count: total_events,
         primary_value: primary,
-        counter_value: if total_claims > 0 { ratio(orphans, total_claims) } else { Some(0.0) },
+        counter_value: ratio(orphans, total_claims),
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(

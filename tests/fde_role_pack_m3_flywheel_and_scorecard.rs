@@ -241,14 +241,14 @@ fn m3_export_sanitized_strips_customer_secrets_and_fail_closed_audits() {
 
 #[test]
 fn m3_feature_catalog_registers_fde_role_pack_with_honest_verdicts() {
-    assert_eq!(FEATURE_CATALOG.len(), 26);
+    assert_eq!(FEATURE_CATALOG.len(), 27);
     assert!(FEATURE_CATALOG.iter().any(|c| c.id == "fde_role_pack"));
 
     let tmp = temp_dir("fde-m3-scorecard");
     let storage = open_temp_storage(&tmp);
     // 初始空数据 -> Uninstrumented
     let r0 = ProductEvolutionEngine::evaluate(&storage, "7d", 10);
-    assert_eq!(r0.feature_scorecards.len(), 26);
+    assert_eq!(r0.feature_scorecards.len(), 27);
     let card0 = r0
         .feature_scorecards
         .iter()

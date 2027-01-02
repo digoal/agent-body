@@ -40,7 +40,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;flex:1;align-content:flex-start}
 .chip{font-family:var(--f-m);font-size:12px;color:var(--ink2);background:var(--paper2);
   border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-weight:600}
-.series-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.series-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:20px}
 .deck-card{display:flex;flex-direction:column;text-decoration:none;background:#FFFFFF;
   border:1.5px solid var(--line);border-top:5px solid var(--acc,var(--teal));border-radius:16px;
   padding:22px 24px;color:var(--ink);transition:transform .18s,border-color .18s,box-shadow .18s}
@@ -68,7 +68,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
     <svg class="hero-map" viewBox="0 0 1240 218" width="100%" xmlns="http://www.w3.org/2000/svg">
       <rect x="2" y="2" width="1236" height="214" rx="18" fill="#FFFFFF" stroke="#DCD7CC" stroke-width="1.4"/>
       <text x="28" y="34" font-family="var(--f-m)" font-size="11.5" fill="#1F5E73" font-weight="700" letter-spacing="2">VISUAL ARCHITECTURE MAP · 脑体分离一图速览</text>
-      <text x="1212" y="34" font-family="var(--f-m)" font-size="11.5" fill="#7D8B88" text-anchor="end">27 模块 · 47 MCP · 66 SPI · 3 核 / 13 扩展 / 3+1 发行版 · 1724 测</text>
+      <text x="1212" y="34" font-family="var(--f-m)" font-size="11.5" fill="#7D8B88" text-anchor="end">27 模块 · 47 MCP · 66 SPI · 3 核 / 13 扩展 / 3+1 发行版 · 1781 测</text>
       <!-- Left: Hot-Swappable Brains -->
       <rect x="28" y="54" width="236" height="142" rx="14" fill="#FAF8F4" stroke="#1F5E73" stroke-width="1.6"/>
       <circle cx="74.0" cy="102.0" r="22.0" fill="#E6F2F4" stroke="#1F5E73" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(61.4,89.3) scale(1.054)"><path d="M9.5 4a3.5 3.5 0 0 0-3.3 2.4A3 3 0 0 0 4 9.3c0 1.1.6 2.1 1.5 2.6A3.2 3.2 0 0 0 5 13.7a3.3 3.3 0 0 0 3.2 3.3H11V4H9.5z" fill="#1F5E73" opacity="0.16"/><path d="M14.5 4a3.5 3.5 0 0 1 3.3 2.4A3 3 0 0 1 20 9.3c0 1.1-.6 2.1-1.5 2.6a3.2 3.2 0 0 1 .5 1.8 3.3 3.3 0 0 1-3.2 3.3H13V4h1.5z" fill="#1F5E73" opacity="0.16"/><path d="M12 4v16M9.5 4a3.5 3.5 0 0 0-3.3 2.4A3 3 0 0 0 4 9.3c0 1.1.6 2.1 1.5 2.6A3.2 3.2 0 0 0 5 13.7a3.3 3.3 0 0 0 3.2 3.3H12" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M14.5 4a3.5 3.5 0 0 1 3.3 2.4A3 3 0 0 1 20 9.3c0 1.1-.6 2.1-1.5 2.6a3.2 3.2 0 0 1 .5 1.8 3.3 3.3 0 0 1-3.2 3.3H12" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 9.5c1 0 1.5.5 2 1.2M16 9.5c-1 0-1.5.5-2 1.2M8.5 14c1 0 1.8-.4 2.2-1M15.5 14c-1 0-1.8-.4-2.2-1" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>
@@ -80,7 +80,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
       <line x1="264" y1="125" x2="318" y2="125" stroke="#1F5E73" stroke-width="3" stroke-dasharray="6 4"/>
       <!-- Middle: 6 Persistent Body Organs -->
       <rect x="322" y="54" width="584" height="142" rx="14" fill="#E6F2F4" fill-opacity="0.55" stroke="#1F5E73" stroke-width="1.8"/>
-      <text x="614" y="78" font-family="var(--f-m)" font-size="11" fill="#154454" font-weight="700" text-anchor="middle" letter-spacing="1.6">AGENT BODY · 永驻宿主机的六大生理器官</text>
+      <text x="614" y="78" font-family="var(--f-m)" font-size="11" fill="#154454" font-weight="700" text-anchor="middle" letter-spacing="1.6">AGENT BODY · 六大生理器官 + 第 7 涌现中枢（DMN 意识觉醒与自动逆熵）</text>
       <g transform="translate(338,90)">
         <rect x="0" y="0" width="84" height="90" rx="10" fill="#FFFFFF" stroke="#154454" stroke-width="1.3"/>
         <circle cx="42.0" cy="34.0" r="18.0" fill="#E6F2F4" stroke="#154454" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(31.6,23.6) scale(0.862)"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" fill="#154454" opacity="0.16"/><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" stroke="#154454" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="3" stroke="#154454" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="1.2" fill="#154454"/></g>
@@ -128,7 +128,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#E6F2F4" stroke="#1F5E73" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><path d="M12 2.5c3.5 2.5 5 6 5 10.5l-5 3-5-3c0-4.5 1.5-8 5-10.5z" fill="#1F5E73" opacity="0.16"/><path d="M12 2.5c3.5 2.5 5 6 5 10.5l-5 3-5-3c0-4.5 1.5-8 5-10.5zM7 12l-3 3v3l3-1M17 12l3 3v3l-3-1M10 18l2 3.5 2-3.5" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="9.5" r="1.6" fill="#1F5E73"/></g></svg>
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">30 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">31 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -140,22 +140,22 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#FCEEE8" stroke="#C85A32" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><circle cx="12" cy="12" r="4" fill="#C85A32" opacity="0.16"/><circle cx="12" cy="12" r="3.5" stroke="#C85A32" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" stroke="#C85A32" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="7.5" stroke="#C85A32" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="3 2.8"/></g></svg>
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">39 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">40 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">27 模块 / 66 SPI</span><span class="chip">101 body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">13 Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 24特征·回执·幂等</span>
+        <span class="chip">27 模块 / 66 SPI</span><span class="chip">105 body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">13 Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 27特征·回执·幂等</span><span class="chip">RFC 42 意识觉醒·DMN</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>
   </div>
-  <div class="sec-lbl">DEEP-DIVE SERIES · 6 讲 × 30 分钟单点说透图解专题</div>
+  <div class="sec-lbl">DEEP-DIVE SERIES · 7 讲 × 专题图解（含终极特性 RFC 42）</div>
   <div class="series-grid">
     <a class="deck-card" href="01-brain-body-separation.html" style="--acc:#154454">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#E6F2F4" stroke="#154454" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><path d="M9.5 4a3.5 3.5 0 0 0-3.3 2.4A3 3 0 0 0 4 9.3c0 1.1.6 2.1 1.5 2.6A3.2 3.2 0 0 0 5 13.7a3.3 3.3 0 0 0 3.2 3.3H11V4H9.5z" fill="#154454" opacity="0.16"/><path d="M14.5 4a3.5 3.5 0 0 1 3.3 2.4A3 3 0 0 1 20 9.3c0 1.1-.6 2.1-1.5 2.6a3.2 3.2 0 0 1 .5 1.8 3.3 3.3 0 0 1-3.2 3.3H13V4h1.5z" fill="#154454" opacity="0.16"/><path d="M12 4v16M9.5 4a3.5 3.5 0 0 0-3.3 2.4A3 3 0 0 0 4 9.3c0 1.1.6 2.1 1.5 2.6A3.2 3.2 0 0 0 5 13.7a3.3 3.3 0 0 0 3.2 3.3H12" stroke="#154454" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M14.5 4a3.5 3.5 0 0 1 3.3 2.4A3 3 0 0 1 20 9.3c0 1.1-.6 2.1-1.5 2.6a3.2 3.2 0 0 1 .5 1.8 3.3 3.3 0 0 1-3.2 3.3H12" stroke="#154454" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 9.5c1 0 1.5.5 2 1.2M16 9.5c-1 0-1.5.5-2 1.2M8.5 14c1 0 1.8-.4 2.2-1M15.5 14c-1 0-1.8-.4-2.2-1" stroke="#154454" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 01 / 06</span><span class="dc-meta">30 min · 15 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 01 / 07</span><span class="dc-meta">30 min · 15 页</span></div>
           </div>
           <h3>脑体分离与 Agent 本体哲学</h3>
           <div class="chips"><span class="chip">比较优势天平</span><span class="chip">六大器官解剖</span><span class="chip">递弱代偿红线</span></div>
@@ -163,7 +163,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
         </a><a class="deck-card" href="02-host-reality-graph.html" style="--acc:#1F5E73">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#E6F2F4" stroke="#1F5E73" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><circle cx="12" cy="12" r="9" fill="#1F5E73" opacity="0.16"/><circle cx="12" cy="12" r="9" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="5" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="2.5 2"/><line x1="12" y1="12" x2="18.2" y2="6.4" stroke="#1F5E73" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="1.5" fill="#1F5E73"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 02 / 06</span><span class="dc-meta">30 min · 16 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 02 / 07</span><span class="dc-meta">30 min · 16 页</span></div>
           </div>
           <h3>宿主机物理感官图谱与零污染扫盘</h3>
           <div class="chips"><span class="chip">0.2ms /proc 探针</span><span class="chip">多模态切片</span><span class="chip">用户态三屏障</span><span class="chip">事实手工录入</span></div>
@@ -171,7 +171,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
         </a><a class="deck-card" href="03-cerebellum-and-aopcc.html" style="--acc:#C85A32">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#FCEEE8" stroke="#C85A32" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><polygon points="13 2 4 14 11.5 14 10.5 22 20 10 12.5 10 13 2" fill="#C85A32" opacity="0.16"/><polygon points="13 2 4 14 11.5 14 10.5 22 20 10 12.5 10 13 2" stroke="#C85A32" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 03 / 06</span><span class="dc-meta">30 min · 15 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 03 / 07</span><span class="dc-meta">30 min · 15 页</span></div>
           </div>
           <h3>小脑反射与自适应并发控制 AOPCC</h3>
           <div class="chips"><span class="chip">ETC 乐观立交</span><span class="chip">冷库真唤醒</span><span class="chip">4D 资产防重</span><span class="chip">WFG 死锁破环</span></div>
@@ -179,7 +179,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
         </a><a class="deck-card" href="04-hippocampus-freshness-continuity.html" style="--acc:#257A60">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#E6F4EE" stroke="#257A60" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><rect x="4" y="7" width="16" height="10" rx="5" fill="#257A60" opacity="0.16"/><rect x="4" y="7" width="16" height="10" rx="5" stroke="#257A60" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><line x1="12" y1="7" x2="12" y2="17" stroke="#257A60" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="8.5" cy="12" r="1.3" fill="#257A60"/><path d="M15 10.5h2.5M15 13.5h2" stroke="#257A60" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 04 / 06</span><span class="dc-meta">30 min · 16 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 04 / 07</span><span class="dc-meta">30 min · 16 页</span></div>
           </div>
           <h3>海马体保鲜与跨大脑 10ms 接力</h3>
           <div class="chips"><span class="chip">MemoryRecord v2</span><span class="chip">品质治理/重编译</span><span class="chip">150t 发光胶囊</span></div>
@@ -187,7 +187,7 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
         </a><a class="deck-card" href="05-security-audit-evolution-mesh.html" style="--acc:#2D7187">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#E6F2F4" stroke="#2D7187" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><path d="M12 2.5l8 3.2v5.8c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V5.7L12 2.5z" fill="#2D7187" opacity="0.16"/><path d="M12 2.5l8 3.2v5.8c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V5.7L12 2.5z" stroke="#2D7187" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6" stroke="#2D7187" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 05 / 06</span><span class="dc-meta">30 min · 17 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 05 / 07</span><span class="dc-meta">30 min · 17 页</span></div>
           </div>
           <h3>纵深安全、双域审计与多体联邦</h3>
           <div class="chips"><span class="chip">中央 PDP/IFC</span><span class="chip">M3 供应链钉扎</span><span class="chip">M4 联邦/CoW</span></div>
@@ -195,15 +195,23 @@ h1{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter-
         </a><a class="deck-card" href="06-empirical-benchmark-engineering.html" style="--acc:#B5852A">
           <div class="dc-head">
             <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#FBF3E0" stroke="#B5852A" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z" fill="#B5852A" opacity="0.16"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3M12 14v5M8 20h8" stroke="#B5852A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
-            <div class="dc-top-col"><span class="dc-no">SERIES 06 / 06</span><span class="dc-meta">30 min · 16 页</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES 06 / 07</span><span class="dc-meta">30 min · 16 页</span></div>
           </div>
           <h3>三轨实证 Benchmark v4.1 与微内核工程</h3>
-          <div class="chips"><span class="chip">长任务 -47.3% · 微基准 -99.2%</span><span class="chip">24 特征记分卡 · RFC 27/28/30</span><span class="chip">1724 测 · 微内核</span></div>
+          <div class="chips"><span class="chip">长任务 -47.3% · 微基准 -99.2%</span><span class="chip">27 特征记分卡 · RFC 27/28/30/42</span><span class="chip">1781 测 · 微内核</span></div>
+          <span class="dc-go">进入图解演讲 →</span>
+        </a><a class="deck-card" href="07-consciousness-awakening-and-negentropy.html" style="--acc:#C85A32">
+          <div class="dc-head">
+            <svg width="46" height="46" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"><circle cx="30.0" cy="30.0" r="26.0" fill="#FCEEE8" stroke="#C85A32" stroke-width="1.5" stroke-opacity="0.35"/><g transform="translate(15.1,15.1) scale(1.246)"><polygon points="13 2 4 14 11.5 14 10.5 22 20 10 12.5 10 13 2" fill="#C85A32" opacity="0.16"/><polygon points="13 2 4 14 11.5 14 10.5 22 20 10 12.5 10 13 2" stroke="#C85A32" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></svg>
+            <div class="dc-top-col"><span class="dc-no">SERIES 07 / 07</span><span class="dc-meta">25 min · 11 页</span></div>
+          </div>
+          <h3>意识觉醒与自动逆熵（RFC 42）</h3>
+          <div class="chips"><span class="chip">DMN 自由能点火 · 默认 0 后台 tok</span><span class="chip">awaken_driver.v1 SHA-256 钉扎</span><span class="chip">反反刍门禁 · 第 8 幕剧场</span></div>
           <span class="dc-go">进入图解演讲 →</span>
         </a>
   </div>
   <div class="foot">
-    <span>digoal 德哥 · 2026-12 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 9/9 零溢出零重叠</span>
+    <span>digoal 德哥 · 2026-12 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 10/10 零溢出零重叠</span>
     <span>github.com/digoal/agent-body · Apache-2.0</span>
   </div>
 </div>

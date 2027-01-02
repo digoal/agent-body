@@ -323,6 +323,11 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "意识觉醒与自动逆熵中枢 (RFC 42 DMN: status / pulse / run / settle / stream / drivers)")]
+    Awaken {
+        #[command(subcommand)]
+        action: crate::cli_awaken_args::BodyAwakenCommands,
+    },
     #[command(about = "查询四级自治权限包络矩阵或评估单个动作权限")]
     Envelope {
         #[arg(long)]
@@ -438,7 +443,7 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
-        #[arg(long, default_value_t = false, help = "输出 26 项反纸上谈兵特征记分卡与慢漂移告警")]
+        #[arg(long, default_value_t = false, help = "输出 27 项反纸上谈兵特征记分卡与慢漂移告警")]
         features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,

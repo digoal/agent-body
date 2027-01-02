@@ -2,7 +2,7 @@
 
 > **版本**: v1.6.0 (Rust Edition)
 > **更新时间**: 2026-12-29
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 13 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **41 套集成测试套件**（MANIFEST `verified_tests=1516` 基线，含 Wave 4/5、RFC 27 与 RFC 31 M1/M2/M3 集成套件）
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 47 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 13 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **72 套集成测试套件**（MANIFEST `verified_tests=1781` 基线，含 RFC 42 意识觉醒与自动逆熵 E2E、Wave 4/5/6/7/8、RFC 27 与 RFC 31 M1/M2/M3 集成套件）
 
 ---
 
@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 13 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / mem_seekdb / graph_relate / workforce_hr_adapter)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 71 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E、RFC 39 FDE 5 阶段交付工作台与插件 E2E、RFC 40 数字员工 CEO/HR/Self 三视角闭环 E2E、RFC 41 全栈 Issue 自进化飞轮 v2 E2E、Wave 7 可信底盘止血加固套件及 Wave 8 企业生产就绪版回归套件
+├── tests/                   # 72 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/SeekDB 双时态混合检索/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–5 审计回归、Wave 3/4/5/6 数字员工、RFC 27 基因包现实代数、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮、RFC 32 M1/M2/M3 数字员工身份绩效、Workforce 可视化与舰队治理、WebUI FDE/Workforce 一等公民对齐、RFC 33 M1/M2 pass^k/process_rubric/影子实习转正/自治租约/委托上卷、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 企业 HR/OKR 适配器、RFC 36 零 Token Issue 飞轮、RFC 37 Wave 6 反射总线与班次交接、R1~R7 加固套件、RFC 38 企业连接器 v2.0 E2E、RFC 39 FDE 5 阶段交付工作台与插件 E2E、RFC 40 数字员工 CEO/HR/Self 三视角闭环 E2E、RFC 41 全栈 Issue 自进化飞轮 v2 E2E、Wave 7 可信底盘止血加固套件及 Wave 8 企业生产就绪版回归套件
 │   ├── wave9_memory_conflict_and_risk_guard.rs # Wave 9 W9-1 朴素 memory add IP/实体冲突自动检测与未验证高危经验零 Token 风险打标告警回归
 │   ├── wave9_runtime_probes_locks_and_signing.rs # Wave 9 W9-2 /healthz+/readyz 真实 SQLite 探针 503、僵尸锁本机 PID 回收、init 默认签名与 handoff 敏感路径告警回归
 │   ├── shell_guard_ports_unit.rs # Wave 9 W9-3 shell_guard_ports 凭据外传公共 API 单元测试
@@ -94,6 +94,7 @@ agent-body/
 │   ├── canonical_projection_integration.rs # 规范审计源、四类投影重建/幂等/首差定位、失败注入与老库回填
 │   ├── pg_tx_memory_integration.rs    # PostgreSQL 18.6 16线程MVCC压测、写穿无僵尸召回、SQLite降级与老库tx_epoch迁移测试
 │   ├── sleep_compaction_integration.rs # M2 空闲睡眠整理、QueryPredictabilityGate 旁路与 OUT_OF_AGENT 审计测试
+│   ├── consciousness_awakening_negentropy_e2e.rs # RFC 42 意识觉醒与自动逆熵：DMN 点火、反反刍核验、驱动钉扎与跨面对齐 E2E
 │   ├── fast_weight_m3_integration.rs  # M3 旁路快权重三门禁/定向遗忘/epoch回滚/Continuity v2/PG 18 100万事件流实测
 │   ├── mcp_all_tools_e2e.rs           # 47/47 原生 MCP 工具全矩阵调用与必填参数校验 E2E
 │   ├── web_full_e2e.rs                # Web 写鉴权、Benchmark 报错透传、Mesh 路由与记忆类型归一 E2E

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from deck_visuals_consciousness import vis_brain_dmn_vs_agent_body
 from deck_engine import (
     C_CLAY,
     C_CLAY_L,
@@ -105,10 +106,10 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (39 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (40 页)",
             ),
             "script": (
-                "各位技术同行好，这份 39 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                "各位技术同行好，这份 40 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
                 f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、{ACTION_CNT} 个 `body_state` 原生治理 action（含 Wave 2 写前微快照 Undo / `preflight_edit` 复合编辑前哨 / CaMeL 会话污点动态提级）、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
@@ -848,7 +849,7 @@ def build_tech_deck() -> None:
         {
             "eyebrow": "24 · ENGINEERING EXCELLENCE · QUALITY GATES",
             "title": "工程化实践：零重扫演进 × 7 道确定性质量门禁流水线",
-            "lead": f"A~G 交叉防漂移 · <b>{TEST_CNT} 测试全绿 · Playwright 9/9 像素门禁</b>",
+            "lead": f"A~G 交叉防漂移 · <b>{TEST_CNT} 测试全绿 · Playwright 10/10 像素门禁</b>",
             "svg": vis_quality_gates(test_cnt=TEST_CNT, mod_cnt=MOD_CNT, tool_cnt=TOOL_CNT, animated=True),
             "anim_caps": [
                 f"Step 1/2：7 道自动化门禁锁死零漂移、零内核污染、零 Panic、零>1000L 文件与 {TEST_CNT} 全测",
@@ -1127,6 +1128,20 @@ def build_tech_deck() -> None:
                 f"第四列防止系统越演进越虚胖：RFC 36 把零 Token 遥测汇入 Issue 飞轮，叠加 `src/feedback/feature_scorecard.rs` 里的 `EvolutionAction` 与 {FEAT_CNT} 项特征罗盘，把真实运行数据反向喂给考卷、护栏和租约阈值。R1~R7 加固同步闭合 `shell_guard` 绕过、HTTP 班次交接 200、原子导出与角色晋升门禁、冷启动防虚胖、6 项数字员工 MCP 动作与 `audit siem-export`。当前 {SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例全线护航。"
             ),
         },
+        # 25.15 RFC 42 意识觉醒与自动逆熵（第七涌现中枢）
+        {
+            "eyebrow": f"25.15 · v{APP_VER} · RFC 42 · DMN CONSCIOUSNESS SUBSTRATE",
+            "title": "第七涌现中枢：0-Token 躯体 DMN × awaken_driver.v1 × 传出副本门禁",
+            "lead": f"0 新表 / 0 新 SPI / 0 内置 LLM SDK · <b>{FEAT_CNT} 特征记分卡 · 8 幕剧场 · {ACTION_CNT} body_state actions</b>",
+            "svg": vis_brain_dmn_vs_agent_body(),
+            "next": "最后一页，总结终局愿景与 7 讲专题系列入口。",
+            "script": (
+                "RFC 42（`src/body/consciousness.rs` / `consciousness_verify.rs` / `awaken_driver.rs`）在零新增 SQLite 表、零新增 SPI、零内置 LLM SDK 的硬约束下，把人脑默认模式网络（Raichle 2001/2006）、自由能原理（Friston 2010）与传出副本核验翻译为可证伪的工程控制环：\n"
+                "1) 默认 `morning_epiphany` 档后台 0 次 LLM 调用，仅在自由能 F(t) >= 72 时暂存 `<=280 B` 脉冲并搭便车注入下一次 `body_brief`；\n"
+                "2) 慢思考全部外置为 JSON-over-stdio + 恒定时间 SHA-256 钉扎的 `awaken_driver.v1`（随仓附 `ollama_local` / `hermes_cli` / `claude_headless`）；\n"
+                "3) 传出副本门禁执行密钥脱敏、防注入、`mem:<id>` 锚点回查与 ΔF < 0 校验，无证据空想当场标记 `quarantined_rumination` 并冷却 72 小时。全链路同步暴露于 CLI `body awaken`、MCP `body_ops_state`、REST `/api/v1/body/awaken/*`、5 项 Prometheus 指标、WebUI DMN 工作台与 Demo `scene-8`。"
+            ),
+        },
         # 25 终局与专题系列入口
         {
             "eyebrow": "26 · EPILOGUE · OS EMBODIED SUBSTRATE",
@@ -1136,15 +1151,15 @@ def build_tech_deck() -> None:
                 kicker="FROM HOST SUBSTRATE TO AGENT-NATIVE OS PRIMITIVE",
                 headline="大脑会月月迭代，但耳聪目明、稳健可溯的身体永远属于你",
                 pillars=[
-                    ("6 讲 × 30 分钟专题", "presentation/index.html", "哲学 / 感官 / 小脑 / 海马体 / 安全 / 实证"),
+                    ("7 讲专题系列", "presentation/index.html", "哲学 / 感官 / 小脑 / 海马体 / 安全 / 实证 / 意识"),
                     ("一键编译与质量门禁", "make quality-gate && make test", f"旗舰 + probe 6.7M · {TEST_CNT} 测试全绿"),
                     ("真机基准与 Web 指挥舱", "agent-body bench run --suite full", "agent-body web --port 8765"),
                 ],
-                open_question="欢迎深入 6 讲体系专题（index.html）或直接克隆仓库 2 分钟独立复现全部指标！",
+                open_question="欢迎深入 7 讲体系专题（index.html）或直接克隆仓库 2 分钟独立复现全部指标！",
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 39 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 40 页全图解技术深度交流！如果对某个器官或第七涌现中枢的源码实现感兴趣，可以点击底部导航回到 index.html，进入 7 讲专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

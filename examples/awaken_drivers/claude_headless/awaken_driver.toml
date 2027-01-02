@@ -1,0 +1,10 @@
+protocol_version = "awaken_driver.v1"
+driver_id = "claude_headless"
+display_name = "Claude Headless Monologue"
+version = "1.0.0"
+tier = "cloud_cli"
+entrypoint = "run.py"
+entrypoint_sha256 = "5fbee0df29101b03b8fd07801a09b88eb3fbf130a6a26807ad3756d4f7654477"
+timeout_ms = 60000
+max_tokens_cap = 4000
+description = "Headless Claude CLI 单轮高阶内观驱动（仅在显式配置 active_monologue 模式与预算上限时启用）"

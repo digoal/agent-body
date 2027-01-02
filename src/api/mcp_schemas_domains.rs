@@ -87,7 +87,7 @@ pub const BODY_FACT_WRITE_ACTIONS: &[&str] = &[
     "fact_edges_list",
 ];
 
-/// Domain 4 (39 actions): body vitals/manifest, runtime/perf/AB, skills vault, artifacts, evolution.
+/// Domain 4 (43 actions): body vitals/manifest, runtime/perf/AB, skills vault, artifacts, evolution, DMN consciousness.
 pub const BODY_OPS_STATE_ACTIONS: &[&str] = &[
     "manifest",
     "vitals",
@@ -128,6 +128,10 @@ pub const BODY_OPS_STATE_ACTIONS: &[&str] = &[
     "evolution_snapshot",
     "sovereign_ledger",
     "feature_scorecard",
+    "awaken_status",
+    "awaken_pulse",
+    "awaken_run",
+    "awaken_settle",
 ];
 
 const BODY_HANDOFF_PROPS: &[&str] = &[
@@ -314,6 +318,9 @@ const BODY_OPS_STATE_PROPS: &[&str] = &[
     "target",
     "base_model_id",
     "fast_weight_snapshot_id",
+    "driver_id",
+    "impulse_id",
+    "tokens_spent",
 ];
 
 pub fn is_body_state_domain_tool(name: &str) -> bool {
@@ -444,6 +451,42 @@ fn domain_prop_short_desc(key: &str) -> Option<&'static str> {
         "tier" => Some("层级"),
         "employee_id" => Some("员工ID"),
         "shift_id" => Some("班次ID"),
+        // BODY_OPS_STATE_PROPS 精简描述（释放 RFC 28 域工具 4KiB 预算余量）
+        "format" => Some("输出格式"),
+        "mode" => Some("模式"),
+        "shadow_primary" => Some("影子主库"),
+        "mcp_profile" => Some("MCP档位"),
+        "scope_path" => Some("范围路径"),
+        "hybrid" => Some("混合检索"),
+        "use_fuzzy_index" => Some("模糊索引"),
+        "fuzzy" => Some("模糊匹配"),
+        "auto_heal" => Some("自动自愈"),
+        "set_baseline" => Some("设为基线"),
+        "snap_a" => Some("快照A"),
+        "snap_b" => Some("快照B"),
+        "report_id" => Some("报告ID"),
+        "vs_baseline" => Some("对比基线"),
+        "target_kind" => Some("目标类型"),
+        "window_secs" => Some("窗口秒"),
+        "top_n" => Some("TopN"),
+        "buckets" => Some("分桶数"),
+        "sort_by" => Some("排序键"),
+        "skill_name" => Some("技能名"),
+        "wake_mode" => Some("唤醒模式"),
+        "vault_root" => Some("冷库路径"),
+        "artifact_kind" => Some("产物类型"),
+        "artifact_id" => Some("产物ID"),
+        "content_sha256" => Some("内容SHA256"),
+        "listen_port" => Some("监听端口"),
+        "location" => Some("位置"),
+        "include_superseded" => Some("含已替代"),
+        "latest" => Some("仅最新"),
+        "history" => Some("历史条数"),
+        "base_model_id" => Some("基座模型"),
+        "fast_weight_snapshot_id" => Some("快权重ID"),
+        "driver_id" => Some("驱动ID"),
+        "impulse_id" => Some("冲动ID"),
+        "tokens_spent" => Some("消耗Tok"),
         _ => None,
     }
 }
@@ -503,6 +546,7 @@ fn project_props(
     actions: &[&str],
     default_action: &str,
     keys: &[&str],
+    omit_prop_desc: bool,
 ) -> Value {
     let mut props = Map::new();
     props.insert(
@@ -516,7 +560,17 @@ fn project_props(
     );
     for key in keys {
         if let Some(val) = base_props.get(*key) {
-            props.insert((*key).to_string(), compact_domain_prop_schema(key, val));
+            let mut prop = if omit_prop_desc {
+                val.clone()
+            } else {
+                compact_domain_prop_schema(key, val)
+            };
+            if omit_prop_desc {
+                if let Some(obj) = prop.as_object_mut() {
+                    obj.remove("description");
+                }
+            }
+            props.insert((*key).to_string(), prop);
         }
     }
     Value::Object(props)
@@ -535,6 +589,7 @@ pub fn domain_tool_schemas(base_body_state_props: &Map<String, Value>) -> Vec<Va
                     BODY_HANDOFF_ACTIONS,
                     "handoff_resume",
                     BODY_HANDOFF_PROPS,
+                    false,
                 )
             }
         }),
@@ -548,6 +603,7 @@ pub fn domain_tool_schemas(base_body_state_props: &Map<String, Value>) -> Vec<Va
                     BODY_GOVERNANCE_ACTIONS,
                     "memory_quality",
                     BODY_GOVERNANCE_PROPS,
+                    false,
                 )
             }
         }),
@@ -561,12 +617,13 @@ pub fn domain_tool_schemas(base_body_state_props: &Map<String, Value>) -> Vec<Va
                     BODY_FACT_WRITE_ACTIONS,
                     "fact_nodes_list",
                     BODY_FACT_WRITE_PROPS,
+                    false,
                 )
             }
         }),
         json!({
             "name": "body_ops_state",
-            "description": "本体状态与运维中枢：manifest/vitals/envelope/heal/运行模式/A-B/性能体检/技能冷库/资产治理/进化观测。",
+            "description": "本体状态、运维、A-B、性能、技能冷库与DMN意识中枢。",
             "inputSchema": {
                 "type": "object",
                 "properties": project_props(
@@ -574,6 +631,7 @@ pub fn domain_tool_schemas(base_body_state_props: &Map<String, Value>) -> Vec<Va
                     BODY_OPS_STATE_ACTIONS,
                     "manifest",
                     BODY_OPS_STATE_PROPS,
+                    true,
                 )
             }
         }),

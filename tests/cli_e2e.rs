@@ -557,11 +557,19 @@ fn test_cli_memory_placement_locks_and_demo_commands() {
 #[test]
 fn test_cli_invalid_subcommand_exits_nonzero() {
     let bin = env!("CARGO_BIN_EXE_agent-body");
+    let tmp_home = tempfile::tempdir().expect("tempdir home");
     let out = Command::new(bin)
+        .env("HOME", tmp_home.path())
+        .env_remove("AGENT_BODY_CONFIG")
+        .env_remove("AGENT_BODY_DB_PATH")
         .args(["definitely-unknown-subcommand"])
         .output()
         .expect("run invalid cli");
     assert!(!out.status.success(), "unknown subcommand must fail cleanly");
+    assert!(
+        !tmp_home.path().join(".agent-body").exists(),
+        "invalid subcommand in uninitialized HOME must not create ~/.agent-body"
+    );
 }
 
 #[test]

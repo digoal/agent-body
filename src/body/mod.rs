@@ -9,7 +9,10 @@
 
 pub mod agent_identity;
 pub mod approval;
+pub mod awaken_driver;
 pub mod capsule_lease;
+pub mod consciousness;
+pub mod consciousness_verify;
 pub mod continuity;
 mod continuity_helpers;
 mod continuity_scope;
@@ -54,6 +57,22 @@ pub use approval::{
     ApprovalBindOptions, ApprovalTicket, IssuedApproval, APPROVAL_AGENT_MISMATCH,
     APPROVAL_PAYLOAD_MISMATCH, APPROVAL_STREAM, DEFAULT_APPROVAL_TTL_SECS,
     TELEMETRY_KIND_APPROVAL_BINDING,
+};
+pub use awaken_driver::{
+    awaken_driver_metrics_snapshot, list_awaken_drivers, resolve_awaken_drivers_dir,
+    run_awaken_driver, AwakenDriverDescriptor, AwakenDriverManifest, AwakenDriverRunReport,
+    AWAKEN_DRIVER_PROTOCOL,
+};
+pub use consciousness::{
+    compute_thermodynamics_ledger, consciousness_metrics_snapshot, consciousness_status_report,
+    consume_morning_epiphany_for_brief, evaluate_free_energy, find_impulse_by_id,
+    latest_staged_impulse, list_consciousness_stream, pulse_consciousness, AwakeningImpulse,
+    ConsciousnessMode, ConsciousnessStatusReport, ConsciousnessStreamEvent, FreeEnergySnapshot,
+    InspirationBreakdown, PulseOutcome, TokenThermodynamicsLedger, CONSCIOUSNESS_STREAM,
+    MAX_EPIPHANY_BRIEF_BYTES, TELEMETRY_KIND_CONSCIOUSNESS,
+};
+pub use consciousness_verify::{
+    settle_awakening, SettleAwakeningInput, SettleAwakeningOutcome,
 };
 pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};

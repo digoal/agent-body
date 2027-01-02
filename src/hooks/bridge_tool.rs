@@ -273,8 +273,10 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             ) {
                 return Some(if esc.high_risk_dual_taint { decision_deny(esc.reason) } else { decision_ask(esc.reason) });
             }
-            // Reflex Bus：若启用了冻结窗口/时序策略/数字员工绑定/角色包红线，交由带 storage 的慢路径校验
-            if crate::hooks::reflex_bus::has_active_mutating_policy(cfg, cwd) {
+            // Reflex Bus：若启用了冻结窗口/时序策略/数字员工绑定/角色包红线，或携带显式 idempotency_key / deid:，交由带 storage 的慢路径校验
+            let caller_ident = crate::hooks::bridge_clients::payload_agent_identity(payload);
+            let caller_opt = (!caller_ident.agent_id.is_empty()).then_some(caller_ident.agent_id.as_str());
+            if crate::hooks::reflex_bus::has_active_mutating_policy_for_call(cfg, cwd, args, caller_opt) {
                 return None;
             }
             let lb_cfg = cfg.runtime.loop_breaker_config();
@@ -534,7 +536,15 @@ pub(super) fn handle_pre_tool_with_storage(
             return decision_ask(esc.reason);
         }
         if let Some(d) = check_mutating_reflex_decision(
-            cfg, storage, payload, eff_session, &lower, &args, cwd, caller_agent.unwrap_or("hook"),
+            cfg,
+            storage,
+            payload,
+            eff_session,
+            &lower,
+            &args,
+            cwd,
+            caller_agent.unwrap_or("hook"),
+            caller_agent,
         ) {
             return d;
         }
@@ -580,7 +590,15 @@ pub(super) fn handle_pre_tool_with_storage(
             return if esc.high_risk_dual_taint { decision_deny(esc.reason) } else { decision_ask(esc.reason) };
         }
         if let Some(d) = check_mutating_reflex_decision(
-            cfg, storage, payload, eff_session, &lower, &args, cwd, caller_agent.unwrap_or("hook"),
+            cfg,
+            storage,
+            payload,
+            eff_session,
+            &lower,
+            &args,
+            cwd,
+            caller_agent.unwrap_or("hook"),
+            caller_agent,
         ) {
             return d;
         }
@@ -1054,5 +1072,82 @@ mod tests {
         assert!(crate::hooks::prescription::pop_rx_cache(&payload).is_none());
         let ask = check_budget_guard(&cfg, &payload, &sid);
         assert_eq!(ask.as_ref().and_then(|v| v["decision"].as_str()), Some("ask"));
+    }
+
+    #[test]
+    fn wave19_run_command_idempotency_key_exits_fast_path_and_blocks_duplicate() {
+        use crate::hooks::idempotency_guard::{
+            record_execution_outcome, IdempotencyCheckInput, DEFAULT_IDEMPOTENCY_TTL_SECS,
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let (ledger, wm) = test_stores(&tmp);
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        let storage = Storage::open(&tmp.path().join("idem_hook.db")).unwrap();
+        let yield_none = evaluate_auto_yield(Some("off"), "claude", None);
+
+        let plain_payload = json!({
+            "conversationId": "sess-idem-w19",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "echo hello" }
+            }
+        });
+        assert!(
+            try_pre_tool_fast_with_yield(
+                BridgeClient::Claude,
+                &plain_payload,
+                &cfg,
+                &ledger,
+                &wm,
+                &yield_none,
+            )
+            .is_some(),
+            "plain run_command without idempotency_key must stay on fast path"
+        );
+
+        let idem_args = json!({
+            "CommandLine": "echo deploy-once",
+            "idempotency_key": "w19-deploy-001"
+        });
+        let idem_payload = json!({
+            "conversationId": "sess-idem-w19",
+            "toolCall": {
+                "name": "run_command",
+                "args": idem_args
+            }
+        });
+        assert!(
+            try_pre_tool_fast_with_yield(
+                BridgeClient::Claude,
+                &idem_payload,
+                &cfg,
+                &ledger,
+                &wm,
+                &yield_none,
+            )
+            .is_none(),
+            "run_command with explicit idempotency_key must fall back to slow path"
+        );
+
+        let anon_id = crate::body::AgentIdentity::anonymous().agent_id;
+        let idem_input = IdempotencyCheckInput {
+            server: &anon_id,
+            tool: "run_command",
+            args: &idem_args,
+            caller_scope: "sess-idem-w19",
+            header_key: Some("w19-deploy-001"),
+            ttl_secs: DEFAULT_IDEMPOTENCY_TTL_SECS,
+            brain_client: &anon_id,
+        };
+        record_execution_outcome(&storage, &idem_input, true).unwrap();
+
+        let res = handle_pre_tool_with_storage(&idem_payload, &cfg, &storage);
+        assert_eq!(res["decision"], "deny", "expected duplicate deny, got {res}");
+        assert!(
+            res["reason"].as_str().unwrap_or("").contains("Duplicate mutating tool call"),
+            "unexpected reason: {res}"
+        );
     }
 }

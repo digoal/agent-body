@@ -583,6 +583,22 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         attribution_mode: AttributionMode::DeterministicVerified,
         data_sources: &["hook_telemetry(kind=shift_handover_chain)"],
     },
+    FeatureKpiContract {
+        id: "consciousness_negentropy",
+        owner_module: "body/consciousness",
+        primary_kpi: "DMN 静息/Tier-0 自愈/点火投递与真逆熵结晶健康率>=85%",
+        counter_metric: "无实证反刍隔离/注入拦截/驱动错误率<=15%",
+        min_sample_size: 6,
+        baseline: 0.65,
+        target: 0.85,
+        counter_redline: 0.15,
+        token_saving_claim: false,
+        max_avg_injected_tokens: 80,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["hook_telemetry(kind=consciousness_negentropy)"],
+    },
 ];
 
 /// 单个特征的评估记分卡
@@ -716,7 +732,9 @@ pub fn decide_feature_verdict_with_overhead(
     if sample_size < contract.min_sample_size {
         return FeatureVerdict::InsufficientData;
     }
-    let primary = primary_value.unwrap_or(0.0);
+    let Some(primary) = primary_value else {
+        return FeatureVerdict::InsufficientData;
+    };
     let counter = counter_value.unwrap_or(0.0);
     let counter_breached = counter > contract.counter_redline + 1e-9;
     let negative_net_tokens = contract.token_saving_claim && net_tokens < 0;
@@ -990,8 +1008,9 @@ mod tests {
             "digital_employee_ops",
             "reflex_activation_bus",
             "shift_handover_chain",
+            "consciousness_negentropy",
         ];
-        assert_eq!(FEATURE_CATALOG.len(), 26);
+        assert_eq!(FEATURE_CATALOG.len(), 27);
         let mut seen = BTreeSet::new();
         for (c, exp_id) in FEATURE_CATALOG.iter().zip(expected.iter()) {
             assert_eq!(c.id, *exp_id);
@@ -1049,6 +1068,15 @@ mod tests {
         assert_eq!(
             decide_feature_verdict(c, 60, 60, 60, Some(0.70), Some(0.05), 0),
             FeatureVerdict::Neutral
+        );
+    }
+
+    #[test]
+    fn decide_verdict_none_primary_returns_insufficient_data() {
+        let c = find_feature_contract("saga_lifecycle").expect("saga_lifecycle contract");
+        assert_eq!(
+            decide_feature_verdict(c, 25, 25, 25, None, None, 0),
+            FeatureVerdict::InsufficientData
         );
     }
 

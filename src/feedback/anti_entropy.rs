@@ -236,8 +236,8 @@ impl AntiEntropyEngine {
             return Ok(rep);
         }
 
-        // 0. 正式写入前自动生成 CoW 状态分支快照（仅文件型 SQLite；fail-safe 不阻断零破坏修复）
-        if before.total_defects > 0 {
+        // 0. 正式写入前自动生成 CoW 状态分支快照（仅当存在可执行 L1 动作且为文件型 SQLite；fail-safe 不阻断零破坏修复）
+        if !rep.planned_actions.is_empty() {
             match crate::storage::state_branch::StateBranchManager::create_pre_mutation_branch(
                 storage,
                 "anti-entropy-repair",
@@ -284,7 +284,20 @@ impl AntiEntropyEngine {
                 DEFAULT_STAT_REFRESH_MAX_BYTES,
             ) {
                 Ok(Some(_)) => rep.drifted_assets_refreshed += 1,
-                Ok(None) => {}
+                Ok(None) => {
+                    match super::anti_entropy_ops::sync_oversized_drifted_asset_stat(
+                        storage,
+                        path,
+                        DEFAULT_STAT_REFRESH_MAX_BYTES,
+                    ) {
+                        Ok(true) => rep.drifted_assets_refreshed += 1,
+                        Ok(false) => {}
+                        Err(e) => rep.warnings.push(redact_msg(&format!(
+                            "同步超大漂移资产元数据失败 ({}): {}",
+                            path, e
+                        ))),
+                    }
+                }
                 Err(e) => rep.warnings.push(redact_msg(&format!(
                     "刷新漂移资产失败 ({}): {}",
                     path, e

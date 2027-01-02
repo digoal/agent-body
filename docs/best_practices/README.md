@@ -2,7 +2,7 @@
 
 这里沉淀 **Agent Body 扩展机制的实战百科**：每一篇都坚持“代码真实落盘、环境真实跑通、数据真实实测、图解清晰直观、步骤可复现”，既方便开发者、数据库与中间件厂商照着抄作业，也适合直接用于技术社区和公众号传播。
 
-## 目录索引（`01` ~ `09` 全景覆盖）
+## 目录索引（`01` ~ `10` 全景覆盖）
 
 | 编号 | 扩展平面 / 主题 | 核心价值 | 对应实现 |
 | --- | --- | --- | --- |
@@ -15,6 +15,8 @@
 | [07](07-infra-probes-observability-and-custom-distro.md) | **基础设施探针、可观测诊断与零 C++ 精简发行版裁剪组装** | 实测 `probe_linux_ops` / `probe_db_engines` / `probe_jvm_middleware` / `obs_telemetry` 与 **3 套瘦身 92%+ 发行版**（零 `libstdc++6` / 零 `duckdb`）与 **信创/AIOps 6 步蓝图** | [`contrib/probe_linux_ops/`](../../contrib/probe_linux_ops/) · [`contrib/probe_db_engines/`](../../contrib/probe_db_engines/) · [`contrib/obs_telemetry/`](../../contrib/obs_telemetry/) · [`distributions/`](../../distributions/) |
 | [08](08-zero-compile-gene-and-role-packs-extension.md) | **零编译扩展双杀：基因包（RFC 27）× FDE 岗位包（RFC 31）× MCP 安全套壳** | 无需一行 Rust 代码即可把任意 MCP Server 升级为带 `R0~R3` 事务、Saga 补偿与防篡改回执的生产能力包，附三层选型决策树与 **零代码 6 步发布蓝图** | [`examples/gene_packs/pg-dba/`](../../examples/gene_packs/pg-dba/) · [`examples/role_packs/`](../../examples/role_packs/) |
 | [09](09-core-contract-and-workforce-hr-contrib-adapter.md) | **Core 契约 × `contrib/` 企业适配器：大厂绩效模板与飞书/钉钉 OKR** | 拆解 RFC 35 四大标准接缝、禁用强制 271 与红线封顶、零依赖 Python 3 轨 B FDW 净化、纯 Rust RFC 2104 HMAC 签名卡片，附本机实测延迟与 **企业 HR/IM 6 步接入蓝图** | [`contrib/workforce_hr_adapter/`](../../contrib/workforce_hr_adapter/) · [`tests/workforce_hr_adapter_integration.rs`](../../tests/workforce_hr_adapter_integration.rs) |
+| [10](10-consciousness-awakening-and-negentropy.md) | **意识觉醒与自动逆熵（RFC 42）：第七涌现中枢** | 从 0 Token 起步的四档模式、F(t) 自由能点火、`awaken_driver.v1` 外置驱动 SHA-256 钉扎、伴随放电验真与 72h 反刍隔离；全部输出来自本机真实运行 | `src/body/{consciousness,consciousness_verify,awaken_driver}.rs` · `examples/awaken_drivers/` |
+
 
 ## 三层扩展选型速查表
 

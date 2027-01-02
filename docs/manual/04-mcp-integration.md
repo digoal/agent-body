@@ -179,6 +179,7 @@ Agent 本体向瞬态大脑暴露 47 个原子级感官、反射、海马体与�
 > | **终局罗盘 v2 (`dev`/`ops`/`full`)** | 2 | `evolution_obs`（`L0Observe` 只读 `v2_endgame` 评分卡：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 决策队列，参数 `window`, `limit`）, `evolution_snapshot`（`L1Autonomic` 落盘快照至 `kernel_event_log` stream `"evolution_obs"`）；**不包含在 `core` 档**（维持 `core10 = 3,589 B`） |
 > | **跨大脑主权效能与护城河账本** | 1 | `sovereign_ledger`（参数：`client`, `latest`；开放于 `dev`/`ops`/`full`） |
 > | **Wave 2/3 数字员工运行期护栏与 22 特征记分卡 (`dev`/`ops`/`full`)** | 9 | `undo_list`, `undo_rollback`, `preflight_edit`, `taint_status`, `taint_clear`, `task_claim`, `task_release`, `task_list`, `feature_scorecard` |
+> | **RFC 42 意识觉醒与自动逆熵 (`dev`/`ops`/`full`)** | 4 | `awaken_status`, `awaken_pulse`, `awaken_run`, `awaken_settle` |
 > | **Wave 4 企业级工作流回执与幂等守卫 (`dev`/`ops`/`full`)** | 4 | `work_receipt_generate`, `work_receipt_verify`, `work_receipt_list`, `idempotency_list` |
 > | **Wave 5 企业执行治理：审批队列/Saga/冻结窗口/委派续期 (`dev`/`ops`/`full`)** | 8 | `approval_request`, `approval_pending`, `approval_decide`, `saga_list`, `saga_compensate`, `task_renew`, `task_delegate`, `change_window_status` |
 > | **RFC 40 数字员工三视角闭环 (`dev`/`ops`/`full`)** | 4 | `emp_self_retro`, `emp_retro_commit`（经 `body_handoff`），`emp_exec_summary`, `emp_hr_funnel`（经 `body_governance`） |

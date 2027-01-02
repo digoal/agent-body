@@ -88,9 +88,19 @@ pub(super) fn check_mutating_reflex_decision(
     args: &Value,
     cwd: Option<&str>,
     client: &str,
+    employee_ref: Option<&str>,
 ) -> Option<Value> {
-    use crate::hooks::reflex_bus::{check_mutating_reflex_for_bridge, ReflexDecision};
-    match check_mutating_reflex_for_bridge(cfg, storage, sid, lower, args, cwd, client) {
+    use crate::hooks::reflex_bus::{check_mutating_reflex_for_bridge_with_employee, ReflexDecision};
+    match check_mutating_reflex_for_bridge_with_employee(
+        cfg,
+        storage,
+        sid,
+        lower,
+        args,
+        cwd,
+        client,
+        employee_ref,
+    ) {
         ReflexDecision::Allow => None,
         ReflexDecision::Warn(msg) => {
             append_rx_cache(payload, &msg);

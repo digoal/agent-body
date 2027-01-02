@@ -52,7 +52,7 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_cli_usage_error(err_lower, t0) {
         return Some(rx);
     }
-    if let Some(rx) = diagnose_local_http_auth_or_curl_error(err_lower, t0) {
+    if let Some(rx) = diagnose_local_http_auth_or_curl_error(args, err_lower, t0) {
         return Some(rx);
     }
     if let Some(rx) = diagnose_sqlite_schema_or_sql_error(err_lower, t0) {
@@ -68,6 +68,12 @@ pub(super) fn diagnose_extended_rules(
         return Some(rx);
     }
     if let Some(rx) = diagnose_rust_env_or_import_error(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_playwright_timeout_or_locator_error(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_claude_auto_mode_unchecked(err_lower, t0) {
         return Some(rx);
     }
     if let Some(rx) = diagnose_python_script_traceback(args, err_lower, t0) {
@@ -477,14 +483,26 @@ fn diagnose_cli_usage_error(err_lower: &str, t0: Instant) -> Option<FailureRecov
 }
 
 fn diagnose_local_http_auth_or_curl_error(
+    args: &Value,
     err_lower: &str,
     t0: Instant,
 ) -> Option<FailureRecoveryPrescription> {
-    let is_curl = err_lower.contains("curl") || err_lower.contains("exited with code 22");
+    let cmd_lower = args
+        .get("CommandLine")
+        .or_else(|| args.get("command"))
+        .or_else(|| args.get("cmd"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_curl = err_lower.contains("curl")
+        || cmd_lower.contains("curl")
+        || err_lower.contains("exited with code 22");
     let is_http_fail = err_lower.contains("401")
         || err_lower.contains("403")
         || err_lower.contains("unauthorized")
         || err_lower.contains("code 22")
+        || err_lower.contains("code 7")
+        || err_lower.contains("exit_code=7")
         || err_lower.contains("failed to connect");
     if !(is_curl && is_http_fail) {
         return None;
@@ -535,15 +553,6 @@ fn diagnose_python_inline_script_error(
     err_lower: &str,
     t0: Instant,
 ) -> Option<FailureRecoveryPrescription> {
-    let is_inline_py =
-        err_lower.contains("file \"<string>\"") || err_lower.contains("file \"<stdin>\"");
-    let is_adhoc_py_tb = err_lower.contains("traceback (most recent call last):")
-        && (err_lower.contains("syntaxerror:")
-            || err_lower.contains("indentationerror:")
-            || err_lower.contains("jsondecodeerror"));
-    if !(is_inline_py || is_adhoc_py_tb) {
-        return None;
-    }
     let cmd_lower = args
         .get("CommandLine")
         .or_else(|| args.get("command"))
@@ -551,6 +560,26 @@ fn diagnose_python_inline_script_error(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let is_inline_py =
+        err_lower.contains("file \"<string>\"") || err_lower.contains("file \"<stdin>\"");
+    let is_adhoc_py_tb = err_lower.contains("traceback (most recent call last):")
+        && (err_lower.contains("syntaxerror:")
+            || err_lower.contains("indentationerror:")
+            || err_lower.contains("jsondecodeerror"));
+    let is_inline_py_cmd = cmd_lower.contains("python3 -")
+        || cmd_lower.contains("python -")
+        || cmd_lower.contains("python3 -c")
+        || cmd_lower.contains("python -c");
+    let is_truncated_py_stdlib_tail = (err_lower.contains("file \"/usr/lib/python")
+        || err_lower.contains("json.decoder.jsondecodeerror:"))
+        && (err_lower.contains("jsondecodeerror")
+            || err_lower.contains("syntaxerror:")
+            || err_lower.contains("keyerror:")
+            || err_lower.contains("typeerror:")
+            || err_lower.contains("valueerror:"));
+    if !(is_inline_py || is_adhoc_py_tb || is_inline_py_cmd || is_truncated_py_stdlib_tail) {
+        return None;
+    }
     if err_lower.contains("pytest")
         || err_lower.contains("unittest")
         || cmd_lower.contains("pytest")
@@ -558,7 +587,8 @@ fn diagnose_python_inline_script_error(
     {
         return None;
     }
-    let has_py_err = err_lower.contains("syntaxerror:")
+    let has_py_err = (is_inline_py && err_lower.contains("traceback (most recent call last):"))
+        || err_lower.contains("syntaxerror:")
         || err_lower.contains("indentationerror:")
         || err_lower.contains("nameerror:")
         || err_lower.contains("attributeerror:")
@@ -566,7 +596,13 @@ fn diagnose_python_inline_script_error(
         || err_lower.contains("indexerror:")
         || err_lower.contains("keyerror:")
         || err_lower.contains("typeerror:")
-        || err_lower.contains("jsondecodeerror");
+        || err_lower.contains("jsondecodeerror")
+        || err_lower.contains("runtimeerror:")
+        || err_lower.contains("assertionerror:")
+        || err_lower.contains("oserror:")
+        || err_lower.contains("filenotfounderror:")
+        || err_lower.contains("unicodedecodeerror:")
+        || err_lower.contains("zerodivisionerror:");
     if !has_py_err {
         return None;
     }
@@ -663,6 +699,61 @@ fn diagnose_rust_env_or_import_error(
         root_cause: "Rust 导入路径、依赖解析或所有权移动错误".to_string(),
         recovery_actions: vec![
             "E0432/E0433: 核对 `use` 路径与 feature；依赖错: 查 Cargo.toml/版本；E0382: 改用借用或 clone".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_playwright_timeout_or_locator_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    let is_pw = err_lower.contains("playwright");
+    let is_pw_err = err_lower.contains("timeouterror")
+        || err_lower.contains("waiting until \"networkidle\"")
+        || err_lower.contains("waiting for element to be visible")
+        || err_lower.contains("element is not visible");
+    if !(is_pw && is_pw_err) {
+        return None;
+    }
+    let (root_cause, action) = if err_lower.contains("networkidle") {
+        (
+            "Playwright 页面加载等待 networkidle 超时（SSE/长连接页面不会进入 networkidle）",
+            "将 page.goto(..., wait_until=\"networkidle\") 改为 wait_until=\"domcontentloaded\" 并配合 page.wait_for_selector(...) 等待关键 DOM",
+        )
+    } else {
+        (
+            "Playwright 定位器等待元素可见或交互超时",
+            "确认目标页签/面板已切换激活且 DOM 已挂载（使用 wait_for_selector(..., state=\"visible\")），勿原样重复 click()",
+        )
+    };
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR".to_string(),
+        target: "playwright:browser".to_string(),
+        root_cause: root_cause.to_string(),
+        recovery_actions: vec![action.to_string()],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_claude_auto_mode_unchecked(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("auto_mode_unchecked")
+        || err_lower.contains("auto mode could not check")
+        || err_lower.contains("auto mode can't check"))
+    {
+        return None;
+    }
+    Some(FailureRecoveryPrescription {
+        failure_kind: "CLAUDE_AUTO_MODE_UNCHECKED".to_string(),
+        target: "claude:permission_mode".to_string(),
+        root_cause: "无头 Claude Code 的 Auto mode 分类器未放行部分工具动作，导致命令返回非零退出码".to_string(),
+        recovery_actions: vec![
+            "改用显式 `--permission-mode plan` / `--allowedTools`，或将只读排查改由 `Read`/`Grep` 工具完成以避开 Auto mode 的 Bash 拦截".to_string(),
         ],
         lease_downgraded: false,
         elapsed_us: t0.elapsed().as_micros(),
@@ -1172,5 +1263,97 @@ mod tests {
         let rx_nested = run_ext("make[1]: *** [Makefile:12: build] Error 2")
             .expect("MAKE_TARGET_FAILED nested");
         assert_eq!(rx_nested.failure_kind, "MAKE_TARGET_FAILED");
+    }
+
+    #[test]
+    fn test_wave18_diagnose_playwright_and_claude_auto_mode_and_inline_runtime() {
+        let pw_net = "Traceback (most recent call last):\n  File \"audit.py\", line 10\nplaywright._impl._errors.TimeoutError: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18766/\", waiting until \"networkidle\"";
+        let rx = run_ext(pw_net).expect("PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR networkidle");
+        assert_eq!(rx.failure_kind, "PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR");
+        assert_eq!(rx.target, "playwright:browser");
+        assert!(rx.root_cause.contains("networkidle"));
+
+        let pw_vis = "Traceback (most recent call last):\nplaywright._impl._errors.TimeoutError: Locator.click: Timeout 30000ms exceeded.\n- element is not visible";
+        let rx_vis = run_ext(pw_vis).expect("PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR locator");
+        assert_eq!(rx_vis.failure_kind, "PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR");
+        assert!(rx_vis.recovery_actions[0].contains("wait_for_selector"));
+
+        let claude_err = "Duration: 30s\nCommand exited with code 1.\nError: Auto mode could not check some actions Claude tried, so they did not run: Bash. [auto_mode_unchecked]";
+        let rx_claude = run_ext(claude_err).expect("CLAUDE_AUTO_MODE_UNCHECKED");
+        assert_eq!(rx_claude.failure_kind, "CLAUDE_AUTO_MODE_UNCHECKED");
+        assert_eq!(rx_claude.target, "claude:permission_mode");
+
+        let inline_rt = "Traceback (most recent call last):\n  File \"<stdin>\", line 18, in <module>\nRuntimeError: pattern not found";
+        let rx_inline = run_ext(inline_rt).expect("PYTHON_INLINE_SCRIPT_ERROR RuntimeError");
+        assert_eq!(rx_inline.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let pytest_assert = "Traceback (most recent call last):\n  File \"<stdin>\", line 2\nAssertionError: expected 1 == 2";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "pytest -q"}),
+            &pytest_assert.to_lowercase(),
+            pytest_assert,
+            Instant::now(),
+        )
+        .is_none());
+
+        let claude_trunc = "Command exited with code 1.\nError: Auto mode can't check actions in thi\n...";
+        let rx_trunc = run_ext(claude_trunc).expect("CLAUDE_AUTO_MODE_UNCHECKED truncated");
+        assert_eq!(rx_trunc.failure_kind, "CLAUDE_AUTO_MODE_UNCHECKED");
+
+        let inline_trunc = "Traceback (most recent call last):\n  File \"<stdin>\", line 12, in <module>\n  File \"/usr/lib/python3.11/json/__init__.py\", line 346, in loads";
+        let rx_it = run_ext(inline_trunc).expect("PYTHON_INLINE_SCRIPT_ERROR truncated traceback");
+        assert_eq!(rx_it.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
+
+        let pytest_trunc = "Traceback (most recent call last):\n  File \"<stdin>\", line 12, in <module>";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 -m unittest"}),
+            &pytest_trunc.to_lowercase(),
+            pytest_trunc,
+            Instant::now(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn wave20_diagnose_silent_curl_exit_7_and_truncated_python_tail() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let curl_err = "Duration: 3m24s\nCommand exited with code 7.\n\nCommand output:\nactive";
+        let rx_curl = diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"CommandLine": "cargo build && curl -sf http://127.0.0.1:8756/healthz"}),
+            &curl_err.to_lowercase(),
+            curl_err,
+            Instant::now(),
+        )
+        .expect("curl exit 7 must match");
+        assert_eq!(rx_curl.failure_kind, "LOCAL_HTTP_AUTH_OR_CURL_ERROR");
+
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"CommandLine": "echo hello"}),
+            &curl_err.to_lowercase(),
+            curl_err,
+            Instant::now(),
+        )
+        .is_none());
+
+        let py_tail = "Command exited with code 1.\n...\n  File \"/usr/lib/python3.13/json/decoder.py\", line 363, in raw_decode\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)";
+        let rx_py = diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"CommandLine": "echo hi"}),
+            &py_tail.to_lowercase(),
+            py_tail,
+            Instant::now(),
+        )
+        .expect("truncated python JSONDecodeError tail must match");
+        assert_eq!(rx_py.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
     }
 }

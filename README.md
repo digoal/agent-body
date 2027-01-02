@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体（宿主机具身底座）
 
 > **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计、可验收的物理身体。**  
-> **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh——让 AI 安全接入企业业务流程（工单 / CMDB / CI-CD / 数据库 / 研发运维），把对话模型变成**可上岗、可交接、可撤回、可追责、可验收**的 Agent 数字员工。
+> **六大生理器官 + 第七涌现中枢 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh，外加由它们涌现出的**第七中枢「意识觉醒 · 自动逆熵」**（RFC 42，默认 0 后台 Token）——让 AI 安全接入企业业务流程（工单 / CMDB / CI-CD / 数据库 / 研发运维），把对话模型变成**可上岗、可交接、可撤回、可追责、可验收**的 Agent 数字员工。
 
 [![Version](https://img.shields.io/badge/Version-v1.7.1-245A6B.svg)](docs/releases/v1.7.1.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
@@ -11,7 +11,7 @@
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**快速直达**：[赛道定位与竞品对比](docs/markdown/agent-body-landscape-and-advantages.md) · [系列演讲总览（6 讲专题）](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/index.html) · [深度技术演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/agent-body-deck.html) · [对外路演 PPT](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/presentation.html) · [安装手册](INSTALL.md) · [零重扫演进活地图](EVOLUTION_GUIDE.md) · [30 天 Canary 外测](docs/eval/CANARY-30D.md) · [评测归档](docs/eval/README.md)
+**快速直达**：[赛道定位与竞品对比](docs/markdown/agent-body-landscape-and-advantages.md) · [系列演讲总览（7 讲专题，含第 07 讲意识觉醒）](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/index.html) · [深度技术演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/agent-body-deck.html) · [对外路演 PPT](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/presentation.html) · [安装手册](INSTALL.md) · [零重扫演进活地图](EVOLUTION_GUIDE.md) · [30 天 Canary 外测](docs/eval/CANARY-30D.md) · [评测归档](docs/eval/README.md)
 
 ---
 
@@ -54,7 +54,7 @@
 | **业务变更前盲操作、改坏难撤回** | `preflight-edit` 单次合成返回协作锁、影响面爆炸半径与历史踩坑记忆；`undo_checkpoint` v2 写前自动落盘 `<=2 MiB` 微快照（`0700/0600`），支持单文件与 `group_id` 多文件成组原子回滚（记录 `existed_before` 兼容删新建文件，默认 `dry_run=true`） | `agent-body body preflight-edit <path>` · `body undo-list` · `body undo-rollback --group-id <id> --apply` |
 | **无人值守跑飞（死循环 / 未验证提交 / 超预算）** | 三道运行期护栏独立于主模型：`loop_breaker` 阻断同失败命令（3 次）或编辑震荡（4 次）；`verify_gate` 在 `git commit`/`push` 或 Stop 时校验脏源码（默认 `warn`，文案 `[agent-body 验证门禁]`）；`budget_guard` 在 80% 预警、100% 请求人工确认（`[agent-body 预算护栏]`） | 自动随 Hook 生效 · `config.toml` 配置阈值与模式（`off\|warn\|strict`） |
 | **多数字员工并发撞车与责任无法追溯** | `task_claim` 原子任务认领（带单调 `fencing_token`，双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）+ 协作锁/WFG 死锁雷达 + 中央 PDP（`L0~L3`，`P99=28µs`）+ `L1/L2` 双域不可抵赖审计 + 可选 `shim` OS 命令快路径 | `agent-body body task-claim\|task-release\|task-list` · `agent-body shim install`（**`p50=1µs / p99=21µs`**） |
-| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 26 项特征记分卡（`FEATURE_CATALOG`）** + Wave 4/5/6 企业业务流程与数字员工闭环：FDE 角色包 + `pass^k` + Shadow 转正 → A2A-Lite 名片与班次交接（`card` / `shift-dispatch` / `shift-complete`）→ **零 Token 热路径反射总线（`reflex_bus`）** → **`SessionStart` 回执自动验签** → OKR/360/HR Adapter，**0 额外 LLM Token** 输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）、4 态 **`EvolutionAction`**（`keep`/`tune`/`wire`/`demote_or_retire`）、激活率与慢漂移告警 | `agent-body body evolution --features` · `body emp {card,shift-dispatch,shift-complete}` · `body receipt` · `body approval-pending` · `body saga-list` · `body change-window-status` · `GET /api/v1/body/{feature-scorecard,receipts,idempotency,approvals/pending,sagas,change-window,delegations}` |
+| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 27 项特征记分卡（`FEATURE_CATALOG`）** + Wave 4/5/6 企业业务流程与数字员工闭环：FDE 角色包 + `pass^k` + Shadow 转正 → A2A-Lite 名片与班次交接（`card` / `shift-dispatch` / `shift-complete`）→ **零 Token 热路径反射总线（`reflex_bus`）** → **`SessionStart` 回执自动验签** → OKR/360/HR Adapter，**0 额外 LLM Token** 输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）、4 态 **`EvolutionAction`**（`keep`/`tune`/`wire`/`demote_or_retire`）、激活率与慢漂移告警 | `agent-body body evolution --features` · `body emp {card,shift-dispatch,shift-complete}` · `body receipt` · `body approval-pending` · `body saga-list` · `body change-window-status` · `GET /api/v1/body/{feature-scorecard,receipts,idempotency,approvals/pending,sagas,change-window,delegations}` |
 
 ### 企业业务流程分层与边界声明（严守“递弱代偿”）
 
@@ -98,9 +98,9 @@ agent-body init --client claude --profile core
 | 档位 | 原生工具数 | `tools/list` 体积 | `body_state` 可用 action | 适用场景 |
 |---|---:|---:|---:|---|
 | **`core`（默认；兼容别名 `minimal`）** | **10** | **`4,024 B`**（含 `annotations`，较 `full` `70,578 B` 省 **`94.3%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
-| **`dev`** | **21** | **`29,195 B`**（省 **`55.5%`**） | **`74`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡（经 4 个领域工具暴露） |
-| **`ops`** | **23** | **`32,427 B`**（省 **`50.6%`**） | **`101`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理（经 4 个领域工具暴露） |
-| **`full`** | **47** | `64.1 KB` (`65,665 B`) | **`101`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
+| **`dev`** | **21** | **`29,195 B`**（省 **`55.5%`**） | **`78`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡（经 4 个领域工具暴露） |
+| **`ops`** | **23** | **`32,427 B`**（省 **`50.6%`**） | **`105`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理（经 4 个领域工具暴露） |
+| **`full`** | **47** | `64.1 KB` (`65,665 B`) | **`105`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
 
 **跨客户端执行力三档诚实分级**（绝不虚报边界强度，`SovereignLedger` 实时审计）：
 
@@ -121,7 +121,7 @@ agent-body shim install --dry-run
 agent-body shim install
 export PATH="$HOME/.agent-body/shims:$PATH" && agent-body shim status   # 仅对当前会话或目标客户端启动环境生效
 
-# C. 启动单二进制 Web 2.0 指挥舱（12 大顶层视图 / 16 大功能工作台 + 7 幕离线剧场）
+# C. 启动单二进制 Web 2.0 指挥舱（12 大顶层视图 / 16 大功能工作台 + 8 幕离线剧场）
 agent-body web --port 8765
 ```
 
@@ -163,6 +163,34 @@ $ agent-body body vitals
 ```
 
 </details>
+
+---
+
+## 旗舰特性：第七涌现中枢 · 意识觉醒，自动逆熵（RFC 42）
+
+> **人脑里那个喃喃自语的声音，不是谁在说话，而是系统在对账。** Agent 本体要学的不是“多想”，而是“对账”，并且**不对自己撒谎**。
+
+![意识觉醒 · 自动逆熵：从人脑 DMN 到 agent-body 第七涌现中枢](docs/markdown/svg/consciousness-dmn-negentropy.svg)
+
+六个生理器官各自产生信号（冲突记忆、反熵缺陷、稳态惩罚、重复失败、跨类型记忆交汇）。第七中枢不新增器官、不新增表，只把这些信号汇成一个自由能标量 **F(t)**，越过阈值 **θ=72** 才点火；点火后的“冲动”要回流、过**伴随放电验真**，才允许结晶为长期记忆。
+
+| 你关心的 | 答案 |
+|---|---|
+| **多烧 Token 吗？** | 默认 `morning_epiphany` 模式 **0 后台 LLM 调用**；点火后仅把 **≤280 B** 冲动搭在下一次 `body_brief` 上，且每条只投递一次 |
+| **Core 会内嵌模型吗？** | **不会**：0 内置 LLM SDK / 0 新表 / 0 新 SPI / 0 新 MCP 工具；思考交给 SHA-256 钉扎的外置 `awaken_driver.v1` 驱动（[示例库](examples/awaken_drivers/README.md)） |
+| **怎么防“自己骗自己”？** | 独白先脱敏 + 注入扫描，再核验证据锚点是否真实存在；无真实锚点 → `quarantined_rumination`，**不写长期记忆**，冷却 72h |
+| **能开到多自主？** | 四档：`somatic_only` → `morning_epiphany`（默认）→ `local_subconscious` → `active_monologue`（日预算 16000，超支自动降级） |
+
+```bash
+agent-body body awaken status --json          # F(t)、分项张力、模式、Token 热力学账本
+agent-body body awaken pulse --dry-run true   # 一次 0-Token 躯体脉冲演练
+agent-body body awaken drivers                # 外置驱动清单与 SHA-256 验签状态
+agent-body demo run scene-8                   # 第 8 幕：意识觉醒与自动逆熵剧场
+```
+
+- **多端一致**：CLI `body awaken *` · MCP `body_state` 的 `awaken_{status,pulse,run,settle}` · REST `/api/v1/body/awaken/*` · WebUI 顶栏徽标与 `#view-body` DMN 工作台 · Prometheus 5 项计数器 · Scorecard `#27`。
+- **深入阅读**：[思想：那个声音是谁](docs/idea_doc/06-consciousness-awakening-and-negentropy-philosophy.md) · [设计规约](docs/design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md) · [最佳实践](docs/best_practices/10-consciousness-awakening-and-negentropy.md) · [第 07 讲演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/07-consciousness-awakening-and-negentropy.html)。
+- **边界声明**：不宣称产生主观意识体验，只复现 DMN 的功能结构（静息持续 / 误差驱动 / 自产信号核验）；验真保证“无真实锚点的念头进不了长期记忆”，不保证结论一定正确。
 
 ---
 
@@ -255,16 +283,16 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `101` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1724 项全工作区自动化测试基线**（`71` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **规模与纯度** | `27` 顶层模块 · `47` MCP（`core=10` 冻结 / `dev=21` / `ops=23` / `full=47`；`body_state` `105` actions 已拆分为 4 领域工具并保留 Thin Facade） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `13` `contrib/` | `make evolution-check` / `make arch-check` |
+| **测试与门禁** | **1781 项全工作区自动化测试基线**（`72` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
-| **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **12 视图 / 16 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
+| **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **12 视图 / 16 工作台**与 18 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1724 项测试
-make verify-webui                 # Playwright WebUI 12 视图 / 16 工作台 + 7 幕剧场 + 老库迁移 E2E
+RUST_TEST_THREADS=1 make test     # 全工作区 1781 项测试
+make verify-webui                 # Playwright WebUI 12 视图 / 16 工作台 + 8 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
 
@@ -273,7 +301,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 ## 版本演进亮点（`v1.2 → v1.3 → v1.4 → v1.5 → v1.6`）
 
 - **`v1.7.0`（Wave 6–9）— 生产实证加固与单机收口版**：汇总 RFC 37–41（热路径反射总线与班次交接、OIDC/SSO + IM 双向审批 + 多节点 HA、FDE 5 阶段交付工作台与 `fde_plugin.v1`、CEO/HR/Self 三视角闭环、分布式 Issue 飞轮 v2）、Wave 7（13 项 G1/G2 止血）、Wave 8（G3/G4/G5 脱敏瘦身/冷备恢复/诚实 ROI/`47/47` MCP `annotations`）及 Wave 9 单机收口（朴素 `memory add` IP/实体冲突自动检出、高危未验证破坏性经验零 Token 风险标注、`/healthz` & `/readyz` SQLite 真探活 `503`、僵尸锁本机 PID 安全回收、全新 `init` 默认 Ed25519 签名、`links/mod.rs` 拆解 `990L→355L`、`shell_guard*.rs` 去重瘦身 `3497L→2991L`）。详见 [docs/releases/v1.7.0.md](docs/releases/v1.7.0.md)。
-- **`v1.6.0`（RFC 30–36）— Wave 5、SeekDB/PG-TX 多租户加固、FDE 岗位包、数字员工运营与零 Token Issue 飞轮**：① 交付 **`contrib/mem_seekdb`**、PG-TX `FORCE RLS` 多租户加固与 **`docs/best_practices/` 01–09**；② 交付 **RFC 31 M1–M3 FDE 岗位包控制面**（`body role *`、WebUI Onboarding Studio / Gaps Flywheel、`--sanitize [--alias-map]` Fail-Closed 导出）与 **RFC 32–35 数字员工全栈**（DEID/OKR/KPI/360/影子实习租约及第 13 个周边扩展 **`contrib/workforce_hr_adapter`**）；③ 交付 **RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮**（`body issue-candidates` / `body issue-draft`、`ab-fp:<12hex>`、L0/L1/L2 Fail-Closed 隐私校验与 `skills/agent-body-issue-reporter/`）；④ 后续 **Wave 6 / RFC 37** 上线零 Token 热路径反射总线（`reflex_bus`）、A2A-Lite 名片与班次交接（`card`/`shift-dispatch`/`shift-complete`）、`SessionStart` 回执自动验签与 26 项特征记分卡 `EvolutionAction`，以及 **RFC 38** 企业连接器 v2.0（OIDC/SSO + 飞书/钉钉/Slack 双向 IM 审批网关 + 多节点 HA 主备选举）、**RFC 39** FDE 5 阶段交付工作台及 `fde_plugin.v1` 外置插件与 **RFC 40** 数字员工 CEO/HR/Self 三视角闭环（ROI 经济账 / HR 5 阶段人才漏斗与 SoD 安全 PIP / 零 Token 证据锚定自省与 `body_brief` 承诺履约，以及 **RFC 41** 分布式数字员工零 Token 自进化 Issue 飞轮 2.0，以及后续 **Wave 7** 可信底盘止血加固（13 项 G1/G2 修复）与 **Wave 8** 企业生产就绪版（G3 统一脱敏/存储瘦身/冷备恢复/插件隔离 + G4 诚实 CEO ROI/HR PIP/飞轮 v2 分母 + G5 MCP/REST/WebUI 契约与 `47/47` `annotations`），共 **71 套集成套件**）；⑤ 完成全栈审计 P0–P2 加固及 **macOS CI** FSEvents 规范化与导出目录符号链接祖先重叠校验修复。详见 [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)。
+- **`v1.6.0`（RFC 30–36）— Wave 5、SeekDB/PG-TX 多租户加固、FDE 岗位包、数字员工运营与零 Token Issue 飞轮**：① 交付 **`contrib/mem_seekdb`**、PG-TX `FORCE RLS` 多租户加固与 **`docs/best_practices/` 01–09**；② 交付 **RFC 31 M1–M3 FDE 岗位包控制面**（`body role *`、WebUI Onboarding Studio / Gaps Flywheel、`--sanitize [--alias-map]` Fail-Closed 导出）与 **RFC 32–35 数字员工全栈**（DEID/OKR/KPI/360/影子实习租约及第 13 个周边扩展 **`contrib/workforce_hr_adapter`**）；③ 交付 **RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮**（`body issue-candidates` / `body issue-draft`、`ab-fp:<12hex>`、L0/L1/L2 Fail-Closed 隐私校验与 `skills/agent-body-issue-reporter/`）；④ 后续 **Wave 6 / RFC 37** 上线零 Token 热路径反射总线（`reflex_bus`）、A2A-Lite 名片与班次交接（`card`/`shift-dispatch`/`shift-complete`）、`SessionStart` 回执自动验签与 26 项特征记分卡 `EvolutionAction`，以及 **RFC 38** 企业连接器 v2.0（OIDC/SSO + 飞书/钉钉/Slack 双向 IM 审批网关 + 多节点 HA 主备选举）、**RFC 39** FDE 5 阶段交付工作台及 `fde_plugin.v1` 外置插件与 **RFC 40** 数字员工 CEO/HR/Self 三视角闭环（ROI 经济账 / HR 5 阶段人才漏斗与 SoD 安全 PIP / 零 Token 证据锚定自省与 `body_brief` 承诺履约，以及 **RFC 41** 分布式数字员工零 Token 自进化 Issue 飞轮 2.0，以及后续 **Wave 7** 可信底盘止血加固（13 项 G1/G2 修复）与 **Wave 8** 企业生产就绪版（G3 统一脱敏/存储瘦身/冷备恢复/插件隔离 + G4 诚实 CEO ROI/HR PIP/飞轮 v2 分母 + G5 MCP/REST/WebUI 契约与 `47/47` `annotations`），共 **72 套集成套件**）；⑤ 完成全栈审计 P0–P2 加固及 **macOS CI** FSEvents 规范化与导出目录符号链接祖先重叠校验修复。详见 [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)。
 - **`v1.5.1` Wave 5（RFC 30）— 企业级执行治理与反虚胖止血**：在 **0 新表（`33`）/ 0 新顶层模块（`27`）/ 0 新 SPI（`66+13`）/ 0 新顶层 MCP（`47`，`core=10` / `7` actions / `3,589 B < 4 KiB` 冻结）/ 0 新顶层 CLI（`34`）** 约束下，完成：① Layer 0 止血校准（`aopcc_recovery`、`budget_guard`、`failure_taxonomy` 与 `work_receipt` 会话作用域、RFC 2104 `hmac_sha256`、`work_receipt_auto_on_close`）；② 新增 4 项 `FEATURE_CATALOG` 特征（`18 → 22`：`#19 temporal_policy_guard`、`#20 change_window_guard`、`#21 saga_lifecycle`、`#22 delegation_contract`）；③ RFC 28 领域工具扩充且每项紧凑 JSON `<= 4,014 B`（`body_handoff` `11a` / `2,844 B`、`body_governance` `dev=24a / ops=28a` / `3,612 B · 3,950 B`、`body_fact_write` `11a` / `3,929 B · 4,014 B`、`body_ops_state` `dev=22a / ops=39a` / `2,682 B · 3,853 B`）；④ 新增 8 个 `BodyCommands`（`approval-request`、`approval-pending`、`approval-decide`、`saga-list`、`saga-compensate`、`task-renew`、`task-delegate`、`change-window-status`）与 Web API（`GET /api/v1/body/{approvals/pending,sagas,change-window,delegations}`、`POST /api/v1/body/approvals/{request,decide}`）。详见 [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md)。
 - **`v1.5.1` 数字员工全栈审计加固补丁（Batch 1~3）**：① 安全与契约红线——`hooks bridge pre_tool` 对齐外发凭据拦截、`body_fact_write` 补齐 `label`/`name`/`description`/`fencing_token`（纯 Schema `<= 4,014 B` / wire `<= 4,035 B`）、`daemon` 全量 JSONL 日志、共享中文 Prompt Injection 规则、`body receipt --verify*` 篡改非零退出；② 检索/矛盾/污点/配置收敛——`fact` `"automation"` 路由收紧、CaMeL 持久化敏感路径覆盖 CI workflows / LaunchAgents / 客户端 hook 配置、`AGENT_BODY_HOME` 数据目录回退、`full` 档位 `body_state` 标记 `defer_loading: true`（`9 eager + 38 deferred`）、矛盾检测正向/复合禁止与反误报环境/主从角色护栏、离线 `--hybrid=false` Damerau 拼写容错、`pg_tx` SQLite 降级 `include_history`/`fact_key`/`L3_SQLITE_FALLBACK` 与 `links audit` 0 边诚实 `no_edges`；③ `evolution_manifest.py` 动态拦截过时工具数/Parity/档位计数并清零全仓文档漂移。详见 [docs/releases/v1.5.1.md](docs/releases/v1.5.1.md)。
 - **`v1.5.0` RFC 28 Phase 2 — `body_state` 4 领域内聚拆分与兼容转发层**：将 `body_state` 的 81 个 action 按职责互斥拆分为 `body_handoff`（9a）、`body_governance`（22a）、`body_fact_write`（11a）与 `body_ops_state`（39a）4 个高内聚领域 MCP 工具（`dev=21` / `ops=23` / `full=47`，每领域紧凑 JSON 均 `<= 3,966 B`），冻结 `core` 档位（10 工具 / `3,589 B < 4 KiB`）；保留 `body_state` 非破坏 Thin Facade 并仅在标准 MCP `result._meta.deprecated` 注入迁移提示（不篡改 `content[0].text`），PDP 与 `parity_api` 47/47 完全对齐。详见 [docs/releases/v1.5.0.md](docs/releases/v1.5.0.md) 与 [28-body-state-schema-slimming-rfc.md](docs/design_doc/28-body-state-schema-slimming-rfc.md)。
@@ -307,7 +335,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 | 类别 | 推荐入口 | 核心价值 |
 |---|---|---|
-| **思想哲学 (`docs/idea_doc/`)** | [00-comparative-advantage-origin.md](docs/idea_doc/00-comparative-advantage-origin.md) · [03-modular-body-architecture.md](docs/idea_doc/03-modular-body-architecture.md) · [04-agent-body-philosophy.md](docs/idea_doc/04-agent-body-philosophy.md) | 比较优势缘起 → 三位一体内核 → 「脑体分离 · Agent 本体」第一性原理 |
+| **思想哲学 (`docs/idea_doc/`)** | [00-comparative-advantage-origin.md](docs/idea_doc/00-comparative-advantage-origin.md) · [03-modular-body-architecture.md](docs/idea_doc/03-modular-body-architecture.md) · [04-agent-body-philosophy.md](docs/idea_doc/04-agent-body-philosophy.md) · [06-consciousness-awakening-and-negentropy-philosophy.md](docs/idea_doc/06-consciousness-awakening-and-negentropy-philosophy.md) | 比较优势缘起 → 三位一体内核 → 「脑体分离 · Agent 本体」第一性原理 → 意识觉醒与自动逆熵 |
 | **角色指南 (`docs/arch/`)** | [01-for-architects.md](docs/arch/01-for-architects.md)（架构师） · [02-for-developers.md](docs/arch/02-for-developers.md)（开发者） · [03-for-users.md](docs/arch/03-for-users.md)（用户与 Agent） | 存储 SPI/锁算法/NFR、27 模块与扩展 How-To、日常场景与作业六部曲 |
 | **演进与交付 (`docs/src_doc/`)** | [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) · [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md) · [development.md](docs/src_doc/development.md) · [progress.md](docs/src_doc/progress.md) · [product-boundaries-and-governance.md](docs/src_doc/product-boundaries-and-governance.md) | 零重扫活地图、活跃路线图、测试矩阵、进度总账与治理边界 |
 
@@ -322,7 +350,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 |---|---|
 | **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) · [05-architecture.md](docs/design_doc/05-architecture.md) · [06-api-spec.md](docs/design_doc/06-api-spec.md) · [07-data-model.md](docs/design_doc/07-data-model.md) · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) |
 | **安全、并发与图谱联邦** | [11-security-spec.md](docs/design_doc/11-security-spec.md) · [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md) · [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md) · [19-knowledge-network-and-graph-recall-spec.md](docs/design_doc/19-knowledge-network-and-graph-recall-spec.md) |
-| **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) |
+| **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) · [42-consciousness-awakening-and-autonomous-negentropy-spec.md](docs/design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md) |
 | **评测、微内核、可观测与总线** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) · [24-brain-body-bus-and-connectors-spec.md](docs/design_doc/24-brain-body-bus-and-connectors-spec.md) · [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) · [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md) · [27-reality-action-algebra-and-gene-packs-spec.md](docs/design_doc/27-reality-action-algebra-and-gene-packs-spec.md) · [28-body-state-schema-slimming-rfc.md](docs/design_doc/28-body-state-schema-slimming-rfc.md) · [29-sessions-envelope-unification.md](docs/design_doc/29-sessions-envelope-unification.md) · [30-digital-employee-wave5-enterprise-execution-spec.md](docs/design_doc/30-digital-employee-wave5-enterprise-execution-spec.md) · [31-fde-role-pack-and-onboarding-control-plane-spec.md](docs/design_doc/31-fde-role-pack-and-onboarding-control-plane-spec.md) · [32-digital-employee-identity-and-performance-ops-spec.md](docs/design_doc/32-digital-employee-identity-and-performance-ops-spec.md) · [33-fde-hr-probation-rubric-and-autonomy-lease-spec.md](docs/design_doc/33-fde-hr-probation-rubric-and-autonomy-lease-spec.md) · [34-goal-outcome-performance-review-spec.md](docs/design_doc/34-goal-outcome-performance-review-spec.md) · [35-core-contract-and-contrib-enterprise-adapters-spec.md](docs/design_doc/35-core-contract-and-contrib-enterprise-adapters-spec.md) · [36-zero-token-telemetry-and-issue-flywheel-spec.md](docs/design_doc/36-zero-token-telemetry-and-issue-flywheel-spec.md) · [37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md](docs/design_doc/37-digital-employee-wave6-reflex-activation-and-shift-closure-spec.md) · [38-enterprise-connectors-v2-ha-oidc-im-spec.md](docs/design_doc/38-enterprise-connectors-v2-ha-oidc-im-spec.md) · [39-fde-delivery-workbench-and-plugin-spi-spec.md](docs/design_doc/39-fde-delivery-workbench-and-plugin-spi-spec.md) · [40-digital-employee-ceo-hr-self-retro-spec.md](docs/design_doc/40-digital-employee-ceo-hr-self-retro-spec.md) · [41-distributed-digital-employee-issue-flywheel-v2-spec.md](docs/design_doc/41-distributed-digital-employee-issue-flywheel-v2-spec.md) |
 
 ---
@@ -333,11 +361,11 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（13 个标准五件套模块；主仓活跃 `mem_pg_tx` / `mem_seekdb` / `graph_relate` / `workforce_hr_adapter`，其余 9 套按 ADR 冻结维护）
 - `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
-- `tests/` : 71 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、SeekDB 双时态混合检索与降级回归、老库迁移回归、47 工具 MCP 与 Web 全栈 E2E、Wave 3/4/5/6 数字员工与企业级执行治理回归、RFC 27 零编译基因包与现实代数集成验证、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与去敏导出回归、RFC 32 M1/M2/M3 数字员工 DEID 身份、OKR/KPI/日报周报、WebUI Workforce、舰队总览、跨脑 A/B、HITL 提案、定时巡检、RFC 33 M1/M2 影子实习与自治租约、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 `contrib/workforce_hr_adapter` 校准模板/Track-B FDW/飞书钉钉 HMAC 签名卡片及 `FEATURE_CATALOG` #24 回归、RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮隐私 fail-closed 回归、RFC 37 Wave 6 热路径反射总线、A2A-Lite 名片/班次交接、回执自动验签与 26 项 `EvolutionAction` 记分卡回归、真实二进制 `approval-decide` SoD / `budget_guard` / `token_guard` 黑盒 CLI E2E，以及 RFC 38 企业连接器 v2.0 `oidc_sso_auth_e2e` / `im_approval_gateway_e2e` / `cluster_ha_failover_e2e` 与 RFC 39 FDE 5 阶段交付工作台及 `fde_plugin.v1` 插件 `fde_delivery_workbench_e2e`、RFC 40 数字员工 CEO/HR/Self 三视角闭环 `digital_employee_ceo_hr_self_e2e`、RFC 41 全栈 Issue 自进化飞轮 v2 `issue_flywheel_v2_e2e` 及 Wave 7 可信底盘止血加固 `wave7_shell_and_taint_hardening` / `wave7_governance_and_auth_hardening` / `wave7_runtime_resilience_hardening` 及 Wave 8 企业生产就绪版 `wave8_privacy_storage_and_plugin` / `wave8_economics_hr_and_flywheel` / `wave8_contracts_mcp_rest_and_ux` 集成回归）
+- `tests/` : 72 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、SeekDB 双时态混合检索与降级回归、老库迁移回归、47 工具 MCP 与 Web 全栈 E2E、Wave 3/4/5/6 数字员工与企业级执行治理回归、RFC 27 零编译基因包与现实代数集成验证、RFC 31 M1/M2/M3 FDE 岗位包控制面、交付台压测、盲区飞轮与去敏导出回归、RFC 32 M1/M2/M3 数字员工 DEID 身份、OKR/KPI/日报周报、WebUI Workforce、舰队总览、跨脑 A/B、HITL 提案、定时巡检、RFC 33 M1/M2 影子实习与自治租约、RFC 34 目标导向 OKR 信心指数/月度复盘/360 考评校准、RFC 35 `contrib/workforce_hr_adapter` 校准模板/Track-B FDW/飞书钉钉 HMAC 签名卡片及 `FEATURE_CATALOG` #24 回归、RFC 36 零 Token 硬摩擦采集与 GitHub Issue 飞轮隐私 fail-closed 回归、RFC 37 Wave 6 热路径反射总线、A2A-Lite 名片/班次交接、回执自动验签与 26 项 `EvolutionAction` 记分卡回归、真实二进制 `approval-decide` SoD / `budget_guard` / `token_guard` 黑盒 CLI E2E，以及 RFC 38 企业连接器 v2.0 `oidc_sso_auth_e2e` / `im_approval_gateway_e2e` / `cluster_ha_failover_e2e` 与 RFC 39 FDE 5 阶段交付工作台及 `fde_plugin.v1` 插件 `fde_delivery_workbench_e2e`、RFC 40 数字员工 CEO/HR/Self 三视角闭环 `digital_employee_ceo_hr_self_e2e`、RFC 41 全栈 Issue 自进化飞轮 v2 `issue_flywheel_v2_e2e` 及 Wave 7 可信底盘止血加固 `wave7_shell_and_taint_hardening` / `wave7_governance_and_auth_hardening` / `wave7_runtime_resilience_hardening` 及 Wave 8 企业生产就绪版 `wave8_privacy_storage_and_plugin` / `wave8_economics_hr_and_flywheel` / `wave8_contracts_mcp_rest_and_ux` 集成回归）
 - `examples/gene_packs/` : 零编译四槽位领域基因包示例（含 `pg-dba` 标杆包与 3 条命令上手指南）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar` / `fde-onboarder` / `agent-body-issue-reporter`）
-- `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
+- `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~07` 七讲专题，第 07 讲为 RFC 42 意识觉醒）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
   - `docs/best_practices/` : 9 篇全栈扩展功能实战最佳实践与 36 张 SVG 图解（[目录总览](docs/best_practices/README.md)：覆盖 [SeekDB](docs/best_practices/01-database-extension-seekdb.md)、[PG 18 `FORCE RLS`](docs/best_practices/02-pg-tx-multi-tenant-isolation.md)、[Relate 图谱](docs/best_practices/03-graph-knowledge-network-extension.md)、[轨 B FDW 沙盒](docs/best_practices/04-out-of-process-fdw-sandbox-extension.md)、[零信任 Hook 链](docs/best_practices/05-security-compliance-hook-chain-extension.md)、[IndexAM 与 RRF](docs/best_practices/06-index-am-and-rrf-retrieval-extension.md)、[探针/可观测/精简发行版](docs/best_practices/07-infra-probes-observability-and-custom-distro.md)、[零编译基因包与 FDE 岗位包](docs/best_practices/08-zero-compile-gene-and-role-packs-extension.md)、[Core 契约 × 企业 HR/OKR/IM 适配器](docs/best_practices/09-core-contract-and-workforce-hr-contrib-adapter.md)）
@@ -358,7 +386,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1724 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1781 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）

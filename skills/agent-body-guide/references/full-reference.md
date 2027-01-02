@@ -147,9 +147,9 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
-| **Agent 本体中枢** | `body_state` | 共 **101** 个 action（完整分组见下节；`core=7` / `dev=74` / `ops=101` / `full=101`） |
+| **Agent 本体中枢** | `body_state` | 共 **105** 个 action（完整分组见下节；`core=7` / `dev=78` / `ops=105` / `full=105`） |
 
-### 3.1 `body_state` 全量 101 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
+### 3.1 `body_state` 全量 105 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
 
 - **Issue 自进化飞轮 v2 (3)**：`issue_candidates`、`issue_draft`、`issue_mark`（经 `body_governance` 暴露；开放于 `dev`/`ops`/`full`）
 
@@ -169,6 +169,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 - **终局罗盘 v2 · 产品自进化可观测性与特性记分卡 (3)**：`evolution_obs`、`evolution_snapshot`、`feature_scorecard`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列 + `FEATURE_CATALOG` 24 项 6 态裁决 + `failure_taxonomy_summary`；仅 Dev/Ops/Full 档开放，不进 `core`）
 - **Wave 5 企业级执行内核 (RFC 27/29/30，8)**：`task_renew`、`task_delegate`（归属 `body_handoff`）；`approval_request`、`approval_pending`、`approval_decide`、`saga_list`、`saga_compensate`、`change_window_status`（归属 `body_governance`）。其中 `approval_decide` / `saga_compensate` / `task_delegate` 强制归类 `L2_SUPERVISED`。
 - **工作区微快照 / 编辑前哨 / CaMeL 污点观测 / 任务认领 / Wave 4 工单回执与幂等守卫 (12)**：`undo_list`、`undo_rollback`（`L2_SUPERVISED`，默认 `dry_run=true`）、`preflight_edit`、`taint_status`、`taint_clear`、`task_claim`、`task_release`、`task_list`、`work_receipt_generate`、`work_receipt_verify`、`work_receipt_list`、`idempotency_list`（仅 Dev/Ops/Full 档开放，不进 `core`）
+- **RFC 42 意识觉醒与自动逆熵 · 第七涌现中枢 (4)**：`awaken_status`（L0 观测）、`awaken_pulse`、`awaken_run`、`awaken_settle`（L1 自主；`dev`/`ops`/`full` 开放，分别归属 `body_ops_state` 等领域工具，无新增顶层工具）。默认 `morning_epiphany` 0 后台 LLM；结案必须携带真实 `evidence_refs`，否则 `quarantined_rumination`
 
 > **PDP 安全闭环**：8 个 `fact_*` 写动作（含 `fact_edge_feedback`）、`memory_override`、`memory_boost`、`memory_downweight`、`memory_govern`（`apply=true`）、`body_asset_scan` 与 `session_close_clean` 均接入统一 PDP / L3 禁区多字段全量扫描；L2 写动作须提供带外一次性 `approval_token`。
 >

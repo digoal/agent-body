@@ -731,9 +731,9 @@ fn wave6_a2a_card_shift_handover_and_web_rest_endpoints() {
 fn wave6_feature_catalog_26_and_evolution_action_report() {
     let (_dir, _cfg, storage, _db_path) = setup_isolated_env();
 
-    assert_eq!(FEATURE_CATALOG.len(), 26);
+    assert_eq!(FEATURE_CATALOG.len(), 27);
     let report = ProductEvolutionEngine::evaluate_with_ledger(&storage, "7d", 5, None);
-    assert_eq!(report.feature_scorecards.len(), 26);
+    assert_eq!(report.feature_scorecards.len(), 27);
 
     for card in &report.feature_scorecards {
         assert!(

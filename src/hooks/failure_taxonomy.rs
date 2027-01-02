@@ -166,6 +166,10 @@ pub fn classify_failure(
             "token expired",
             "invalid credentials",
             "unauthenticated",
+            "claude_auto_mode_unchecked",
+            "auto_mode_unchecked",
+            "auto mode could not check",
+            "auto mode can't check",
         ],
     ) {
         return FailureClass::PermissionPolicy;
@@ -346,6 +350,8 @@ pub fn classify_failure(
             "output was truncated",
             "context canceled",
             "context deadline exceeded",
+            "playwright_timeout_or_locator_error",
+            "playwright._impl._errors.timeouterror",
         ],
     ) {
         return FailureClass::TransientIoNet;
@@ -755,6 +761,34 @@ mod tests {
         assert_eq!(
             classify_failure("run_command", None, "Traceback (most recent call last):\n  File \"a.py\", line 1\nRuntimeError: x"),
             FailureClass::VerificationFail
+        );
+    }
+
+    #[test]
+    fn wave18_classifies_playwright_timeout_and_claude_auto_mode_unchecked() {
+        assert_eq!(
+            classify_failure(
+                "run_command",
+                Some("CLAUDE_AUTO_MODE_UNCHECKED"),
+                "Error: Auto mode could not check some actions Claude tried [auto_mode_unchecked]",
+            ),
+            FailureClass::PermissionPolicy
+        );
+        assert_eq!(
+            classify_failure(
+                "run_command",
+                Some("PLAYWRIGHT_TIMEOUT_OR_LOCATOR_ERROR"),
+                "Command exited with code 1.\nTraceback (most recent call last):\nplaywright._impl._errors.TimeoutError: Page.goto: Timeout 20000ms exceeded.",
+            ),
+            FailureClass::TransientIoNet
+        );
+        assert_eq!(
+            classify_failure(
+                "run_command",
+                None,
+                "Command exited with code 1.\nTraceback (most recent call last):\nplaywright._impl._errors.TimeoutError: Locator.click: Timeout 30000ms exceeded.",
+            ),
+            FailureClass::TransientIoNet
         );
     }
 }

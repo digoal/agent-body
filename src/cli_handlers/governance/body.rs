@@ -685,6 +685,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
         BodyCommands::Role { action } => {
             super::body_role::handle_body_role(action, cfg, &storage)?;
         }
+        BodyCommands::Awaken { action } => {
+            super::body_awaken::handle_body_awaken(action, cfg, &storage)?;
+        }
         BodyCommands::Emp { action } => {
             super::body_emp::handle_body_emp(*action, cfg, &storage)?;
         }

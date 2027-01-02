@@ -119,7 +119,7 @@
 
 我们在 [05-strategic-moat-and-vendor-incentives.md](../idea_doc/05-strategic-moat-and-vendor-incentives.md) 里把能力按商业激励切成三象限：单端自动 Compact 属于**象限 A**（固定订阅厂商有极强动力内化，我们借势不内卷）；跨厂商热切换、第三方防浪费审计与离线脱敏属于**象限 B**（损害卖 Token 厂商利益，天然需要中立第三方）；跨进程并发锁、宿主机漂移感知与环外 Fail-Closed 门禁属于**象限 C**（单一概率模型存在物理硬限）。
 
-更难得的是把这种诚实写进了代码：**`FEATURE_CATALOG`（26 项特征记分卡）** 会用零额外 Token 自动把没证据、没收益的功能判成 `InsufficientData` 或 `Vaporware`，并映射为 4 态可执行动作 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）与激活率指标；`SovereignLedger` 会如实区分 `os_pretool_hook`、`enforced_via_shim` 和 `soft_rules_only`，绝不把提示词规约吹成内核硬拦截；连 `Track 1` 冷启动一次性问答 `+1.11%` 略亏一点，也清清楚楚写在 README 首页提醒大家别装错了场景。短期看似乎少吹了点牛，长期看，这种克制恰恰是赢得架构师深度信任的最快路径。
+更难得的是把这种诚实写进了代码：**`FEATURE_CATALOG`（27 项特征记分卡）** 会用零额外 Token 自动把没证据、没收益的功能判成 `InsufficientData` 或 `Vaporware`，并映射为 4 态可执行动作 **`EvolutionAction`**（`keep` / `tune` / `wire` / `demote_or_retire`）与激活率指标（新增的**第七涌现中枢 / RFC 42**「意识觉醒，自动逆熵」亦不例外：0-Token DMN 基底、默认 `morning_epiphany` 零后台 LLM 调用、外置 SHA-256 钉扎 `awaken_driver.v1` 驱动与传出副本反反刍核验，同样接受 `#27 consciousness_negentropy` 记分卡约束）；`SovereignLedger` 会如实区分 `os_pretool_hook`、`enforced_via_shim` 和 `soft_rules_only`，绝不把提示词规约吹成内核硬拦截；连 `Track 1` 冷启动一次性问答 `+1.11%` 略亏一点，也清清楚楚写在 README 首页提醒大家别装错了场景。短期看似乎少吹了点牛，长期看，这种克制恰恰是赢得架构师深度信任的最快路径。
 
 ### 软优势三：同时听懂“工程师语言”和“企业管理语言”
 

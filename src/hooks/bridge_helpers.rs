@@ -184,7 +184,8 @@ pub(crate) fn extract_head_tail_error_snippet(raw: &str, max_chars: usize) -> St
     let mut seen = std::collections::HashSet::new();
     if head_end_byte < tail_start_byte && mid_budget > 12 {
         let mid_raw = &trimmed[head_end_byte..tail_start_byte];
-        for line in mid_raw.lines() {
+        // 自底向上扫描，优先保留靠近尾部的真实致命报错行（防止前置标题行吃光预算）
+        for line in mid_raw.lines().rev() {
             let l = line.trim();
             if l.is_empty() {
                 continue;
@@ -211,6 +212,7 @@ pub(crate) fn extract_head_tail_error_snippet(raw: &str, max_chars: usize) -> St
                 break;
             }
         }
+        key_lines.reverse();
     }
 
     let out = if key_lines.is_empty() {
@@ -1105,5 +1107,24 @@ mod tests {
             Some(1),
             "Command exited with code 1."
         ));
+    }
+
+    #[test]
+    fn wave20_extract_head_tail_prefers_bottom_fatal_lines_over_early_noise() {
+        use super::extract_head_tail_error_snippet;
+        let mut lines = vec!["Command exited with code 1.".to_string()];
+        for i in 0..10 {
+            lines.push(format!("== All failed summary table header #{i} with error label =="));
+        }
+        lines.push("filler output ".repeat(40));
+        lines.push("error: unrecognized subcommand 'evolution'".to_string());
+        lines.push("Traceback (most recent call last):".to_string());
+        lines.push("  File \"<stdin>\", line 2, in <module>".to_string());
+        lines.push("filler tail ".repeat(55));
+        lines.push("json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)".to_string());
+        let raw = lines.join("\n");
+        let snippet = extract_head_tail_error_snippet(&raw, 900);
+        assert!(snippet.contains("Traceback (most recent call last):"), "snippet={snippet}");
+        assert!(snippet.contains("error: unrecognized subcommand"), "snippet={snippet}");
     }
 }

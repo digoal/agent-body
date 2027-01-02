@@ -38,6 +38,7 @@
       </div>
 
       <div class="topbar-actions">
+        <span id="consciousness-pill" class="sse-pill badge-ok" style="cursor:pointer;" title="第七涌现中枢 · 意识觉醒与自动逆熵（点击直达）">DMN 0.0 · epiphany</span>
         <span id="parity-badge" class="sse-pill" style="cursor:pointer;" title="点击查看黑白屏 47/47 能力对齐矩阵">47/47 对齐</span>
         <span id="sse-badge" class="sse-pill connecting">SSE</span>
         <button id="btn-auth-token" class="btn btn-ghost btn-sm" title="配置 [web].auth_token 用于写操作与 GC 鉴权">
@@ -659,7 +660,7 @@
               <div class="demo-origin-ico">🏛️</div>
               <div class="demo-origin-body">
                 <strong>脑体分离 · Agent 本体 —— 比较优势的终极工程形态</strong>
-                <p>LLM 客户端只是随时可换班的「瞬态大脑」，而驻留本机的 Agent 本体才是永驻宿主机的数字躯干（统筹宿主机感官盘点、海马体记忆、反射护栏与自稳态协调）。新大脑接入即可继承六大器官体征、L0~L3 红线与跨大脑接力胶囊，把 100% 智商留给主业。</p>
+                <p>LLM 客户端只是随时可换班的「瞬态大脑」，而驻留本机的 Agent 本体才是永驻宿主机的数字躯干（统筹六大生理器官与第七涌现中枢「意识觉醒 · 自动逆熵」）。平时 0-Token 静息潜伏，失调越阈值才点火；8 幕真引擎路演剧场全量实跑，演完一键无痕复原。</p>
               </div>
             </div>
 
@@ -898,6 +899,50 @@
               <div class="roi-card"><span class="k-label">对等本体节点</span><strong id="body-kpi-peers" class="c-purple">-</strong></div>
             </div>
 
+            <!-- 第七涌现中枢：意识觉醒 · 默认模式网络 (DMN) 与自动逆熵中枢 (RFC 42) -->
+            <div id="body-consciousness-card" class="card mt-12">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong>🧠 意识觉醒 · 默认模式网络（DMN）与自动逆熵中枢 (RFC 42)</strong>
+                  <span id="dmn-mode-badge" class="badge badge-ok">morning_epiphany</span>
+                  <span id="dmn-guard-badge" class="badge badge-ok">反刍防线 armed</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <select id="dmn-driver-select" class="input input-xs" style="min-width:165px;" title="选择 SHA-256 钉扎的外置脑唤醒驱动">
+                    <option value="ollama_local">ollama_local · local</option>
+                    <option value="hermes_cli">hermes_cli · cli</option>
+                    <option value="claude_headless">claude_headless · cloud</option>
+                  </select>
+                  <label class="muted-text" style="font-size:12px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                    <input id="dmn-dry-run" type="checkbox" checked /> Dry-Run
+                  </label>
+                  <button id="btn-dmn-pulse" class="btn btn-primary btn-xs">🫧 脉冲采样 (0-Token)</button>
+                  <button id="btn-dmn-run" class="btn btn-ghost btn-xs">⚡ 触发脑唤醒</button>
+                  <button id="btn-dmn-refresh" class="btn btn-ghost btn-xs">↻ 刷新</button>
+                </div>
+              </div>
+              <div id="dmn-action-msg" class="mt-8"></div>
+              <div id="dmn-free-energy-box" class="mt-8" style="padding:10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+                <div class="empty">加载 DMN 自由能状态中...</div>
+              </div>
+              <div id="dmn-kpi-strip" class="roi-banner mt-8"></div>
+              <div class="two-col-grid mt-8" style="gap:10px;">
+                <div>
+                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">三大内源灵感流张力拆解</div>
+                  <div id="dmn-tension-bars"></div>
+                  <div id="dmn-epiphany-box" class="mt-8" style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;"></div>
+                </div>
+                <div>
+                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">外置 <code>awaken_driver.v1</code> SHA-256 钉扎审计表</div>
+                  <div id="dmn-drivers-table" style="overflow-x:auto;"><div class="empty">加载驱动清单...</div></div>
+                </div>
+              </div>
+              <div class="mt-8">
+                <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">意识流与传出副本核验时间线（impulses → crystals / quarantined）</div>
+                <div id="dmn-stream-box" style="max-height:240px;overflow-y:auto;"><div class="empty">暂无意识流记录</div></div>
+              </div>
+            </div>
+
             <div class="card mt-12">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <strong>📈 内生等待事件 (Wait Events)、<code>/proc/self</code> 内核遥测与性能体检工作台 (Phase 50)</strong>
@@ -1106,7 +1151,7 @@
               <div class="two-col-grid mt-8" style="gap:10px;">
                 <div class="card" style="padding:10px;grid-column:1 / -1;">
                   <div class="item-top" style="flex-wrap:wrap;gap:6px;">
-                    <strong>📊 功能记分卡 (26 项全量)</strong>
+                    <strong>📊 功能记分卡 (27 项全量)</strong>
                     <div class="toolbar-left" style="gap:6px;flex-wrap:wrap;">
                       <span id="body-scorecard-rate" class="badge">激活率 -</span>
                       <span id="body-scorecard-badge" class="badge">0</span>

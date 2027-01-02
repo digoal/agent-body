@@ -310,6 +310,51 @@ pub(super) fn build_report(provider_name: &str, f: &AuditFindings, elapsed_us: u
     }
 }
 
+/// 当漂移资产超出 `max_bytes` 无法执行全量内容刷新时，仅同步磁盘 stat 元数据并清除过期哈希/挂起标记。
+pub(super) fn sync_oversized_drifted_asset_stat(
+    storage: &Storage,
+    path_str: &str,
+    max_bytes: u64,
+) -> Result<bool> {
+    let meta = std::fs::metadata(path_str)?;
+    if !meta.is_file() || meta.len() <= max_bytes {
+        return Ok(false);
+    }
+    let Some(mut asset) = storage.get_asset_by_path(path_str)? else {
+        return Ok(false);
+    };
+    let size_u64 = meta.len();
+    asset.size_bytes = Some(size_u64 as i64);
+    if !asset.desc_kv.is_object() {
+        asset.desc_kv = Value::Object(serde_json::Map::new());
+    }
+    if let Some(obj) = asset.desc_kv.as_object_mut() {
+        obj.insert("size_bytes".to_string(), serde_json::json!(size_u64 as i64));
+        if let Ok(modified) = meta.modified() {
+            if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                obj.insert("mtime_secs".to_string(), serde_json::json!(dur.as_secs()));
+                obj.insert(
+                    "mtime_nanos".to_string(),
+                    serde_json::json!(dur.subsec_nanos()),
+                );
+            }
+            let rfc3339 = chrono::DateTime::<Utc>::from(modified).to_rfc3339();
+            obj.insert("last_modified_at".to_string(), serde_json::json!(rfc3339));
+        }
+        obj.remove("stale_pending");
+        obj.remove("stale_reason");
+        obj.remove("pending_size_bytes");
+        obj.remove("content_sha256");
+        obj.insert("stat_synced_only".to_string(), serde_json::json!(true));
+        obj.insert(
+            "stat_sync_reason".to_string(),
+            serde_json::json!("oversized_file"),
+        );
+    }
+    storage.upsert_asset(&asset)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,5 +810,96 @@ mod tests {
         let fixed = AntiEntropyEngine::repair(&storage, false).expect("repair");
         assert!(fixed.fts_tables_rebuilt.contains(&"memories_fts".to_string()));
         assert_eq!(fixed.after_health_score, 100.0);
+    }
+
+    #[test]
+    fn test_anti_entropy_repair_syncs_oversized_drifted_asset_stat_and_clears_defect() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let big_file = dir.path().join("oversized.bin");
+        let f = std::fs::File::create(&big_file).expect("create sparse file");
+        let actual_len = DEFAULT_STAT_REFRESH_MAX_BYTES + 4096;
+        f.set_len(actual_len).expect("set_len");
+        drop(f);
+        let big_path = big_file.to_string_lossy().to_string();
+
+        let rec = AssetRecord {
+            id: "asset-oversized-1".to_string(),
+            path: big_path.clone(),
+            asset_type: "other".to_string(),
+            owner: "user:tester".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("oversized binary".to_string()),
+            desc_kv: json!({
+                "size_bytes": actual_len + 1024,
+                "mtime_secs": 1000u64,
+                "mtime_nanos": 0u64,
+                "content_sha256": "deadbeef"
+            }),
+            usage: None,
+            size_bytes: Some((actual_len + 1024) as i64),
+            file_count: None,
+            tags: vec![],
+            status: "active".to_string(),
+        };
+        storage.upsert_asset(&rec).expect("upsert oversized asset");
+
+        let before = AntiEntropyEngine::audit(&storage).expect("audit before");
+        assert_eq!(before.total_defects, 1);
+
+        let fixed = AntiEntropyEngine::repair(&storage, false).expect("repair");
+        assert_eq!(fixed.drifted_assets_refreshed, 1);
+        assert_eq!(fixed.after_health_score, 100.0);
+
+        let after = AntiEntropyEngine::audit(&storage).expect("audit after");
+        assert_eq!(after.total_defects, 0);
+
+        let refreshed = storage
+            .get_asset_by_path(&big_path)
+            .expect("get refreshed")
+            .expect("exists");
+        assert_eq!(refreshed.size_bytes, Some(actual_len as i64));
+        assert_eq!(refreshed.desc_kv.get("stat_synced_only"), Some(&json!(true)));
+        assert!(refreshed.desc_kv.get("stale_pending").is_none());
+        assert!(refreshed.desc_kv.get("content_sha256").is_none());
+    }
+
+    #[test]
+    fn test_anti_entropy_repair_skips_cow_branch_when_only_advisory_memory_defects() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open file sqlite");
+
+        storage
+            .insert_memory(&MemoryRecord {
+                id: "mem-demoted-only".into(),
+                memory_type: "note".into(),
+                content: "advisory demoted memory".into(),
+                summary: None,
+                source_agent: None,
+                source_session: None,
+                tags: vec![],
+                weight: 0.3,
+                pinned: false,
+                status: "active".into(),
+                embedding: vec![],
+                provenance: "unknown".into(),
+                confidence: 0.5,
+                trust_level: "low".into(),
+                expires_at: None,
+                last_verified_at: Some(Utc::now().to_rfc3339()),
+                contradiction_refs: vec![],
+                access_count: 0,
+                last_accessed_at: None,
+                demote_count: 2,
+                demote_reason: Some("misrecall".into()),
+                demoted_at: Some(Utc::now().to_rfc3339()),
+            })
+            .expect("insert demoted memory");
+
+        let fixed = AntiEntropyEngine::repair(&storage, false).expect("repair");
+        assert!(fixed.planned_actions.is_empty());
+        assert!(fixed.pre_repair_branch_id.is_none());
     }
 }

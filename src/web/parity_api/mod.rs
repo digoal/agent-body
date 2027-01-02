@@ -40,6 +40,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 
 pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
+pub mod consciousness_endpoints;
 pub mod core_endpoints;
 pub mod employee_endpoints;
 pub mod employee_lease_endpoints;
@@ -66,6 +67,7 @@ pub mod skill_vault_endpoints;
 
 pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
+pub use consciousness_endpoints::*;
 pub use core_endpoints::*;
 pub use employee_endpoints::*;
 pub use enterprise_endpoints::*;
@@ -125,6 +127,9 @@ pub fn try_route_prefixed(
     }
     if path.starts_with("/api/v1/body/issues/") {
         return try_route_body_issues(req, storage, auth_token);
+    }
+    if path.starts_with("/api/v1/body/awaken/") {
+        return try_route_body_awaken(req, storage, auth_token);
     }
     if path == "/api/v1/body/employees" || path.starts_with("/api/v1/body/employees/") {
         return try_route_body_employees(req, storage, auth_token);

@@ -331,8 +331,12 @@ fn extract_error_snippet(ev: &AuditEventRecord) -> String {
     truncate_utf8_bytes(&ev.before_after_delta.to_string(), 120)
 }
 
-fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'static str) {
-    let (lower, act) = (snippet.to_ascii_lowercase(), action.to_ascii_lowercase());
+fn classify_failure_signature(action: &str, snippet: &str, cmd_skeleton: &str) -> (&'static str, &'static str) {
+    let (lower, act, cmd_lower) = (
+        snippet.to_ascii_lowercase(),
+        action.to_ascii_lowercase(),
+        cmd_skeleton.to_ascii_lowercase(),
+    );
     if act.contains("edit")
         && (lower.contains("target") || lower.contains("not found") || lower.contains("no edits") || lower.contains("old_string") || lower.contains("mismatch"))
     {
@@ -340,7 +344,16 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
     }
     if act.contains("command") || act.contains("bash") || act.contains("shell") {
         if lower.contains("truncated") || lower.contains("context canceled") || lower.contains("timeout") || lower.contains("timed out") {
+            if lower.contains("playwright") && lower.contains("timeout") {
+                return ("playwright_timeout", "Playwright 浏览器等待/定位器自愈处方");
+            }
             return ("cmd_timeout_or_truncated", "高频命令失败规则库扩展");
+        }
+        if lower.contains("auto_mode_unchecked")
+            || lower.contains("auto mode could not check")
+            || lower.contains("auto mode can't check")
+        {
+            return ("claude_auto_mode_unchecked", "无头 Claude Code 权限模式自愈处方");
         }
         if lower.contains("traceback (most recent call last)")
             || lower.contains("syntaxerror")
@@ -370,8 +383,11 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
             || lower.ends_with("exit code 2")
             || lower.ends_with("exited with code 2");
         let is_non_usage_exit_2 = lower.contains("wc -l")
+            || cmd_lower.contains("wc -l")
             || lower.contains("ls:")
-            || lower.contains("make:");
+            || cmd_lower.starts_with("ls ")
+            || lower.contains("make:")
+            || cmd_lower.contains("make ");
         if explicit_cli_usage || (exit_2 && !is_non_usage_exit_2) {
             return ("cmd_exit_2_usage", "CLI 参数/子命令纠错与用法提示");
         }
@@ -396,7 +412,12 @@ pub(super) fn cluster_recovery_failures(events: &[AuditEventRecord]) -> Vec<Fail
             continue;
         }
         let snippet = extract_error_snippet(ev);
-        let (sig, cap) = classify_failure_signature(&ev.action, &snippet);
+        let cmd_skeleton = ev
+            .before_after_delta
+            .get("command_skeleton")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let (sig, cap) = classify_failure_signature(&ev.action, &snippet, cmd_skeleton);
         let entry = map.entry((ev.action.clone(), sig.to_string())).or_insert_with(|| FailureCluster {
             category: ev.category.clone(), action: ev.action.clone(), signature: sig.to_string(),
             count: 0, sample_snippet: snippet, suggested_capability: cap.to_string(),
@@ -592,12 +613,16 @@ mod tests {
 
     #[test]
     fn test_wave11_classify_failure_signature_splits_generic_failures() {
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. usage: foo").0, "cmd_exit_2_usage");
-        assert_eq!(classify_failure_signature("run_command", "Traceback (most recent call last): NameError: x").0, "python_script_error");
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 1. No output from the command.").0, "cmd_silent_exit_1");
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 22. curl failed").0, "generic_failure");
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. make: *** [Makefile:90: verify-tooling] Error 1").0, "make_target_failed");
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. Traceback (most recent call last): NameError: x").0, "python_script_error");
-        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. ls: cannot access 'foo'").0, "generic_failure");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. usage: foo", "").0, "cmd_exit_2_usage");
+        assert_eq!(classify_failure_signature("run_command", "Traceback (most recent call last): NameError: x", "").0, "python_script_error");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 1. No output from the command.", "").0, "cmd_silent_exit_1");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 22. curl failed", "").0, "generic_failure");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. make: *** [Makefile:90: verify-tooling] Error 1", "").0, "make_target_failed");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. Traceback (most recent call last): NameError: x", "").0, "python_script_error");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2. ls: cannot access 'foo'", "").0, "generic_failure");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 2.", "wc -l src/a.rs src/missing.rs").0, "generic_failure");
+        assert_eq!(classify_failure_signature("run_command", "Command exited with code 1.\nTraceback (most recent call last):\nplaywright._impl._errors.TimeoutError: Page.goto: Timeout 20000ms exceeded.", "").0, "playwright_timeout");
+        assert_eq!(classify_failure_signature("run_command", "Error: Auto mode could not check some actions [auto_mode_unchecked]", "").0, "claude_auto_mode_unchecked");
+        assert_eq!(classify_failure_signature("run_command", "Error: Auto mode can't check actions in thi", "").0, "claude_auto_mode_unchecked");
     }
 }

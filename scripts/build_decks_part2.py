@@ -1478,7 +1478,7 @@ def build_talk_06() -> None:
         {
             "eyebrow": "06 · 零漂移工程体系",
             "title": "7 道确定性机器门禁流水线：让大仓演进 75 期永不腐烂",
-            "lead": f"evolution-check · arch-check · 0 unwrap · <b>{TEST_CNT} 全测 · Playwright 9/9</b>",
+            "lead": f"evolution-check · arch-check · 0 unwrap · <b>{TEST_CNT} 全测 · Playwright 10/10</b>",
             "svg": vis_quality_gates(test_cnt=TEST_CNT, mod_cnt=MOD_CNT, tool_cnt=TOOL_CNT, animated=True),
             "anim_caps": [
                 f"Step 1/2：顶部 7 道全自动门禁锁死零漂移、零内核污染、零 Panic 与 {TEST_CNT} 项全绿",
@@ -1685,7 +1685,9 @@ def build_index_hub() -> None:
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 16 页", "trophy", C_GOLD,
-         ["长任务 -47.3% · 微基准 -99.2%", "24 特征记分卡 · RFC 27/28/30", f"{TEST_CNT} 测 · 微内核"]),
+         ["长任务 -47.3% · 微基准 -99.2%", "27 特征记分卡 · RFC 27/28/30/42", f"{TEST_CNT} 测 · 微内核"]),
+        ("07", "意识觉醒与自动逆熵（RFC 42）", "07-consciousness-awakening-and-negentropy.html", "25 min · 11 页", "bolt", C_CLAY,
+         ["DMN 自由能点火 · 默认 0 后台 tok", "awaken_driver.v1 SHA-256 钉扎", "反反刍门禁 · 第 8 幕剧场"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:
@@ -1699,7 +1701,7 @@ def build_index_hub() -> None:
         f"""<a class="deck-card" href="{href}" style="--acc:{col}">
           <div class="dc-head">
             {_mini_icon_svg(ic, col)}
-            <div class="dc-top-col"><span class="dc-no">SERIES {no} / 06</span><span class="dc-meta">{meta}</span></div>
+            <div class="dc-top-col"><span class="dc-no">SERIES {no} / 07</span><span class="dc-meta">{meta}</span></div>
           </div>
           <h3>{title}</h3>
           <div class="chips">{"".join(f'<span class="chip">{t}</span>' for t in tags)}</div>
@@ -1725,7 +1727,7 @@ def build_index_hub() -> None:
       <line x1="264" y1="125" x2="318" y2="125" stroke="#1F5E73" stroke-width="3" stroke-dasharray="6 4"/>
       <!-- Middle: 6 Persistent Body Organs -->
       <rect x="322" y="54" width="584" height="142" rx="14" fill="#E6F2F4" fill-opacity="0.55" stroke="#1F5E73" stroke-width="1.8"/>
-      <text x="614" y="78" font-family="var(--f-m)" font-size="11" fill="#154454" font-weight="700" text-anchor="middle" letter-spacing="1.6">AGENT BODY · 永驻宿主机的六大生理器官</text>
+      <text x="614" y="78" font-family="var(--f-m)" font-size="11" fill="#154454" font-weight="700" text-anchor="middle" letter-spacing="1.6">AGENT BODY · 六大生理器官 + 第 7 涌现中枢（DMN 意识觉醒与自动逆熵）</text>
       <g transform="translate(338,90)">
         <rect x="0" y="0" width="84" height="90" rx="10" fill="#FFFFFF" stroke="#154454" stroke-width="1.3"/>
         {icon_badge("eye", 42, 34, 18, C_TEAL_D)}
@@ -1811,7 +1813,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
 .chips{{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;flex:1;align-content:flex-start}}
 .chip{{font-family:var(--f-m);font-size:12px;color:var(--ink2);background:var(--paper2);
   border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-weight:600}}
-.series-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}}
+.series-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:20px}}
 .deck-card{{display:flex;flex-direction:column;text-decoration:none;background:#FFFFFF;
   border:1.5px solid var(--line);border-top:5px solid var(--acc,var(--teal));border-radius:16px;
   padding:22px 24px;color:var(--ink);transition:transform .18s,border-color .18s,box-shadow .18s}}
@@ -1841,7 +1843,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">30 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">31 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -1853,22 +1855,22 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">39 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">40 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
         <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">{ACTION_CNT} body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 24特征·回执·幂等</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 27特征·回执·幂等</span><span class="chip">RFC 42 意识觉醒·DMN</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>
   </div>
-  <div class="sec-lbl">DEEP-DIVE SERIES · 6 讲 × 30 分钟单点说透图解专题</div>
+  <div class="sec-lbl">DEEP-DIVE SERIES · 7 讲 × 专题图解（含终极特性 RFC 42）</div>
   <div class="series-grid">
     {cards_html}
   </div>
   <div class="foot">
-    <span>digoal 德哥 · 2026-12 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 9/9 零溢出零重叠</span>
+    <span>digoal 德哥 · 2026-12 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 10/10 零溢出零重叠</span>
     <span>github.com/digoal/agent-body · Apache-2.0</span>
   </div>
 </div>

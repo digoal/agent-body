@@ -1,0 +1,10 @@
+protocol_version = "awaken_driver.v1"
+driver_id = "ollama_local"
+display_name = "Ollama Local Subconscious"
+version = "1.0.0"
+tier = "local"
+entrypoint = "run.py"
+entrypoint_sha256 = "2582ed21460691b9c9aacecb0ddd6129159d77fb4e0467d140186a960306e52b"
+timeout_ms = 30000
+max_tokens_cap = 4000
+description = "本地 Ollama 潜意识慢思考驱动（默认 0 外网依赖，支持无服务 dry-run 离线结构化自检）"

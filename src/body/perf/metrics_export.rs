@@ -399,6 +399,29 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
         );
     }
 
+    let (c_ignitions, c_crystals, c_ruminations, c_tokens) =
+        crate::body::consciousness::consciousness_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_consciousness_ignitions_total Cumulative RFC 42 DMN global workspace ignitions."));
+    append_line(&mut out, format_args!("# TYPE agent_body_consciousness_ignitions_total counter"));
+    append_line(&mut out, format_args!("agent_body_consciousness_ignitions_total {c_ignitions}"));
+    append_line(&mut out, format_args!("# HELP agent_body_consciousness_crystals_settled_total Cumulative verified negentropy crystals settled."));
+    append_line(&mut out, format_args!("# TYPE agent_body_consciousness_crystals_settled_total counter"));
+    append_line(&mut out, format_args!("agent_body_consciousness_crystals_settled_total {c_crystals}"));
+    append_line(&mut out, format_args!("# HELP agent_body_consciousness_rumination_blocked_total Cumulative rumination/injection attempts quarantined or cooldown-suppressed."));
+    append_line(&mut out, format_args!("# TYPE agent_body_consciousness_rumination_blocked_total counter"));
+    append_line(&mut out, format_args!("agent_body_consciousness_rumination_blocked_total {c_ruminations}"));
+    append_line(&mut out, format_args!("# HELP agent_body_consciousness_tokens_spent_total Cumulative tokens recorded by external awaken drivers or monologue settlements."));
+    append_line(&mut out, format_args!("# TYPE agent_body_consciousness_tokens_spent_total counter"));
+    append_line(&mut out, format_args!("agent_body_consciousness_tokens_spent_total {c_tokens}"));
+
+    let (drv_ok, drv_rejected, drv_err) =
+        crate::body::awaken_driver::awaken_driver_metrics_snapshot();
+    append_line(&mut out, format_args!("# HELP agent_body_awaken_driver_runs_total Cumulative external awaken_driver.v1 executions by outcome."));
+    append_line(&mut out, format_args!("# TYPE agent_body_awaken_driver_runs_total counter"));
+    append_line(&mut out, format_args!("agent_body_awaken_driver_runs_total{{outcome=\"ok\"}} {drv_ok}"));
+    append_line(&mut out, format_args!("agent_body_awaken_driver_runs_total{{outcome=\"rejected\"}} {drv_rejected}"));
+    append_line(&mut out, format_args!("agent_body_awaken_driver_runs_total{{outcome=\"error\"}} {drv_err}"));
+
     let fde_gap = crate::ecosystem::role_pack_workbench::fde_gap_promotions_metrics_snapshot();
     append_line(&mut out, format_args!("# HELP agent_body_fde_gap_promotions_total Cumulative FDE gap-to-patch promotions."));
     append_line(&mut out, format_args!("# TYPE agent_body_fde_gap_promotions_total counter"));

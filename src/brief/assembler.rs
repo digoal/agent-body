@@ -202,6 +202,25 @@ impl BriefAssembler {
         if !role_badge_section.is_empty() {
             rem = rem.saturating_sub(estimate_tokens(&role_badge_section));
         }
+        // RFC 42: 晨间顿悟脉冲顺路夹带（严格 <= 280 B，跳过 bench:/demo: 会话，每条仅自动投递一次；无待投递脉冲时零磁盘配置 I/O）
+        let epiphany_section =
+            if !req.session_id.starts_with("bench:")
+                && !req.session_id.starts_with("demo:")
+                && crate::body::consciousness::latest_staged_impulse(&self.storage).is_some()
+            {
+                let eff_cfg = crate::config::Config::load_effective_or_default();
+                crate::body::consciousness::consume_morning_epiphany_for_brief(
+                    &self.storage,
+                    &eff_cfg.consciousness,
+                )
+                .map(|line| format!("{line}\n"))
+                .unwrap_or_default()
+            } else {
+                String::new()
+            };
+        if !epiphany_section.is_empty() {
+            rem = rem.saturating_sub(estimate_tokens(&epiphany_section));
+        }
         let lease_report = OptimisticLeaseEngine::issue_leases(&self.storage, &req.query);
         let lease_section = if budget > 350 && rem >= 220 && !lease_report.markdown_section.is_empty() {
             let lease_cap = (rem * 15 / 100).min(120);
@@ -273,6 +292,7 @@ impl BriefAssembler {
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
              **本体**: {body_id}\n\n\
              {role_badge_section}\
+             {epiphany_section}\
              {fact_section}\n\
              {pref_section}\n\
              {lease_section}\
@@ -281,6 +301,7 @@ impl BriefAssembler {
              {eco_section}",
             body_id = body_id,
             role_badge_section = role_badge_section,
+            epiphany_section = epiphany_section,
             fact_section = fact_section,
             pref_section = pref_section,
             lease_section = lease_section,

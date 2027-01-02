@@ -1134,9 +1134,9 @@ mod tests {
         assert!(!CORE_BODY_STATE_ACTIONS.contains(&"sovereign_ledger"));
         assert_eq!(CORE_BODY_STATE_ACTIONS.len(), 7);
         assert!(DEV_BODY_STATE_ACTIONS.contains(&"sovereign_ledger"));
-        assert_eq!(DEV_BODY_STATE_ACTIONS.len(), 74);
+        assert_eq!(DEV_BODY_STATE_ACTIONS.len(), 78);
         assert!(ALL_BODY_STATE_ACTIONS.contains(&"sovereign_ledger"));
-        assert_eq!(ALL_BODY_STATE_ACTIONS.len(), 101);
+        assert_eq!(ALL_BODY_STATE_ACTIONS.len(), 105);
 
         assert!(!body_state_action_allowed_in_profile(
             McpToolProfile::Core,

@@ -4,6 +4,7 @@ use agent_body::config::Config;
 use agent_body::storage::Storage;
 
 mod cli_args;
+mod cli_awaken_args;
 mod cli_emp_args;
 mod cli_fact_subcommands;
 mod cli_memory_args;
@@ -16,6 +17,30 @@ use cli_args::*;
 
 mod cli_handlers;
 
+fn extract_explicit_config_arg(raw_args: &[String]) -> Option<std::path::PathBuf> {
+    let mut iter = raw_args.iter();
+    while let Some(tok) = iter.next() {
+        if tok == "--" {
+            break;
+        }
+        if tok == "--config" || tok == "-c" {
+            if let Some(val) = iter.next() {
+                if !val.trim().is_empty() {
+                    return Some(std::path::PathBuf::from(val));
+                }
+            }
+        } else if let Some(val) = tok
+            .strip_prefix("--config=")
+            .or_else(|| tok.strip_prefix("-c="))
+        {
+            if !val.trim().is_empty() {
+                return Some(std::path::PathBuf::from(val));
+            }
+        }
+    }
+    None
+}
+
 fn cli_misroute_hint(raw_args: &[String]) -> Option<&'static str> {
     let first = raw_args.first().map(String::as_str)?;
     let second = raw_args.get(1).map(String::as_str).unwrap_or("");
@@ -26,11 +51,33 @@ fn cli_misroute_hint(raw_args: &[String]) -> Option<&'static str> {
         ("feedback", "issue-signals" | "issue-candidates") | ("issue-candidates", _) => {
             Some("请改用 `agent-body body issue-candidates --window 14d --json`")
         }
+        ("setup", _) => {
+            Some("请改用 `agent-body init --help`（或 `agent-body init --profile core --dry-run` 预览初始化）")
+        }
+        ("client", _) => {
+            Some("请改用 `agent-body init --client <claude|cursor|codex|antigravity> --dry-run` 或 `agent-body body status`")
+        }
         ("body", "role") => Some("`role` 为顶层命令，请改用 `agent-body role --help`"),
+        ("body", "anti-entropy") | ("anti-entropy", _) => {
+            Some("请改用 `agent-body feedback anti-entropy --help`（支持 `--dry-run` / `--repair` / `--json`）")
+        }
+        ("body", "probes") => {
+            Some("请改用 `agent-body feedback probes --help`（或 `agent-body body vitals --json` 查看运行态体征）")
+        }
         ("body", "evolution" | "scorecard" | "feature-scorecard")
             if raw_args.iter().any(|a| a == "--format" || a.starts_with("--format=")) =>
         {
             Some("`body evolution` 不支持 `--format`，请改用 `--json`（如 `agent-body body evolution --window 14d --json`）")
+        }
+        ("body", "issue-candidates" | "issue-draft")
+            if raw_args.iter().any(|a| a == "--format" || a.starts_with("--format=")) =>
+        {
+            Some("请改用 `--json` 替代 `--format`（如 `agent-body body issue-candidates --window 14d --json`）")
+        }
+        ("body", "evolution-export" | "ab-report")
+            if raw_args.iter().any(|a| a == "--days" || a.starts_with("--days=")) =>
+        {
+            Some("请改用 `--window <N>d` 替代 `--days`（如 `--window 14d`）")
         }
         ("body", "session")
             if raw_args.get(2).map(String::as_str).is_some_and(|s| s.starts_with('-') && s != "--help" && s != "-h") =>
@@ -65,9 +112,14 @@ fn main() -> Result<()> {
         Err(e) => {
             if !matches!(
                 e.kind(),
-                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+                clap::error::ErrorKind::DisplayHelp
+                    | clap::error::ErrorKind::DisplayVersion
+                    | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             ) {
                 let raw_args: Vec<String> = std::env::args().skip(1).collect();
+                if let Some(cfg_path) = extract_explicit_config_arg(&raw_args) {
+                    agent_body::config::set_process_config_path(Some(&cfg_path));
+                }
                 let skel = agent_body::feedback::issue_flywheel::extract_cli_arg_skeleton(&raw_args);
                 agent_body::feedback::issue_flywheel::record_friction_signal_best_effort(
                     "dx_contract_ambiguity",
@@ -742,6 +794,35 @@ mod tests {
         assert!(cli_misroute_hint(&["body".into(), "session".into(), "--json".into()]).is_some());
         assert!(cli_misroute_hint(&["body".into(), "session".into(), "reclaim".into(), "s1".into(), "--json".into()]).is_none());
         assert!(cli_misroute_hint(&["body".into(), "vitals".into()]).is_none());
+        assert!(cli_misroute_hint(&["setup".into(), "--help".into()]).is_some());
+        assert!(cli_misroute_hint(&["client".into(), "status".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "issue-candidates".into(), "--format".into(), "json".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "ab-report".into(), "--days".into(), "14".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "anti-entropy".into()]).is_some());
+        assert!(cli_misroute_hint(&["anti-entropy".into(), "--json".into()]).is_some());
+        assert!(cli_misroute_hint(&["body".into(), "probes".into()]).is_some());
+        assert_eq!(
+            extract_explicit_config_arg(&["--config".into(), "/tmp/a.toml".into(), "bad".into()]),
+            Some(std::path::PathBuf::from("/tmp/a.toml"))
+        );
+        assert_eq!(
+            extract_explicit_config_arg(&["--config=/tmp/b.toml".into()]),
+            Some(std::path::PathBuf::from("/tmp/b.toml"))
+        );
+        assert_eq!(
+            extract_explicit_config_arg(&["-c".into(), "/tmp/c.toml".into()]),
+            Some(std::path::PathBuf::from("/tmp/c.toml"))
+        );
+        assert_eq!(
+            extract_explicit_config_arg(&["bad".into(), "--".into(), "--config".into(), "/tmp/ignored.toml".into()]),
+            None
+        );
+        assert_eq!(extract_explicit_config_arg(&["bad".into()]), None);
+        let bare_err = Cli::try_parse_from(["agent-body"]).err().expect("bare cli shows help");
+        assert_eq!(
+            bare_err.kind(),
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
             })
             .expect("spawn cli parse test thread")
             .join()

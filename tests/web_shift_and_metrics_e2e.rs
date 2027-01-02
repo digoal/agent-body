@@ -238,7 +238,7 @@ fn web_feature_scorecard_summary_and_prometheus_wave6_metrics() {
     assert_eq!(sc_resp.status, StatusCode::OK);
     let sc_json: Value = serde_json::from_slice(&sc_resp.body)
         .unwrap_or_else(|e| panic!("invalid scorecard json: {e}"));
-    assert_eq!(sc_json["data"]["total_features"].as_u64(), Some(26));
+    assert_eq!(sc_json["data"]["total_features"].as_u64(), Some(27));
     let active = sc_json["data"]["active_features"]
         .as_u64()
         .unwrap_or_else(|| panic!("missing active_features in {sc_json}"));
@@ -253,7 +253,7 @@ fn web_feature_scorecard_summary_and_prometheus_wave6_metrics() {
     let cards = sc_json["data"]["feature_scorecards"]
         .as_array()
         .unwrap_or_else(|| panic!("missing feature_scorecards in {sc_json}"));
-    assert_eq!(cards.len(), 26);
+    assert_eq!(cards.len(), 27);
     assert!(cards.iter().any(|c| c["id"] == "reflex_activation_bus"));
     assert!(cards.iter().any(|c| c["id"] == "shift_handover_chain"));
 

@@ -1129,6 +1129,35 @@ def run_browser_checks(
             errors.append(f"#view-body Issue Flywheel v2 面板存在水平溢出: {fw_h_overflow}")
         print("  ✅ [18/18] RFC 41 Issue 自进化飞轮 v2 面板与 4 端点契约（含二次验毒 fail-closed）正常")
 
+        # [19/19] RFC 42 意识觉醒 · DMN 与自动逆熵中枢 + 第 8 幕剧场验证
+        page.wait_for_selector("#consciousness-pill", state="visible", timeout=10000)
+        page.wait_for_selector("#body-consciousness-card", state="visible", timeout=10000)
+        dmn_res = page.evaluate(
+            """async () => {
+                const st = await apiGet('/api/v1/body/awaken/status?limit=5');
+                const pulse = await apiPost('/api/v1/body/awaken/pulse', { dry_run: true });
+                const drvs = await apiGet('/api/v1/body/awaken/drivers');
+                if (typeof loadConsciousnessStudio === 'function') {
+                    await loadConsciousnessStudio();
+                }
+                const scenarios = await apiGet('/api/v1/demo/scenarios');
+                const hasScene8 = Array.isArray(scenarios) && scenarios.some(s => s.id === 'scene-8');
+                const run8 = await apiPost('/api/v1/demo/run', { scenario_id: 'scene-8' });
+                return {
+                    ok: Boolean(
+                        st && st.free_energy && st.thermodynamics
+                        && pulse && pulse.after
+                        && drvs && Array.isArray(drvs.drivers)
+                        && hasScene8 && run8 && run8.scenario_id === 'scene-8'
+                    ),
+                    driverCount: drvs && Array.isArray(drvs.drivers) ? drvs.drivers.length : -1,
+                };
+            }"""
+        )
+        if not dmn_res.get("ok"):
+            errors.append(f"RFC 42 DMN 意识中枢 / Act 8 契约异常: {dmn_res}")
+        print(f"  ✅ [19/19] RFC 42 DMN 意识中枢 + Act 8 剧场正常 (drivers={dmn_res.get('driverCount')})")
+
         browser.close()
 
     if console_errors:

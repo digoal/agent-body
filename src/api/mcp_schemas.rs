@@ -132,6 +132,7 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "role_list",
     "role_recall",
     "issue_candidates", "issue_draft", "issue_mark",
+    "awaken_status", "awaken_pulse", "awaken_run", "awaken_settle",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -232,6 +233,7 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "role_list",
     "role_recall",
     "issue_candidates", "issue_draft", "issue_mark",
+    "awaken_status", "awaken_pulse", "awaken_run", "awaken_settle",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -532,7 +534,7 @@ mod tests {
         assert_eq!(BODY_HANDOFF_ACTIONS.len(), 16);
         assert_eq!(BODY_GOVERNANCE_ACTIONS.len(), 35);
         assert_eq!(BODY_FACT_WRITE_ACTIONS.len(), 11);
-        assert_eq!(BODY_OPS_STATE_ACTIONS.len(), 39);
+        assert_eq!(BODY_OPS_STATE_ACTIONS.len(), 43);
 
         let mut seen = std::collections::HashSet::new();
         for group in [
@@ -650,7 +652,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 101);
+        assert_eq!(full_actions.len(), 105);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -729,7 +731,7 @@ mod tests {
             })
             .sum();
         assert_eq!(dev_actions_count, DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions_count, 74);
+        assert_eq!(dev_actions_count, 78);
 
         let ops = tool_schemas_for_profile(McpToolProfile::Ops);
         assert_eq!(ops.len(), 23);

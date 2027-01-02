@@ -514,6 +514,26 @@ def collect_mcp_surface() -> dict[str, Any]:
                 ):
                     body_state_handler_arms += len(re.findall(r'"([a-z0-9_]+)"', arm_line))
 
+    awaken_handlers_path = ROOT / "src" / "api" / "mcp_tools" / "awaken_handlers.rs"
+    if awaken_handlers_path.exists():
+        aw_text = prod_part(read_text_safe(awaken_handlers_path))
+        aw_idx = aw_text.find("fn dispatch_awaken_action(")
+        if aw_idx != -1:
+            aw_block = extract_balanced_block(
+                aw_text, aw_text.find("{", aw_idx), "{", "}"
+            )
+            m_aw_act = re.search(r"match\s+action(?:\.as_str\(\))?\s*\{", aw_block)
+            if m_aw_act:
+                aw_act_block = extract_balanced_block(
+                    aw_block, aw_block.find("{", m_aw_act.start()), "{", "}"
+                )
+                for arm_line in re.findall(
+                    r'^\s*("[a-z0-9_]+"(?:\s*\|\s*"[a-z0-9_]+")*)\s*=>',
+                    aw_act_block,
+                    re.M,
+                ):
+                    body_state_handler_arms += len(re.findall(r'"([a-z0-9_]+)"', arm_line))
+
     audit_intent_fails_without_feature = (
         "action=audit_pending_intents requires the kernel-runtime feature" in handlers_text
     )

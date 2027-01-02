@@ -77,10 +77,10 @@ pub(super) fn eval_reflex_activation_bus(inputs: &EvalInputs) -> RawScore {
 
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count,
         primary_value: ratio(healthy, denom),
-        counter_value: ratio(degrade, denom.max(1)),
+        counter_value: ratio(degrade, denom),
         saved_tokens: 0,
         injected_tokens: total_inj_tokens,
         rationale: format!(
@@ -102,28 +102,39 @@ pub(super) fn eval_shift_handover_chain(inputs: &EvalInputs) -> RawScore {
     let mut reject_stale = 0usize;
     let mut receipt_auto_verify = 0usize;
     let mut receipt_tamper = 0usize;
+    let mut other_bad = 0usize;
 
     for r in &evs {
         let act = payload_str(r, "action_kind").to_ascii_lowercase();
         let out = payload_str(r, "outcome").to_ascii_lowercase();
         match (act.as_str(), out.as_str()) {
-            ("card", _) | (_, "card") | ("handover_card", "created") | ("handover_card", "ok") => {
-                card += 1;
+            ("receipt_tamper", _) | (_, "receipt_tamper" | "tampered") => {
+                receipt_tamper += 1;
             }
-            ("dispatch", _) | (_, "dispatched") | ("shift_dispatch", "ok") => {
-                dispatch += 1;
-            }
-            ("complete", _) | (_, "completed") | ("shift_complete", "ok") => {
-                complete += 1;
-            }
-            ("reject_stale", _) | (_, "reject_stale") | (_, "stale_rejected") => {
+            ("reject_stale", _) | (_, "reject_stale" | "stale_rejected") => {
                 reject_stale += 1;
             }
-            ("receipt_auto_verify", _) | (_, "receipt_auto_verify") | (_, "verified") => {
-                receipt_auto_verify += 1;
+            (_, "failed" | "error" | "denied" | "mismatch") => {
+                other_bad += 1;
             }
-            ("receipt_tamper", _) | (_, "receipt_tamper") | (_, "tampered") => {
-                receipt_tamper += 1;
+            ("card", "ok" | "created" | "card" | "pass")
+            | ("handover_card", "created" | "ok")
+            | (_, "card") => {
+                card += 1;
+            }
+            ("dispatch", "ok" | "dispatched" | "pass")
+            | ("shift_dispatch", "ok")
+            | (_, "dispatched") => {
+                dispatch += 1;
+            }
+            ("complete", "ok" | "completed" | "pass")
+            | ("shift_complete", "ok")
+            | (_, "completed") => {
+                complete += 1;
+            }
+            ("receipt_auto_verify", "ok" | "verified" | "pass" | "receipt_auto_verify")
+            | (_, "receipt_auto_verify" | "verified") => {
+                receipt_auto_verify += 1;
             }
             _ => {}
         }
@@ -131,19 +142,19 @@ pub(super) fn eval_shift_handover_chain(inputs: &EvalInputs) -> RawScore {
 
     let total = evs.len();
     let good = card + dispatch + complete + receipt_auto_verify;
-    let bad = reject_stale + receipt_tamper;
+    let bad = reject_stale + receipt_tamper + other_bad;
     let denom = good + bad;
 
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: total,
-        primary_value: if denom > 0 { ratio(good, denom) } else { None },
-        counter_value: if denom > 0 { ratio(bad, denom) } else { None },
+        primary_value: ratio(good, denom),
+        counter_value: ratio(bad, denom),
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
-            "card={card}, dispatch={dispatch}, complete={complete}, reject_stale={reject_stale}, receipt_auto_verify={receipt_auto_verify}, receipt_tamper={receipt_tamper}"
+            "card={card}, dispatch={dispatch}, complete={complete}, reject_stale={reject_stale}, receipt_auto_verify={receipt_auto_verify}, receipt_tamper={receipt_tamper}, other_bad={other_bad}"
         ),
     }
 }
@@ -286,5 +297,24 @@ mod tests {
         assert!(score.rationale.contains("reject_stale=1"));
         assert!(score.rationale.contains("receipt_auto_verify=3"));
         assert!(score.rationale.contains("receipt_tamper=0"));
+    }
+
+    #[test]
+    fn wave20_shift_handover_chain_does_not_swallow_failed_outcomes() {
+        let mut inputs = empty_inputs();
+        inputs.hook_telemetry_events = vec![
+            mk_telem("shift_handover_chain", "receipt_auto_verify", "tampered", "sid=s1"),
+            mk_telem("shift_handover_chain", "complete", "failed", "sid=s2"),
+            mk_telem("shift_handover_chain", "card", "ok", "sid=s3"),
+            mk_telem("shift_handover_chain", "unknown_noise", "info", "sid=s4"),
+        ];
+        let s = eval_shift_handover_chain(&inputs);
+        assert_eq!(s.telemetry_events, 4);
+        assert_eq!(s.sample_size, 3, "rationale={}", s.rationale);
+        assert!((s.primary_value.unwrap_or(-1.0) - (1.0 / 3.0)).abs() < 1e-4);
+        assert!((s.counter_value.unwrap_or(-1.0) - (2.0 / 3.0)).abs() < 1e-4);
+        assert!(s.rationale.contains("receipt_tamper=1"));
+        assert!(s.rationale.contains("other_bad=1"));
+        assert!(s.rationale.contains("complete=0"));
     }
 }

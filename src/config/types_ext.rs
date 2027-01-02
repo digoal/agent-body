@@ -341,3 +341,36 @@ pub struct FdePluginConfig {
     #[serde(default = "default_fde_plugins_require_sha256_pin")]
     pub require_sha256_pin: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsciousnessConfig {
+    #[serde(default = "default_consciousness_enabled")]
+    pub enabled: bool,
+
+    #[serde(default = "default_consciousness_mode")]
+    pub mode: String,
+
+    #[serde(default = "default_consciousness_ignition_threshold")]
+    pub ignition_threshold: f64,
+
+    #[serde(default = "default_consciousness_daily_token_budget")]
+    pub daily_token_budget: u64,
+
+    #[serde(default = "default_consciousness_max_tokens_per_awakening")]
+    pub max_tokens_per_awakening: u64,
+
+    #[serde(default = "default_consciousness_rumination_cooldown_hours")]
+    pub rumination_cooldown_hours: u64,
+
+    #[serde(default = "default_consciousness_drivers_dir")]
+    pub drivers_dir: String,
+
+    #[serde(default = "default_consciousness_active_driver")]
+    pub active_driver: String,
+
+    #[serde(default = "default_consciousness_driver_timeout_ms")]
+    pub driver_timeout_ms: u64,
+
+    #[serde(default = "default_consciousness_require_sha256_pin")]
+    pub require_sha256_pin: bool,
+}

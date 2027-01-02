@@ -439,7 +439,7 @@ fn m2_feature_catalog_registers_digital_employee_ops_verdicts() {
     let tmp = temp_dir("de-m2-score");
     let storage = open_temp_storage(&tmp);
 
-    assert_eq!(FEATURE_CATALOG.len(), 26);
+    assert_eq!(FEATURE_CATALOG.len(), 27);
     assert!(FEATURE_CATALOG.iter().any(|c| c.id == "digital_employee_ops"));
 
     // 0 telemetry -> Uninstrumented

@@ -374,7 +374,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "action": { "type": "string", "enum": ["list", "run", "roi", "parity", "reset"], "default": "list" },
-                        "scenario_id": { "type": "string", "description": "剧目 ID (scene-1 ~ scene-7，action=run 时必填)" }
+                        "scenario_id": { "type": "string", "description": "剧目 ID (scene-1 ~ scene-8，action=run 时必填)" }
                     }
                 }
             }),
@@ -621,6 +621,9 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("max_evict", serde_json::json!({ "type": "integer", "default": 20, "description": "memory_govern 单次最大归档/淘汰条数上限" })),
             ("employee_id", serde_json::json!({ "type": "string", "description": "数字员工 DEID 或 UID（emp_card/shift_dispatch/shift_complete）" })),
             ("shift_id", serde_json::json!({ "type": "string", "description": "数字员工值班班次 ID（可选引用）" })),
+            ("driver_id", serde_json::json!({ "type": "string", "description": "外置 awaken_driver.v1 驱动 ID（awaken_run/awaken_settle）" })),
+            ("impulse_id", serde_json::json!({ "type": "string", "description": "意识觉醒冲动 ID（awaken_run/awaken_settle）" })),
+            ("tokens_spent", serde_json::json!({ "type": "integer", "default": 0, "description": "本次唤醒实际消耗 Token（awaken_settle 账本记账）" })),
         ] {
             props.entry(k.to_string()).or_insert(v);
         }

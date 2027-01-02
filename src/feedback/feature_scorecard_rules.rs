@@ -32,7 +32,7 @@ pub(super) struct RawScore {
     pub(super) rationale: String,
 }
 
-/// 评估 `FEATURE_CATALOG` 全部 26 个特征并返回确定性记分卡列表
+/// 评估 `FEATURE_CATALOG` 全部 27 个特征并返回确定性记分卡列表
 pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureScorecard> {
     FEATURE_CATALOG
         .iter()
@@ -64,6 +64,7 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 "digital_employee_ops" => super::feature_scorecard_wave5::eval_digital_employee_ops(inputs),
                 "reflex_activation_bus" => super::feature_scorecard_wave6::eval_reflex_activation_bus(inputs),
                 "shift_handover_chain" => super::feature_scorecard_wave6::eval_shift_handover_chain(inputs),
+                "consciousness_negentropy" => super::feature_scorecard_wave7::eval_consciousness_negentropy(inputs),
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
@@ -467,15 +468,27 @@ fn eval_shell_guard(inputs: &EvalInputs) -> RawScore {
         .filter(|r| outcome_in(r, &["blocked", "deny", "ask", "warn", "hit"]))
         .filter_map(|r| Some((parse_ts(&r.occurred_at)?, payload_sig(r))))
         .collect();
-    let denom = blocks.len().max(1);
+    if blocks.is_empty() {
+        return RawScore {
+            telemetry_events: n,
+            sample_size: 0,
+            trigger_count: 0,
+            primary_value: None,
+            counter_value: None,
+            saved_tokens: 0,
+            injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["shell_guard"]),
+            rationale: format!("rerouted=0/0, override_60s=0/0, non_block_events={n}"),
+        };
+    }
+    let denom = blocks.len();
     let audit_ov = count_override_matches(&blocks, &inputs.audit_events, OVERRIDE_WINDOW_SECS);
     let self_ov = evs.iter().filter(|r| outcome_in(r, &["override", "bypassed"])).count();
     let overrides = audit_ov.max(self_ov).min(denom);
     let rerouted = denom.saturating_sub(overrides);
     RawScore {
         telemetry_events: n,
-        sample_size: if blocks.is_empty() { n } else { blocks.len() },
-        trigger_count: blocks.len().max(n),
+        sample_size: denom,
+        trigger_count: denom,
         primary_value: ratio(rerouted, denom),
         counter_value: ratio(overrides, denom),
         saved_tokens: 0,
@@ -751,7 +764,7 @@ mod tests {
     fn test_evaluate_all_18_uninstrumented_when_empty() {
         let inputs = empty_inputs();
         let cards = evaluate_feature_scorecards(&inputs);
-        assert_eq!(cards.len(), 26);
+        assert_eq!(cards.len(), 27);
         assert!(cards.iter().all(|c| c.verdict == super::super::feature_scorecard::FeatureVerdict::Uninstrumented));
     }
 
@@ -1278,5 +1291,121 @@ mod tests {
         let score_ren = eval_task_claim(&inputs_ren);
         assert_eq!(score_ren.counter_value, Some(0.0), "rationale={}", score_ren.rationale);
         assert!(score_ren.rationale.contains("orphans=0"));
+    }
+
+    #[test]
+    fn wave20_shell_guard_non_block_only_never_claims_proven() {
+        let mut inputs = empty_inputs();
+        let t0 = Utc::now();
+        for i in 0..35 {
+            inputs.hook_telemetry_events.push(mk_ht_act(
+                "shell_guard",
+                "shell_guard_allow",
+                "allowed",
+                0,
+                0,
+                "echo ok",
+                t0 + Duration::seconds(i),
+            ));
+        }
+        let card = evaluate_feature_scorecards(&inputs)
+            .into_iter()
+            .find(|c| c.id == "shell_guard")
+            .expect("shell_guard");
+        assert_eq!(card.telemetry_events, 35);
+        assert_eq!(card.sample_size, 0);
+        assert_eq!(card.primary_value, None);
+        assert_eq!(card.counter_value, None);
+        assert_eq!(card.verdict, crate::feedback::feature_scorecard::FeatureVerdict::InsufficientData);
+    }
+
+    #[test]
+    fn wave20_session_taint_verify_gate_and_budget_guard_alignment() {
+        use crate::feedback::feature_scorecard::FeatureVerdict;
+
+        let mut taint_in = empty_inputs();
+        let t0 = Utc::now();
+        for i in 0..25 {
+            taint_in.hook_telemetry_events.push(mk_ht_act(
+                "session_taint",
+                if i % 2 == 0 { "mark_post_tool" } else { "clear" },
+                if i % 2 == 0 { "tainted" } else { "cleared" },
+                0,
+                0,
+                "s",
+                t0 + Duration::seconds(i * 400),
+            ));
+        }
+        let taint = evaluate_feature_scorecards(&taint_in)
+            .into_iter()
+            .find(|c| c.id == "session_taint")
+            .expect("session_taint");
+        assert_eq!(taint.sample_size, 0);
+        assert_eq!(taint.primary_value, None);
+        assert_eq!(taint.verdict, FeatureVerdict::InsufficientData);
+
+        let mut vg_in = empty_inputs();
+        for i in 0..10 {
+            vg_in.hook_telemetry_events.push(mk_ht_act(
+                "verify_gate",
+                "stop_warn",
+                "warn",
+                0,
+                0,
+                "edit",
+                t0 + Duration::seconds(i * 300),
+            ));
+            vg_in.hook_telemetry_events.push(mk_ht_act(
+                "verify_gate",
+                "verified_clear",
+                "verified",
+                0,
+                0,
+                "cargo test",
+                t0 + Duration::seconds(i * 300 + 30),
+            ));
+        }
+        let vg = eval_verify_gate(&vg_in);
+        assert_eq!(vg.telemetry_events, 20);
+        assert_eq!(vg.sample_size, 10);
+        assert_eq!(vg.primary_value, Some(1.0), "rationale={}", vg.rationale);
+        assert_eq!(vg.counter_value, Some(0.0), "rationale={}", vg.rationale);
+
+        let mut vg_clear_only = empty_inputs();
+        for i in 0..5 {
+            vg_clear_only.hook_telemetry_events.push(mk_ht_act(
+                "verify_gate",
+                "verified_clear",
+                "verified",
+                0,
+                0,
+                "cargo test",
+                t0 + Duration::seconds(i * 30),
+            ));
+        }
+        let vgc = eval_verify_gate(&vg_clear_only);
+        assert_eq!(vgc.telemetry_events, 5);
+        assert_eq!(vgc.sample_size, 0);
+        assert_eq!(vgc.primary_value, None);
+        assert_eq!(vgc.counter_value, None);
+
+        let mut bg_in = empty_inputs();
+        for i in 0..10 {
+            bg_in.hook_telemetry_events.push(mk_ht_act(
+                "budget_guard",
+                "budget_ask",
+                "exceeded",
+                0,
+                0,
+                "calls=5/5 fails=0/5",
+                t0 + Duration::seconds(i * 600),
+            ));
+        }
+        bg_in.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_warn", "warn", 0, 0, "sid=0123456789abcdef calls=8/10", t0));
+        bg_in.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_ask", "exceeded", 0, 0, "sid=0123456789abcdef calls=10/10", t0 + Duration::seconds(10)));
+        bg_in.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_converged", "converged", 0, 0, "sid=0123456789abcdef reset=1", t0 + Duration::seconds(20)));
+        let bg = eval_budget_guard(&bg_in);
+        assert_eq!(bg.telemetry_events, 13);
+        assert_eq!(bg.sample_size, 2, "rationale={}", bg.rationale);
     }
 }

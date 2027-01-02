@@ -35,10 +35,10 @@ pub(super) fn eval_idempotency_guard(inputs: &EvalInputs) -> RawScore {
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: denom,
         trigger_count: protected.max(blocks),
         primary_value: ratio(protected, denom),
-        counter_value: ratio(false_pos, denom.max(1)),
+        counter_value: ratio(false_pos, denom),
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
@@ -82,22 +82,16 @@ pub(super) fn eval_approval_binding(inputs: &EvalInputs) -> RawScore {
         }
     }
     let good_decisions = consume_verified + rejected_tamper;
-    let decisions_total = good_decisions + bad;
-    let ctr_denom = (good_decisions + consume_unbound + bad).max(1);
-    let primary_value = if decisions_total > 0 {
-        ratio(good_decisions, decisions_total)
-    } else if issued_bound + issued_unbound > 0 {
-        ratio(issued_bound, issued_bound + issued_unbound)
-    } else {
-        None
-    };
+    let decisions_total = good_decisions + consume_unbound + bad;
+    let primary_value = ratio(good_decisions, decisions_total);
+    let counter_value = ratio(bad + consume_unbound, decisions_total);
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
-        trigger_count: decisions_total.max(total),
+        sample_size: decisions_total,
+        trigger_count: decisions_total.max(issued_bound + issued_unbound),
         primary_value,
-        counter_value: ratio(bad + consume_unbound, ctr_denom),
+        counter_value,
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!(
@@ -250,5 +244,101 @@ mod tests {
         let card = cards.iter().find(|c| c.id == "work_receipt").expect("work_receipt card");
         assert_ne!(card.verdict, FeatureVerdict::Proven);
         assert_eq!(card.primary_value, None);
+    }
+
+    fn mk_kind_event(kind: &str, action_kind: &str, outcome: &str) -> KernelEventRecord {
+        KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!("ht-{kind}-{}", uuid::Uuid::new_v4().simple()),
+            stream: HOOK_TELEMETRY_STREAM.into(),
+            event_type: format!("hook.telemetry.{kind}"),
+            source_ext: "test".into(),
+            entity_id: Some("body".into()),
+            occurred_at: Utc::now().to_rfc3339(),
+            payload: serde_json::json!({
+                "kind": kind,
+                "brain_client": "antigravity",
+                "tool_name": "body",
+                "action_kind": action_kind,
+                "raw_bytes": 0,
+                "out_bytes": 0,
+                "saved_bytes": 0,
+                "est_tokens_saved": 0,
+                "exit_code": 0,
+                "outcome": outcome,
+                "detail": "r",
+            }),
+            evidence_sha256: "0".into(),
+            action: None,
+        }
+    }
+
+    fn empty_w4_inputs() -> EvalInputs {
+        EvalInputs {
+            window: "7d".into(),
+            audit_events: Vec::new(),
+            eff: EffectivenessSummary::default(),
+            hook_telemetry: HookTelemetrySummary::default(),
+            hook_telemetry_events: Vec::new(),
+            task_claim_events: Vec::new(),
+            coordination_events: Vec::new(),
+            audit_kernel_events: Vec::new(),
+            coordination_locks: Vec::new(),
+            injections: Vec::new(),
+            checkpoints: Vec::new(),
+            memories: Vec::new(),
+            benchmark_runs: Vec::new(),
+            homeostasis_score: 100.0,
+            anti_entropy_score: None,
+            ledger: None,
+        }
+    }
+
+    #[test]
+    fn wave20_approval_binding_penalizes_consume_unbound_in_primary_and_blocks_issue_only_proven() {
+        let mut mixed = empty_w4_inputs();
+        mixed.hook_telemetry_events.push(mk_kind_event("approval_binding", "consume_verified", "ok"));
+        for _ in 0..9 {
+            mixed.hook_telemetry_events.push(mk_kind_event("approval_binding", "consume_unbound", "ok"));
+        }
+        let s = eval_approval_binding(&mixed);
+        assert_eq!(s.sample_size, 10);
+        assert!((s.primary_value.unwrap_or(-1.0) - 0.1).abs() < 1e-6);
+        assert!((s.counter_value.unwrap_or(-1.0) - 0.9).abs() < 1e-6);
+
+        let mut issue_only = empty_w4_inputs();
+        for _ in 0..15 {
+            issue_only.hook_telemetry_events.push(mk_kind_event("approval_binding", "issue_bound", "issued"));
+        }
+        let s2 = eval_approval_binding(&issue_only);
+        assert_eq!(s2.sample_size, 0);
+        assert_eq!(s2.primary_value, None);
+        assert_eq!(s2.counter_value, None);
+        let cards = evaluate_feature_scorecards(&issue_only);
+        let card = cards.iter().find(|c| c.id == "approval_binding").expect("approval_binding");
+        assert_ne!(card.verdict, FeatureVerdict::Proven);
+    }
+
+    #[test]
+    fn wave20_idempotency_guard_excludes_retryable_from_sample_size() {
+        let mut inputs = empty_w4_inputs();
+        inputs.hook_telemetry_events.push(mk_kind_event("idempotency_guard", "commit_lock", "committed"));
+        for _ in 0..15 {
+            inputs.hook_telemetry_events.push(mk_kind_event("idempotency_guard", "release_retryable", "failed_retryable"));
+        }
+        let s = eval_idempotency_guard(&inputs);
+        assert_eq!(s.telemetry_events, 16);
+        assert_eq!(s.sample_size, 1);
+        assert_eq!(s.primary_value, Some(1.0));
+        assert_eq!(s.counter_value, Some(0.0));
+
+        let mut retry_only = empty_w4_inputs();
+        for _ in 0..12 {
+            retry_only.hook_telemetry_events.push(mk_kind_event("idempotency_guard", "release_retryable", "failed_retryable"));
+        }
+        let s2 = eval_idempotency_guard(&retry_only);
+        assert_eq!(s2.sample_size, 0);
+        assert_eq!(s2.primary_value, None);
+        assert_eq!(s2.counter_value, None);
     }
 }

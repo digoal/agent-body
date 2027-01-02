@@ -196,6 +196,7 @@ impl AutonomyEnvelope {
                 | "taint_status"
                 | "task_list"
                 | "feature_scorecard"
+                | "awaken_status"
         );
         if act == "plaintext_secret_persist"
             || act == "blacklist_deep_scan"
@@ -367,6 +368,9 @@ impl AutonomyEnvelope {
                 | "uninstall_purge"
                 | "storage_migrate"
                 | "projection_rebuild"
+                | "awaken_pulse"
+                | "awaken_run"
+                | "awaken_settle"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

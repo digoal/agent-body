@@ -478,12 +478,54 @@ pub fn evaluate_reflex_bus(ctx: &ReflexContext<'_>) -> ReflexDecision {
     ReflexDecision::Allow
 }
 
+/// 判断显式身份标识是否为数字员工 DEID（避免将 `antigravity` 等通用客户端 ID 误判为绑定员工）。
+pub fn is_explicit_employee_ref(raw: &str) -> bool {
+    raw.trim().to_ascii_lowercase().starts_with("deid:")
+}
+
 /// 快速判断是否启用了任何需要在慢路径执行 Reflex Bus 的写操作策略。
 pub fn has_active_mutating_policy(cfg: &Config, cwd: Option<&str>) -> bool {
     !cfg.runtime.change_freeze_windows.is_empty()
         || cfg.runtime.temporal_policy_enabled
         || crate::body::employee_lease::resolve_bound_employee_ref(None).is_some()
         || resolve_bound_role_manifest_path(cwd).is_some()
+}
+
+/// 面向单次写操作调用的快路径判定：在基础策略之外，额外识别显式 `idempotency_key` 与 `deid:` 员工标识。
+pub fn has_active_mutating_policy_for_call(
+    cfg: &Config,
+    cwd: Option<&str>,
+    args: &Value,
+    employee_ref: Option<&str>,
+) -> bool {
+    has_active_mutating_policy(cfg, cwd)
+        || crate::hooks::idempotency_guard::extract_explicit_idempotency_key(args, None).is_some()
+        || employee_ref.is_some_and(is_explicit_employee_ref)
+}
+
+/// 供 `bridge_tool` 调用的写操作 Reflex Bus 封装（携带可选员工标识），避免热路径重复构造上下文。
+#[allow(clippy::too_many_arguments)]
+pub fn check_mutating_reflex_for_bridge_with_employee(
+    cfg: &Config,
+    storage: &Storage,
+    session_id: &str,
+    tool_name: &str,
+    args: &Value,
+    cwd: Option<&str>,
+    brain_client: &str,
+    employee_ref: Option<&str>,
+) -> ReflexDecision {
+    evaluate_reflex_bus(&ReflexContext {
+        cfg,
+        storage: Some(storage),
+        session_id,
+        tool_name,
+        args,
+        cwd,
+        brain_client,
+        employee_ref,
+        is_mutating: true,
+    })
 }
 
 /// 供 `bridge_tool` 调用的写操作 Reflex Bus 封装，避免热路径重复构造上下文。
@@ -496,17 +538,16 @@ pub fn check_mutating_reflex_for_bridge(
     cwd: Option<&str>,
     brain_client: &str,
 ) -> ReflexDecision {
-    evaluate_reflex_bus(&ReflexContext {
+    check_mutating_reflex_for_bridge_with_employee(
         cfg,
-        storage: Some(storage),
+        storage,
         session_id,
         tool_name,
         args,
         cwd,
         brain_client,
-        employee_ref: None,
-        is_mutating: true,
-    })
+        None,
+    )
 }
 
 /// 收集 PostToolUse 成功路径上的护栏提示，同时完成 AOPCC 待决处方核销。
@@ -804,5 +845,19 @@ forbidden_actions = ["drop table", "rm -rf"]
         let detail = reflex_evs[0].payload.get("detail").and_then(Value::as_str).unwrap_or("");
         assert!(detail.contains("inj_bytes=0"), "detail={detail}");
         assert!(detail.contains("rule=mutating_no_active_policy"), "detail={detail}");
+    }
+
+    #[test]
+    fn wave19_has_active_mutating_policy_for_call_catches_idempotency_and_deid_only() {
+        let cfg = Config::default();
+        let plain_args = json!({"CommandLine": "echo hi"});
+        assert!(!has_active_mutating_policy_for_call(&cfg, None, &plain_args, None));
+        assert!(!has_active_mutating_policy_for_call(&cfg, None, &plain_args, Some("antigravity")));
+        assert!(!has_active_mutating_policy_for_call(&cfg, None, &plain_args, Some("agt-12345")));
+
+        let idem_args = json!({"CommandLine": "curl -X POST https://example.com", "idempotency_key": "k-1"});
+        assert!(has_active_mutating_policy_for_call(&cfg, None, &idem_args, None));
+        assert!(has_active_mutating_policy_for_call(&cfg, None, &plain_args, Some("deid:acme:pg-dba:001")));
+        assert!(has_active_mutating_policy_for_call(&cfg, None, &plain_args, Some("DEID:acme:ops:002")));
     }
 }

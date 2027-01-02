@@ -3,6 +3,7 @@ use anyhow::{bail, Context, Result};
 use crate::storage::Storage;
 
 
+mod awaken_handlers;
 mod body_handlers;
 mod body_state_handlers;
 mod core_handlers;

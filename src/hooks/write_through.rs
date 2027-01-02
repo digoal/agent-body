@@ -378,18 +378,19 @@ where
         })
         .count();
     if synced > 0 || missing > 0 || deferred > 0 {
-        crate::audit::AuditLogger::record_best_effort(
-            storage,
-            crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", &tlower)
-                .with_target("file", reports[0].path.clone())
-                .with_outcome("success")
-                .with_delta(json!({
-                    "synced": synced,
-                    "marked_missing": missing,
-                    "deferred_async": deferred,
-                    "targets_count": reports.len(),
-                })),
-        );
+        let mut ev = crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", &tlower)
+            .with_target("file", reports[0].path.clone())
+            .with_outcome("success")
+            .with_delta(json!({
+                "synced": synced,
+                "marked_missing": missing,
+                "deferred_async": deferred,
+                "targets_count": reports.len(),
+            }));
+        if !conv_id.trim().is_empty() {
+            ev = ev.with_session(conv_id.trim());
+        }
+        crate::audit::AuditLogger::record_best_effort(storage, ev);
     }
     reports
 }
@@ -697,5 +698,51 @@ mod tests {
             ledger.evaluate_pre_read(&req),
             crate::hooks::ReadLedgerDecision::DenyDuplicate { .. }
         ));
+    }
+
+    #[test]
+    fn test_write_through_records_hook_post_exec_with_session_id() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger = make_ledger_store(&tmp);
+        let cwd = tmp.path().to_string_lossy().to_string();
+        let file = tmp.path().join("tracked.rs");
+        fs::write(&file, "pub fn answer() -> i32 { 42 }\n").expect("write tracked.rs");
+        let path_str = file.to_string_lossy().to_string();
+
+        let reports = handle_post_tool_write_through_with_noise_filter(
+            "write_file",
+            &json!({"Path": path_str}),
+            "sess-wt-iso",
+            Some(&cwd),
+            1,
+            &storage,
+            &ledger,
+            |_| false,
+        );
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].action, WriteThroughAction::Synced);
+
+        let own = storage
+            .query_audit_events(&crate::storage::AuditQueryFilter {
+                category: Some("hook_post_exec".to_string()),
+                session_id: Some("sess-wt-iso".to_string()),
+                limit: 10,
+                ..Default::default()
+            })
+            .expect("query own session");
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].session_id, "sess-wt-iso");
+        assert_eq!(own[0].target_id, path_str);
+
+        let other = storage
+            .query_audit_events(&crate::storage::AuditQueryFilter {
+                category: Some("hook_post_exec".to_string()),
+                session_id: Some("sess-other".to_string()),
+                limit: 10,
+                ..Default::default()
+            })
+            .expect("query other session");
+        assert!(other.is_empty());
     }
 }

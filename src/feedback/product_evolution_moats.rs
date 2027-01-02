@@ -761,6 +761,9 @@ pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
         "[fail] expect=", "evolution_manifest.py", "code_hygiene.py",
         "citizen_sync.py", "verify_cli_doc_flags.py",
         "verify-bench", "verify_presentations.py",
+        "[citizenaudit]", "检测到架构文档漂移", "evolution_manifest",
+        ": citizen-audit]", ": quality-gate]", ": verify-tooling]", ": lint-",
+        "[pass] p0-", "启动隔离测试 webui 服务",
     ];
     let Some(obj) = ev.before_after_delta.as_object() else { return false; };
     let texts: Vec<String> = KEYS.iter()
@@ -774,6 +777,7 @@ pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
         EXCLUDE.iter().any(|pat| low.contains(pat))
             || (low.contains("running ") && low.contains(" test"))
             || (low.contains("suites=") && low.contains("failed="))
+            || (low.contains("[fail] #") && low.contains("[pass] #"))
     }) {
         return true;
     }
@@ -794,7 +798,12 @@ pub(crate) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
     if is_tdd_wrapper {
         return true;
     }
-    skel_low.contains("distill --kind search_list")
+    let is_search_cmd = skel_low.contains("distill --kind search_list")
+        || skel_low.starts_with("rg ")
+        || skel_low.starts_with("grep ")
+        || skel_low.contains(" | rg ")
+        || skel_low.contains(" | grep ");
+    is_search_cmd
         && texts.iter().any(|low| {
             low.contains("no output from the command")
                 || low.contains("exit_code=1")
@@ -990,5 +999,53 @@ mod tests {
             "error_snippet": "Command exited with code 1. assertion failed"
         });
         assert!(!is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 - <<'PY'",
+            "error_snippet": "en_sync.py --audit\n[CitizenAudit] CC-1 FAIL\nmake: *** [Makefile:329: citizen-audit] Error 1"
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 - <<'PY'",
+            "error_snippet": "Command exited with code 1.\n❌ 检测到架构文档漂移:\n  - presentation/presentation.html 缺少当前版本号"
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 - <<'PY'",
+            "error_snippet": "[PASS] #01 role export ok\n[FAIL] #12 links audit\nSUMMARY: 11/12 PASSED"
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 - <<'PY'",
+            "error_snippet": "[CitizenAudit] Permission denied (os error 13)"
+        });
+        assert!(!is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 - <<'PY'",
+            "error_snippet": "[PASS] #01 ok\n[FAIL] #02 No such file or directory"
+        });
+        assert!(!is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "rg -n foo src/",
+            "error_snippet": "Command exited with code 1. No output from the command."
+        });
+        assert!(is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "rg -n foo missing/",
+            "error_snippet": "rg: missing/: No such file or directory"
+        });
+        assert!(!is_tdd_compile_or_test(&ev));
+
+        ev.before_after_delta = serde_json::json!({
+            "command_skeleton": "python3 scripts/verify_custom.py",
+            "error_snippet": "启动隔离测试 WebUI 服务失败"
+        });
+        assert!(is_tdd_compile_or_test(&ev));
     }
 }
