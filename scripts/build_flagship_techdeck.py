@@ -1128,18 +1128,18 @@ def build_tech_deck() -> None:
                 f"第四列防止系统越演进越虚胖：RFC 36 把零 Token 遥测汇入 Issue 飞轮，叠加 `src/feedback/feature_scorecard.rs` 里的 `EvolutionAction` 与 {FEAT_CNT} 项特征罗盘，把真实运行数据反向喂给考卷、护栏和租约阈值。R1~R7 加固同步闭合 `shell_guard` 绕过、HTTP 班次交接 200、原子导出与角色晋升门禁、冷启动防虚胖、6 项数字员工 MCP 动作与 `audit siem-export`。当前 {SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例全线护航。"
             ),
         },
-        # 25.15 RFC 42 意识觉醒与自动逆熵（第七涌现中枢）
+        # 25.15 RFC 42 v3.0 意识觉醒与自动逆熵（第七涌现中枢）
         {
-            "eyebrow": f"25.15 · v{APP_VER} · RFC 42 · DMN CONSCIOUSNESS SUBSTRATE",
-            "title": "第七涌现中枢：0-Token 躯体 DMN × awaken_driver.v1 × 传出副本门禁",
-            "lead": f"0 新表 / 0 新 SPI / 0 内置 LLM SDK · <b>{FEAT_CNT} 特征记分卡 · 8 幕剧场 · {ACTION_CNT} body_state actions</b>",
+            "eyebrow": f"25.15 · v{APP_VER} · RFC 42 v3.0 · ACTIVE-INFERENCE DMN SUBSTRATE",
+            "title": "第七涌现中枢：连续内观线程 × 可证伪假设 × 诚实账本 × 全通道逆熵",
+            "lead": f"0 新表 / 0 新 SPI / 0 内置 SDK · <b><=1KiB 线程 · 4 谓词假设 · v3.0.0 驱动 · {ACTION_CNT} body_state actions</b>",
             "svg": vis_brain_dmn_vs_agent_body(),
             "next": "最后一页，总结终局愿景与 7 讲专题系列入口。",
             "script": (
-                "RFC 42（`src/body/consciousness.rs` / `consciousness_verify.rs` / `awaken_driver.rs`）在零新增 SQLite 表、零新增 SPI、零内置 LLM SDK 的硬约束下，把人脑默认模式网络（Raichle 2001/2006）、自由能原理（Friston 2010）与传出副本核验翻译为可证伪的工程控制环：\n"
-                "1) 默认 `morning_epiphany` 档后台 0 次 LLM 调用，仅在自由能 F(t) >= 72 时暂存 `<=280 B` 脉冲并搭便车注入下一次 `body_brief`；\n"
-                "2) 慢思考全部外置为 JSON-over-stdio + 恒定时间 SHA-256 钉扎的 `awaken_driver.v1`（随仓附 `ollama_local` / `hermes_cli` / `claude_headless`）；\n"
-                "3) 传出副本门禁执行密钥脱敏、防注入、`mem:<id>` 锚点回查与 ΔF < 0 校验，无证据空想当场标记 `quarantined_rumination` 并冷却 72 小时。全链路同步暴露于 CLI `body awaken`、MCP `body_ops_state`、REST `/api/v1/body/awaken/*`、5 项 Prometheus 指标、WebUI DMN 工作台与 Demo `scene-8`。"
+                "RFC 42 v3.0（`consciousness.rs` / `consciousness_context.rs` / `consciousness_hypothesis.rs` / `consciousness_verify.rs` / `awaken_driver.rs`）在零新增 SQLite 表、零新增顶层模块、零内置 LLM SDK 的硬约束下，把连续内观对话（Alderson-Day 2015）、全局工作空间点火（Baars 1988 / Dehaene 2011）、预测处理（Clark 2013 / Friston 2010）与内感受/传出副本（Seth 2013 / Crapse 2008）落地为闭环控制面：\n"
+                "1) 连续内观线程与默认零打扰：`IntrospectionThread <= 1 KiB` 跨轮次携带前序结晶与待验假设；`auto_dispatch_in_daemon=false` 默认后台 0 次 LLM；顿悟行内嵌可执行 `impulse_id` 且支持 `impulse_fp` 定位；\n"
+                "2) 可证伪假设与变构稳态：`--prediction` 登记 4 类谓词假设，到期核验或违例即刻判 `falsified`（`+18.0` 认识论惊奇抬 F(t) 并挂 `hyp:<id>`）；变构阈值反刍 `+4.0/次 (<=+12)`，零反刍且 `high_yield_crystals + confirmed_hypotheses >= 2` 增敏 `-3/-6`；\n"
+                "3) 全通道闭环与诚实账本：支持 `conflict` / `coexist` / `retro` / `gap` / `hyp` 结案；账本诚实拆分 `tier0_negentropy_delta` 与 `crystal_negentropy_delta`；涌现引擎过滤自动化睡眠摘要噪音。贯通 CLI、MCP、REST、Prometheus、WebUI 结算台与 Demo `scene-8`。"
             ),
         },
         # 25 终局与专题系列入口

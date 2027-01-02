@@ -373,4 +373,7 @@ pub struct ConsciousnessConfig {
 
     #[serde(default = "default_consciousness_require_sha256_pin")]
     pub require_sha256_pin: bool,
+
+    #[serde(default = "default_consciousness_auto_dispatch_in_daemon")]
+    pub auto_dispatch_in_daemon: bool,
 }

@@ -1,1 +1,120 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="100%" height="auto" font-family="PingFang SC, Noto Sans CJK SC, sans-serif"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#245A6B"/></marker></defs><rect width="960" height="540" rx="10" fill="#FAF8F4" stroke="#D9D5CB" stroke-width="1.5"/><text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold">意识觉醒 · 自动逆熵：从人脑 DMN 到 agent-body 第七涌现中枢 (RFC 42)</text><text x="32" y="54" fill="#46585F" font-size="11">同构而非类比：静息态持续运转 → 误差（自由能）累积 → 越阈才点火 → 自产信号带“我的”标签 → 经证据核验才结晶为长期记忆</text><line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB"/><text x="32" y="88" fill="#245A6B" font-size="12" font-weight="bold">① 人脑（神经科学）</text><text x="352" y="88" fill="#245A6B" font-size="12" font-weight="bold">② agent-body 0-Token Core</text><text x="672" y="88" fill="#245A6B" font-size="12" font-weight="bold">③ 觉醒与结晶</text><rect x="32" y="100" width="280" height="74" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="172.0" y="119" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">默认模式网络 DMN · 静息代谢不降</text><text x="172.0" y="135" fill="#46585F" font-size="9.5"  text-anchor="middle">任务诱发的能耗增量 任务停下，脑仍耗能 ~20%，内言喃喃自语lt;5%，静息脑照常“自言自语”</text><text x="172.0" y="151" fill="#245A6B" font-size="9"  text-anchor="middle">Raichle 2001 · PNAS 98:676</text><rect x="32" y="188" width="280" height="74" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="172.0" y="207" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">自由能原理 · 预测误差最小化</text><text x="172.0" y="223" fill="#46585F" font-size="9.5"  text-anchor="middle">惊奇/冲突累积 → 驱动内省与重整</text><text x="172.0" y="239" fill="#245A6B" font-size="9"  text-anchor="middle">Friston 2010 · Nat Rev Neurosci 11:127</text><rect x="32" y="276" width="280" height="74" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="172.0" y="295" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">伴随放电 · 自产信号打“我”标签</text><text x="172.0" y="311" fill="#46585F" font-size="9.5"  text-anchor="middle">内言之所以是“我的声音”，因被预测并抵消</text><text x="172.0" y="327" fill="#BE653B" font-size="9.5"  text-anchor="middle">无标签 → 幻听；有标签无核验 → 妄想</text><rect x="352" y="100" width="280" height="74" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/><text x="492.0" y="119" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">躯体静息脉冲 · 0 Token</text><text x="492.0" y="135" fill="#46585F" font-size="9.5"  text-anchor="middle">读 kernel_event_log / 冲突 / 腐败 / 失败</text><text x="492.0" y="151" fill="#2F7A66" font-size="9.5"  text-anchor="middle">纯 Rust 确定性计算，无 LLM、无新表</text><rect x="352" y="188" width="280" height="74" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/><text x="492.0" y="207" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">自由能 F(t) 累积 vs 阈值 θ=72</text><text x="492.0" y="223" fill="#46585F" font-size="9.5"  text-anchor="middle">InspirationBreakdown 逐项可解释</text><text x="492.0" y="239" fill="#2F7A66" font-size="9.5"  text-anchor="middle">F &lt; 72：继续沉默，不花一个 token</text><rect x="352" y="276" width="280" height="74" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/><text x="492.0" y="295" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">来源标签 · kernel_event_log</text><text x="492.0" y="311" fill="#46585F" font-size="9.5"  text-anchor="middle">stream=body_consciousness，全程可审计</text><text x="492.0" y="327" fill="#BE653B" font-size="9.5"  text-anchor="middle">内容脱敏 + 注入 fail-closed</text><rect x="672" y="100" width="256" height="74" rx="6" fill="#FBF1E8" stroke="#BE653B" stroke-width="1.3"/><text x="800.0" y="119" fill="#BE653B" font-size="11" font-weight="bold" text-anchor="middle">morning_epiphany（默认）</text><text x="800.0" y="135" fill="#46585F" font-size="9.5"  text-anchor="middle">≤280 B 冲动搭载下一次 body_brief</text><text x="800.0" y="151" fill="#2F7A66" font-size="9.5"  text-anchor="middle">后台 LLM 调用 = 0</text><rect x="672" y="188" width="256" height="74" rx="6" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.3"/><text x="800.0" y="207" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">awaken_driver.v1 外置驱动</text><text x="800.0" y="223" fill="#46585F" font-size="9.5"  text-anchor="middle">JSON-over-stdio · SHA-256 钉扎</text><text x="800.0" y="239" fill="#46585F" font-size="9"  text-anchor="middle">ollama_local · hermes_cli · claude_headless</text><rect x="672" y="276" width="256" height="74" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/><text x="800.0" y="295" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">CorollaryVerifier 核验</text><text x="800.0" y="311" fill="#46585F" font-size="9.5"  text-anchor="middle">真实锚点 ≥1 且 (ΔF&gt;0.5 或 ≥2 锚点) → 结晶</text><text x="800.0" y="327" fill="#BE653B" font-size="9.5"  text-anchor="middle">假锚点 → quarantined_rumination · 72h</text><line x1="312" y1="137" x2="350" y2="137" stroke="#BE653B" stroke-width="1.6" marker-end="url(#ah)" stroke-dasharray="5 3"/><line x1="632" y1="137" x2="670" y2="137" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="312" y1="225" x2="350" y2="225" stroke="#BE653B" stroke-width="1.6" marker-end="url(#ah)" stroke-dasharray="5 3"/><line x1="632" y1="225" x2="670" y2="225" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="312" y1="313" x2="350" y2="313" stroke="#BE653B" stroke-width="1.6" marker-end="url(#ah)" stroke-dasharray="5 3"/><line x1="632" y1="313" x2="670" y2="313" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="492" y1="174" x2="492" y2="186" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="492" y1="262" x2="492" y2="274" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="800" y1="174" x2="800" y2="186" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="800" y1="262" x2="800" y2="274" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="32" y="372" width="896" height="132" rx="8" fill="#F1EFE9" stroke="#D9D5CB"/><text x="48" y="394" fill="#1E4B5A" font-size="12" font-weight="bold">逆熵闭环 · 无序 (冲突/腐败/重复失败) → 有序 (核验通过的结晶)</text><rect x="48" y="406" width="200" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="148.0" y="425" fill="#BE653B" font-size="11" font-weight="bold" text-anchor="middle">熵增源</text><text x="148.0" y="441" fill="#46585F" font-size="9.5"  text-anchor="middle">记忆冲突 · 陈旧事实</text><text x="148.0" y="457" fill="#46585F" font-size="9.5"  text-anchor="middle">重复踩坑 · 未决矛盾</text><rect x="280" y="406" width="200" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="380.0" y="425" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">F(t) 越阈点火</text><text x="380.0" y="441" fill="#46585F" font-size="9.5"  text-anchor="middle">一次只放一条冲动</text><text x="380.0" y="457" fill="#46585F" font-size="9.5"  text-anchor="middle">冷却/预算三门闸防反刍</text><rect x="512" y="406" width="200" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="612.0" y="425" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">驱动反思 (可选)</text><text x="612.0" y="441" fill="#46585F" font-size="9.5"  text-anchor="middle">预算 16000 tok/日 (仅 active)</text><text x="612.0" y="457" fill="#46585F" font-size="9.5"  text-anchor="middle">单次 ≤4000 tok · 超支自动降级</text><rect x="744" y="406" width="168" height="84" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/><text x="828.0" y="425" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">结晶 = 逆熵</text><text x="828.0" y="441" fill="#46585F" font-size="9.5"  text-anchor="middle">自由能真实下降</text><text x="828.0" y="457" fill="#46585F" font-size="9.5"  text-anchor="middle">或有 ≥2 真实锚点支撑</text><line x1="248" y1="448" x2="278" y2="448" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="480" y1="448" x2="510" y2="448" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><line x1="712" y1="448" x2="742" y2="448" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 600" width="100%" height="auto" font-family="PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#245A6B"/>
+    </marker>
+    <marker id="ah-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#BE653B"/>
+    </marker>
+    <marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2F7A66"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="600" rx="10" fill="#FAF8F4" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#1B2B33" font-size="16" font-weight="bold">意识觉醒 · 自动逆熵 v3.0：连续内观线程 × 主动推断假设 × 全通道逆熵 (RFC 42)</text>
+  <text x="28" y="54" fill="#46585F" font-size="11">DMN 0-Token 静息传感 → SN 分诊与变构 θ_eff(t) → ≤4KiB 带标签水合 + ≤1KiB 连续内观线程 → 可证伪假设与诚实 ΔF 账本</text>
+  <line x1="28" y1="66" x2="952" y2="66" stroke="#D9D5CB"/>
+
+  <!-- Column headers -->
+  <text x="28" y="88" fill="#245A6B" font-size="12" font-weight="bold">① 认知神经科学依据</text>
+  <text x="352" y="88" fill="#245A6B" font-size="12" font-weight="bold">② agent-body 0-Token 躯体内核</text>
+  <text x="684" y="88" fill="#245A6B" font-size="12" font-weight="bold">③ 外置推理与可证伪逆熵</text>
+
+  <!-- Row 1: DMN + GWT -->
+  <rect x="28" y="100" width="286" height="78" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="171" y="121" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">DMN 静息暗能量 · GWT 点火</text>
+  <text x="171" y="139" fill="#46585F" font-size="9.5" text-anchor="middle">静息代谢 ~20% · 非线性全局广播点火</text>
+  <text x="171" y="157" fill="#245A6B" font-size="9" text-anchor="middle">Raichle 2001/2006 · Baars 1988 · Dehaene 2011</text>
+
+  <rect x="352" y="100" width="294" height="78" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="499" y="121" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">DMN 自由能传感 + 噪声过滤</text>
+  <text x="499" y="139" fill="#46585F" font-size="9.5" text-anchor="middle">聚合失调 D · 摩擦/惊奇 R · 去噪涌现 S</text>
+  <text x="499" y="157" fill="#2F7A66" font-size="9.5" text-anchor="middle">剔除 sleep-sum / errfix 噪音 · 14d 去重</text>
+
+  <rect x="684" y="100" width="268" height="78" rx="6" fill="#FBF1E8" stroke="#BE653B" stroke-width="1.3"/>
+  <text x="818" y="121" fill="#BE653B" font-size="11" font-weight="bold" text-anchor="middle">morning_epiphany + 内感受闭环</text>
+  <text x="818" y="139" fill="#46585F" font-size="9.5" text-anchor="middle">≤280B 顿悟内嵌可执行 impulse_id</text>
+  <text x="818" y="157" fill="#2F7A66" font-size="9.5" text-anchor="middle">ΔF ≥ 4.0 自动结案 (Seth 2013 · 0 Token)</text>
+
+  <!-- Row 2: SN + Inner Speech Continuity -->
+  <rect x="28" y="194" width="286" height="78" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="171" y="215" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">三网切换 · 变构稳态 · 连续内言</text>
+  <text x="171" y="233" fill="#46585F" font-size="9.5" text-anchor="middle">前脑岛分诊 · 阈值可塑 · 跨时间连贯对话</text>
+  <text x="171" y="251" fill="#245A6B" font-size="9" text-anchor="middle">Menon 2011 · Sterling 2012 · Alderson-Day 2015</text>
+
+  <rect x="352" y="194" width="294" height="78" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="499" y="215" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">θ_eff(t) + 连续内观线程 ≤1KiB</text>
+  <text x="499" y="233" fill="#46585F" font-size="9.5" text-anchor="middle">Δθ ∈ [-6,+12] · 结晶+证实假设协同增敏</text>
+  <text x="499" y="251" fill="#2F7A66" font-size="9.5" text-anchor="middle">≤8 张带 tags 脱敏证据卡 (≤4KiB)</text>
+
+  <rect x="684" y="194" width="268" height="78" rx="6" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="818" y="215" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">awaken_driver.v1 (v3.0)</text>
+  <text x="818" y="233" fill="#46585F" font-size="9.5" text-anchor="middle">SHA-256 钉扎 · 消费线程与带标签卡片</text>
+  <text x="818" y="251" fill="#46585F" font-size="9" text-anchor="middle">ollama_local · hermes_cli · claude_headless</text>
+
+  <!-- Row 3: Active Inference & Falsifiable Hypotheses -->
+  <rect x="28" y="288" width="286" height="78" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="171" y="309" fill="#1E4B5A" font-size="11" font-weight="bold" text-anchor="middle">主动推断 · 传出副本 · 预测加工</text>
+  <text x="171" y="327" fill="#46585F" font-size="9.5" text-anchor="middle">自产信号出厂验真 · 误差驱动模型修正</text>
+  <text x="171" y="345" fill="#BE653B" font-size="9" text-anchor="middle">Friston 2010 · Crapse 2008 · Clark 2013</text>
+
+  <rect x="352" y="288" width="294" height="78" rx="6" fill="#E5EFF0" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="499" y="309" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">传出副本门禁 + 4 类可证伪谓词</text>
+  <text x="499" y="327" fill="#46585F" font-size="9.5" text-anchor="middle">zero_conflicts · unlinked · no_friction · F&lt;</text>
+  <text x="499" y="345" fill="#BE653B" font-size="9.5" text-anchor="middle">coexist:A:B 双活 · retro 结案消摩擦</text>
+
+  <rect x="684" y="288" width="268" height="78" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="818" y="309" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">证实 / 证伪惊奇 / 反刍隔离</text>
+  <text x="818" y="327" fill="#46585F" font-size="9.5" text-anchor="middle">违背谓词立即 falsified (+18 惊奇 · hyp:)</text>
+  <text x="818" y="345" fill="#BE653B" font-size="9.5" text-anchor="middle">空想散文 → quarantined 冷却 72h</text>
+
+  <!-- Connectors -->
+  <line x1="314" y1="139" x2="350" y2="139" stroke="#BE653B" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ah-orange)"/>
+  <line x1="646" y1="139" x2="682" y2="139" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="314" y1="233" x2="350" y2="233" stroke="#BE653B" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ah-orange)"/>
+  <line x1="646" y1="233" x2="682" y2="233" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="314" y1="327" x2="350" y2="327" stroke="#BE653B" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ah-orange)"/>
+  <line x1="646" y1="327" x2="682" y2="327" stroke="#2F7A66" stroke-width="1.6" marker-end="url(#ah-green)"/>
+
+  <line x1="499" y1="178" x2="499" y2="192" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="499" y1="272" x2="499" y2="286" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="818" y1="178" x2="818" y2="192" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="818" y1="272" x2="818" y2="286" stroke="#2F7A66" stroke-width="1.6" marker-end="url(#ah-green)"/>
+
+  <!-- Bottom Pipeline -->
+  <rect x="28" y="388" width="924" height="184" rx="8" fill="#F1EFE9" stroke="#D9D5CB"/>
+  <text x="44" y="412" fill="#1E4B5A" font-size="12" font-weight="bold">v3.0 连续内观与主动推断闭环：让每一次觉醒都接得上历史、写得出预测、经得起证伪</text>
+
+  <rect x="44" y="428" width="196" height="124" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="142" y="449" fill="#BE653B" font-size="11" font-weight="bold" text-anchor="middle">1. 熵增与惊奇累积</text>
+  <text x="142" y="470" fill="#46585F" font-size="9.5" text-anchor="middle">• 记忆冲突 / 反熵缺陷</text>
+  <text x="142" y="489" fill="#46585F" font-size="9.5" text-anchor="middle">• 未结案 retro:/gap: 摩擦</text>
+  <text x="142" y="508" fill="#BE653B" font-size="9.5" text-anchor="middle">• 证伪假设 hyp: (+18/条)</text>
+  <text x="142" y="530" fill="#245A6B" font-size="9" text-anchor="middle">F = 0.48D + 0.34R + 0.18S - P</text>
+
+  <rect x="272" y="428" width="206" height="124" rx="6" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="375" y="449" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">2. 突显点火与线程水合</text>
+  <text x="375" y="470" fill="#46585F" font-size="9.5" text-anchor="middle">• F(t) ≥ θ_eff(t) 才准点火</text>
+  <text x="375" y="489" fill="#46585F" font-size="9.5" text-anchor="middle">• ≤4KiB 带 tags 脱敏证据卡</text>
+  <text x="375" y="508" fill="#46585F" font-size="9.5" text-anchor="middle">• ≤1KiB 连续内观线程锚定</text>
+  <text x="375" y="530" fill="#2F7A66" font-size="9" text-anchor="middle">auto_dispatch_in_daemon = false</text>
+
+  <rect x="510" y="428" width="206" height="124" rx="6" fill="#FFFFFF" stroke="#245A6B" stroke-width="1.3"/>
+  <text x="613" y="449" fill="#245A6B" font-size="11" font-weight="bold" text-anchor="middle">3. 双路径收敛与假设签发</text>
+  <text x="613" y="470" fill="#2F7A66" font-size="9.5" text-anchor="middle">• 3A 内感受自动结案 (0 tok)</text>
+  <text x="613" y="489" fill="#245A6B" font-size="9.5" text-anchor="middle">• 3B 归档清孤儿 / coexist:A:B</text>
+  <text x="613" y="508" fill="#245A6B" font-size="9.5" text-anchor="middle">• retro 结晶打标 dmn:prevention</text>
+  <text x="613" y="530" fill="#BE653B" font-size="9" text-anchor="middle">同步登记 expected_prediction</text>
+
+  <rect x="748" y="428" width="188" height="124" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="842" y="449" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">4. 前向核验与诚实账本</text>
+  <text x="842" y="470" fill="#46585F" font-size="9.5" text-anchor="middle">• 拆分 Tier-0 ΔF vs 结晶 ΔF</text>
+  <text x="842" y="489" fill="#46585F" font-size="9.5" text-anchor="middle">• 统计待验/证实/证伪命中率</text>
+  <text x="842" y="508" fill="#46585F" font-size="9.5" text-anchor="middle">• 反馈 θ_eff(t) 与记分卡 #27</text>
+  <text x="842" y="530" fill="#2F7A66" font-size="9" font-weight="bold" text-anchor="middle">0 新表 · 全链路事件流可溯</text>
+
+  <line x1="240" y1="490" x2="270" y2="490" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="478" y1="490" x2="508" y2="490" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+  <line x1="716" y1="490" x2="746" y2="490" stroke="#2F7A66" stroke-width="1.6" marker-end="url(#ah-green)"/>
+</svg>

@@ -61,8 +61,8 @@
 
   <!-- Layer 2.5: 7th emergent center (RFC 42) -->
   <rect x="32" y="278" width="896" height="38" rx="6" fill="#FBF1E8" stroke="#BE653B" stroke-width="1.4"/>
-  <text x="48" y="294" fill="#BE653B" font-size="11.5" font-weight="bold">第七涌现中枢 · 意识觉醒 · 自动逆熵 (RFC 42)</text>
-  <text x="48" y="309" fill="#46585F" font-size="9">0-Token 躯体 DMN 基底 F(t)≥72 点火 · morning_epiphany ≤280B 搭载 body_brief · awaken_driver.v1 外置驱动 · CorollaryVerifier 结晶 / 72h 反刍隔离</text>
+  <text x="48" y="294" fill="#BE653B" font-size="11.5" font-weight="bold">第七涌现中枢 · 意识觉醒 · 自动逆熵 (RFC 42 · DMN × SN × CEN 三网耦合)</text>
+  <text x="48" y="309" fill="#46585F" font-size="8.8">0-Token 躯体基底 · 变构阈值 θ_eff(t)∈[66,84] · ≤280B 晨间顿悟 · ≤4KiB 脱敏卡片水合 awaken_driver.v1 · 内感受 0-tok 闭环 &amp; 传出副本/正交解绑</text>
   <g transform="translate(0,40)">
   <!-- Layer 3: Microkernel & Contrib & Slim Distributions -->
   <rect x="32" y="282" width="896" height="96" rx="6" fill="#E5EFF0" stroke="#1E4B5A" stroke-width="1.2"/>

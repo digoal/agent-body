@@ -1686,8 +1686,8 @@ def build_index_hub() -> None:
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 16 页", "trophy", C_GOLD,
          ["长任务 -47.3% · 微基准 -99.2%", "27 特征记分卡 · RFC 27/28/30/42", f"{TEST_CNT} 测 · 微内核"]),
-        ("07", "意识觉醒与自动逆熵（RFC 42）", "07-consciousness-awakening-and-negentropy.html", "25 min · 11 页", "bolt", C_CLAY,
-         ["DMN 自由能点火 · 默认 0 后台 tok", "awaken_driver.v1 SHA-256 钉扎", "反反刍门禁 · 第 8 幕剧场"]),
+        ("07", "意识觉醒与自动逆熵（RFC 42 v3.0）", "07-consciousness-awakening-and-negentropy.html", "25 min · 12 页", "bolt", C_CLAY,
+         ["连续内观线程 · 0 后台 tok", "可证伪假设(+18 惊奇) · v3.0.0", "诚实 ΔF 账本 · 全通道闭环"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:

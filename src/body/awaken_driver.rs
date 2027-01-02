@@ -106,6 +106,10 @@ pub struct AwakenDriverDescriptor {
 struct AwakenDriverRequest {
     protocol_version: String,
     impulse: AwakeningImpulse,
+    #[serde(default)]
+    context_cards: Vec<crate::body::consciousness_context::SomaticContextCard>,
+    #[serde(default)]
+    introspection_thread: crate::body::consciousness_hypothesis::IntrospectionThreadSummary,
     max_tokens: u64,
     dry_run: bool,
 }
@@ -123,6 +127,8 @@ struct AwakenDriverResponse {
     #[serde(default)]
     proposed_memory_note: Option<String>,
     #[serde(default)]
+    expected_prediction: Option<String>,
+    #[serde(default)]
     tokens_spent: u64,
     #[serde(default)]
     driver_model: String,
@@ -135,6 +141,8 @@ pub struct AwakenDriverRunReport {
     pub driver_model: String,
     pub sha256_verified: bool,
     pub elapsed_ms: u64,
+    #[serde(default)]
+    pub context_cards_hydrated: usize,
     pub settlement: SettleAwakeningOutcome,
 }
 
@@ -455,9 +463,18 @@ pub fn run_awaken_driver(
         }
     };
 
+    let context_cards = crate::body::consciousness_context::hydrate_somatic_context_cards(
+        storage,
+        &impulse.evidence_refs,
+    );
+    let context_cards_hydrated = context_cards.len();
+    let introspection_thread =
+        crate::body::consciousness_hypothesis::build_introspection_thread(storage);
     let req = AwakenDriverRequest {
         protocol_version: AWAKEN_DRIVER_PROTOCOL.to_string(),
         impulse: impulse.clone(),
+        context_cards,
+        introspection_thread,
         max_tokens,
         dry_run,
     };
@@ -528,6 +545,7 @@ pub fn run_awaken_driver(
             evidence_refs: resp.evidence_refs,
             resolved_conflicts: resp.resolved_conflicts,
             proposed_memory_note: resp.proposed_memory_note,
+            expected_prediction: resp.expected_prediction,
             tokens_spent: resp.tokens_spent.min(max_tokens),
             driver_id: Some(desc.driver_id.clone()),
             dry_run,
@@ -547,6 +565,7 @@ pub fn run_awaken_driver(
             resp.driver_model
         },
         sha256_verified: desc.sha256_verified,
+        context_cards_hydrated,
         elapsed_ms,
         settlement,
     })

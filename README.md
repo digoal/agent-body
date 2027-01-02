@@ -166,31 +166,32 @@ $ agent-body body vitals
 
 ---
 
-## 旗舰特性：第七涌现中枢 · 意识觉醒，自动逆熵（RFC 42）
+## 旗舰特性：第七涌现中枢 · 意识觉醒，自动逆熵（RFC 42 v3.0）
 
-> **人脑里那个喃喃自语的声音，不是谁在说话，而是系统在对账。** Agent 本体要学的不是“多想”，而是“对账”，并且**不对自己撒谎**。
+> **人脑里那个喃喃自语的声音，不是谁在说话，而是系统在跨时间连续对账。** Agent 本体要学的不是“每小时刷存在感”，而是**静息潜伏、失调分诊、连续内观、预测可证伪、不对自己撒谎**。
 
-![意识觉醒 · 自动逆熵：从人脑 DMN 到 agent-body 第七涌现中枢](docs/markdown/svg/consciousness-dmn-negentropy.svg)
+![意识觉醒 · 自动逆熵 v3.0：连续内观线程 × 主动推断假设 × 全通道逆熵闭环](docs/markdown/svg/consciousness-dmn-negentropy.svg)
 
-六个生理器官各自产生信号（冲突记忆、反熵缺陷、稳态惩罚、重复失败、跨类型记忆交汇）。第七中枢不新增器官、不新增表，只把这些信号汇成一个自由能标量 **F(t)**，越过阈值 **θ=72** 才点火；点火后的“冲动”要回流、过**伴随放电验真**，才允许结晶为长期记忆。
+六个生理器官各自产生躯体信号（记忆冲突、反熵缺陷、稳态惩罚、工具摩擦、跨类型记忆交汇）。第七中枢不新增器官、不新增表、不内置任何 LLM SDK，而是将**三网耦合模型（DMN × SN × CEN, Menon 2011）**、**全局工作空间点火（Baars 1988; Dehaene & Changeux 2011）**、**主动推断与预测加工（Friston 2010; Clark 2013）**及**连续内言（Alderson-Day & Fernyhough 2015）**工程同构进微内核：平时 0-Token 聚合自由能 **$F(t)$**，自动回查前向假设并执行内感受闭环；越过变构稳态阈值 $\theta_{\text{eff}}(t)$ 才由突显网络（SN）分诊，水合 **`<= 4 KiB` 带标签脱敏证据卡（`SomaticContextCard.tags`）** 与 **`<= 1 KiB` 连续内观线程（`IntrospectionThreadSummary`）** 交由外置大脑推理，最终经**传出副本核验**沉淀为真逆熵结晶并签发**可证伪前向谓词**。
 
 | 你关心的 | 答案 |
 |---|---|
-| **多烧 Token 吗？** | 默认 `morning_epiphany` 模式 **0 后台 LLM 调用**；点火后仅把 **≤280 B** 冲动搭在下一次 `body_brief` 上，且每条只投递一次 |
-| **Core 会内嵌模型吗？** | **不会**：0 内置 LLM SDK / 0 新表 / 0 新 SPI / 0 新 MCP 工具；思考交给 SHA-256 钉扎的外置 `awaken_driver.v1` 驱动（[示例库](examples/awaken_drivers/README.md)） |
-| **怎么防“自己骗自己”？** | 独白先脱敏 + 注入扫描，再核验证据锚点是否真实存在；无真实锚点 → `quarantined_rumination`，**不写长期记忆**，冷却 72h |
-| **能开到多自主？** | 四档：`somatic_only` → `morning_epiphany`（默认）→ `local_subconscious` → `active_monologue`（日预算 16000，超支自动降级） |
+| **多烧 Token 吗？** | 默认 `morning_epiphany` 模式 **0 后台 LLM 调用**（可选 `auto_dispatch_in_daemon = false` 显式放行）；点火仅把含可执行 `impulse_id` 的 **≤280 B** 通道化顿悟搭在下一次 `body_brief` 上 |
+| **内观会不会“每次醒来都失忆”？** | **连续内观线程 (`<= 1 KiB`)**：跨脉冲自动携带 `thread_continuity_id`、前置结晶摘要、待验假设与近期证伪惊奇，连贯推进长期演化 |
+| **结晶会不会变成无法证伪的鸡汤？** | **主动推断可证伪假设**：每条结晶签发 4 类 0-Token 确定性谓词（`zero_conflicts:` / `memory_pair_unlinked:` / `no_friction_recurrence:` / `free_energy_below:`）；违背立即判 `falsified` 并注入 **`+18.0` 认识论惊奇**与 `hyp:<id>` 锚点 |
+| **账本诚实吗？摩擦与灵性噪声怎么治？** | 热力学账本将 **Tier-0 ΔF 与结晶 ΔF 诚实拆账**并输出预测命中率；已结案 `retro:*`/`gap:*` 不再虚占摩擦张力；涌现引擎剔除自动摘要/CI 噪音并按 14 天结晶去重 |
+| **阈值怎么自适应？怎么防误杀正交记忆？** | 近 7 天反刍每条 **+4.0 脱敏抬高门槛**（封顶 `+12.0`）；零反刍且高收益结晶与已证实假设合计 ≥2 时下调 **`-3.0 / -6.0` 适度增敏**；冲突支持同键归档清孤儿与 `coexist:A:B` 正交无损解绑 |
 
 ```bash
-agent-body body awaken status --json          # F(t)、分项张力、模式、Token 热力学账本
-agent-body body awaken pulse --dry-run true   # 一次 0-Token 躯体脉冲演练
-agent-body body awaken drivers                # 外置驱动清单与 SHA-256 验签状态
-agent-body demo run scene-8                   # 第 8 幕：意识觉醒与自动逆熵剧场
+agent-body body awaken status --json          # F(t)、三网态、θ_eff、诚实 ΔF 拆账、假设账本与连续内观线程
+agent-body body awaken pulse --dry-run true   # 一次 0-Token 脉动 + 前向假设核验 + 内感受隐式闭环演练
+agent-body body awaken drivers                # v3.0 外置驱动清单与恒定时间 SHA-256 验签状态
+agent-body demo run scene-8                   # 第 8 幕：带标签水合 + coexist 解绑 + 可证伪假设签发与核验
 ```
 
-- **多端一致**：CLI `body awaken *` · MCP `body_state` 的 `awaken_{status,pulse,run,settle}` · REST `/api/v1/body/awaken/*` · WebUI 顶栏徽标与 `#view-body` DMN 工作台 · Prometheus 5 项计数器 · Scorecard `#27`。
-- **深入阅读**：[思想：那个声音是谁](docs/idea_doc/06-consciousness-awakening-and-negentropy-philosophy.md) · [设计规约](docs/design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md) · [最佳实践](docs/best_practices/10-consciousness-awakening-and-negentropy.md) · [第 07 讲演讲](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/07-consciousness-awakening-and-negentropy.html)。
-- **边界声明**：不宣称产生主观意识体验，只复现 DMN 的功能结构（静息持续 / 误差驱动 / 自产信号核验）；验真保证“无真实锚点的念头进不了长期记忆”，不保证结论一定正确。
+- **多端一致**：CLI `body awaken *`（含 `--prediction`）· MCP `body_ops_state` 的 `awaken_{status,pulse,run,settle}` · REST `/api/v1/body/awaken/*` · WebUI 顶栏徽标与 `#view-body` 三网耦合 + 假设账本 + 内观线程 + 交互结算工作台 · Prometheus 5 项计数器 · Scorecard `#27`。
+- **深入阅读**：[思想：那个声音是谁](docs/idea_doc/06-consciousness-awakening-and-negentropy-philosophy.md) · [设计规约 v3.0](docs/design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md) · [最佳实践](docs/best_practices/10-consciousness-awakening-and-negentropy.md) · [第 07 讲交互演说](https://htmlpreview.github.io/?https://github.com/digoal/agent-body/blob/main/presentation/07-consciousness-awakening-and-negentropy.html)。
+- **边界声明**：不宣称产生主观意识体验（Qualia），只复现 DMN-SN-CEN 三网耦合、变构稳态、连续内观与主动推断可证伪闭环的功能同构；门禁保证“无真实锚点与无自由能压降的念头进不了长期记忆”，不代替领域专家对业务真值的终审。
 
 ---
 

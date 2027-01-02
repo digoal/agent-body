@@ -12,6 +12,8 @@ pub mod approval;
 pub mod awaken_driver;
 pub mod capsule_lease;
 pub mod consciousness;
+pub mod consciousness_context;
+pub mod consciousness_hypothesis;
 pub mod consciousness_verify;
 pub mod continuity;
 mod continuity_helpers;
@@ -70,6 +72,20 @@ pub use consciousness::{
     ConsciousnessMode, ConsciousnessStatusReport, ConsciousnessStreamEvent, FreeEnergySnapshot,
     InspirationBreakdown, PulseOutcome, TokenThermodynamicsLedger, CONSCIOUSNESS_STREAM,
     MAX_EPIPHANY_BRIEF_BYTES, TELEMETRY_KIND_CONSCIOUSNESS,
+};
+pub use consciousness_context::{
+    build_free_energy_trajectory, classify_triple_network_salience,
+    compute_allostasis_calibration, count_open_impulses_and_deliveries,
+    hydrate_somatic_context_cards, reconcile_conflict_entries, settle_resolved_open_impulses,
+    AllostasisCalibration, FreeEnergyPoint, InteroceptiveSettleSummary, SomaticContextCard,
+    TripleNetworkSalience, MAX_CONTEXT_CARDS, MAX_CONTEXT_PACK_BYTES,
+};
+pub use consciousness_hypothesis::{
+    build_introspection_thread, derive_hypothesis_predicate, detect_serendipity_sparks_detailed,
+    find_hypothesis_by_id, list_hypotheses, normalize_hypothesis_predicate, register_hypothesis,
+    verify_open_hypotheses, ConsciousnessHypothesis, HypothesisVerificationSummary,
+    IntrospectionThreadSummary, PriorCrystalDigest, SerendipitySpark, DEFAULT_VERIFY_AFTER_HOURS,
+    MAX_HYPOTHESIS_CLAIM_BYTES, MAX_THREAD_SUMMARY_BYTES,
 };
 pub use consciousness_verify::{
     settle_awakening, SettleAwakeningInput, SettleAwakeningOutcome,

@@ -52,6 +52,8 @@ struct SettleBody {
     #[serde(default)]
     proposed_memory_note: Option<String>,
     #[serde(default)]
+    expected_prediction: Option<String>,
+    #[serde(default)]
     tokens_spent: u64,
     #[serde(default)]
     driver_id: Option<String>,
@@ -166,6 +168,7 @@ pub fn try_route_body_awaken(
                     evidence_refs: body.evidence_refs,
                     resolved_conflicts: body.resolved_conflicts,
                     proposed_memory_note: body.proposed_memory_note,
+                    expected_prediction: body.expected_prediction,
                     tokens_spent: body.tokens_spent,
                     driver_id: body.driver_id,
                     dry_run: body.dry_run,

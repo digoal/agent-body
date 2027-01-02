@@ -709,6 +709,8 @@ active_driver = "ollama_local"
 driver_timeout_ms = 20000
 # 是否强制要求 awaken_driver.toml 中的 entrypoint_sha256 恒定时间校验通过（Fail-Closed）
 require_sha256_pin = true
+# 是否允许 daemon 在 local_subconscious / active_monologue 模式下自动派发已钉扎的外置觉醒驱动（默认 false）
+auto_dispatch_in_daemon = false
 
 
 

@@ -808,16 +808,16 @@ def build_roadshow_deck() -> None:
                 f"最后怎么让这套数字员工越用越聪明、又不越堆越臃肿？RFC 36 把零 Token 遥测接成 Issue 飞轮，再配上 {FEAT_CNT} 项特征的 `EvolutionAction` 防纸上谈兵罗盘——真实班次回执直接回流去修考卷、调护栏、改租约。而且全套闭环仍然守在 {TABLE_CNT} 张表、{SPI_CNT}+13 SPI、{TOOL_CNT} 个 MCP 工具、{SUITE_CNT} 套集成测试 / {TEST_CNT} 条用例的克制边界里。"
             ),
         },
-        # 17.15 意识觉醒与自动逆熵（RFC 42 · 第七涌现中枢）
+        # 17.15 意识觉醒与自动逆熵（RFC 42 v3.0 · 第七涌现中枢）
         {
-            "eyebrow": f"17.15 · v{APP_VER} · RFC 42 · CONSCIOUSNESS & NEGENTROPY",
-            "title": "第七涌现中枢：意识觉醒与自动逆熵（默认 0 后台 Token）",
-            "lead": "借用人脑 DMN、自由能原理与传出副本同构 · <b>0 新 SQLite 表 · SHA-256 钉扎外置驱动 · 第 8 幕剧场</b>",
+            "eyebrow": f"17.15 · v{APP_VER} · RFC 42 v3.0 · CONSCIOUSNESS & NEGENTROPY",
+            "title": "第七涌现中枢：连续内观线程 × 可证伪主动推断 × 全通道逆熵",
+            "lead": "IntrospectionThread(<=1KiB) · 4 谓词假设(+18 惊奇) · <b>诚实 Tier-0/结晶 ΔF 账本 · auto_dispatch=false</b>",
             "svg": vis_brain_dmn_vs_agent_body(),
             "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
             "script": (
-                "如果给 Agent 本体的六大生理器官再加一个「第七涌现中枢」，它绝不是每小时跑一次的 Cron 反思脚本，而是 RFC 42 的「意识觉醒，自动逆熵」：\n"
-                "平时静息态 0-Token 采样，算清失调张力、复盘摩擦与跨域涌现叠加的自由能 F(t)；默认 `morning_epiphany` 档位后台 0 次 LLM 调用，只有越过阈值 72 才在下次会话的 `body_brief` 顺路夹带 `<=280 B` 晨间顿悟；真需要慢思考时，再通过 SHA-256 硬钉扎的 `awaken_driver.v1` 外置驱动呼叫本地 Ollama、Hermes CLI 或无头 Claude，最后用传出副本门禁把无证据反刍隔离并冷却 72 小时。详情见第 07 讲专题与 Demo 第 8 幕。"
+                "如果给 Agent 本体的六大生理器官再加一个「第七涌现中枢」，它绝不是每小时跑一次且每次失忆的 Cron 脚本，而是演进到 v3.0 的 RFC 42「意识觉醒，自动逆熵」：\n"
+                "它把连续内观线程（`<=1 KiB` 携带前序结晶与待验假设）、可证伪主动推断（4 类谓词；违例证伪即刻产生 `+18.0` 认识论惊奇抬升 F(t)）、变构稳态阈值（反刍 +4/次上限 +12，零反刍且结晶+证实假设≥2 增敏 -3/-6，区间 `[66, 84]`）与全通道逆熵闭环（`conflict` / `coexist` / `retro` / `gap` / `hyp`）同构进微内核；账本诚实拆分 Tier-0 与结晶 ΔF，涌现引擎过滤自动化睡眠摘要噪音；默认 `auto_dispatch_in_daemon=false` 后台 0 次 LLM 调用，顿悟夹带可执行 `impulse_id`。详情见第 07 讲、WebUI 结算工作台与 Demo 第 8 幕。"
             ),
         },
         # 17 终局与 5 分钟三步上手

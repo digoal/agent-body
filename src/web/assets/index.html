@@ -899,12 +899,13 @@
               <div class="roi-card"><span class="k-label">对等本体节点</span><strong id="body-kpi-peers" class="c-purple">-</strong></div>
             </div>
 
-            <!-- 第七涌现中枢：意识觉醒 · 默认模式网络 (DMN) 与自动逆熵中枢 (RFC 42) -->
+            <!-- 第七涌现中枢：意识觉醒 · 三网耦合（DMN × SN × CEN）与自动逆熵中枢 (RFC 42) -->
             <div id="body-consciousness-card" class="card mt-12">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <strong>🧠 意识觉醒 · 默认模式网络（DMN）与自动逆熵中枢 (RFC 42)</strong>
+                  <strong>🧠 意识觉醒 · 三网耦合（DMN × SN × CEN）与自动逆熵中枢 (RFC 42)</strong>
                   <span id="dmn-mode-badge" class="badge badge-ok">morning_epiphany</span>
+                  <span id="dmn-network-badge" class="badge badge-ok">dmn_resting</span>
                   <span id="dmn-guard-badge" class="badge badge-ok">反刍防线 armed</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -922,23 +923,51 @@
                 </div>
               </div>
               <div id="dmn-action-msg" class="mt-8"></div>
+              <div id="dmn-triple-net-strip" class="mt-8" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;"></div>
               <div id="dmn-free-energy-box" class="mt-8" style="padding:10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
-                <div class="empty">加载 DMN 自由能状态中...</div>
+                <div class="empty">加载三网耦合自由能与变构阈值状态中...</div>
               </div>
               <div id="dmn-kpi-strip" class="roi-banner mt-8"></div>
               <div class="two-col-grid mt-8" style="gap:10px;">
-                <div>
-                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">三大内源灵感流张力拆解</div>
+                <div style="min-width:0;">
+                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">三大内源灵感流张力拆解与突显通道</div>
                   <div id="dmn-tension-bars"></div>
                   <div id="dmn-epiphany-box" class="mt-8" style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;"></div>
+                  <div class="muted-text mt-8" style="font-size:12px;font-weight:600;margin-bottom:6px;">🧵 连续内观线程（<code>IntrospectionThread &lt;= 1 KiB</code>）</div>
+                  <div id="dmn-thread-box" style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;"><div class="empty">加载连续内观线程中...</div></div>
                 </div>
-                <div>
+                <div style="min-width:0;">
                   <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">外置 <code>awaken_driver.v1</code> SHA-256 钉扎审计表</div>
                   <div id="dmn-drivers-table" style="overflow-x:auto;"><div class="empty">加载驱动清单...</div></div>
+                  <div class="muted-text mt-8" style="font-size:12px;font-weight:600;margin-bottom:6px;">具身水合证据卡片预览（<code>context_cards &lt;= 4 KiB</code> · 已脱敏）</div>
+                  <div id="dmn-context-cards-box" style="max-height:168px;overflow-y:auto;"><div class="empty">当前静息无待水合冲突卡片</div></div>
+                </div>
+              </div>
+              <div class="two-col-grid mt-8" style="gap:10px;">
+                <div style="min-width:0;">
+                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">🔬 主动推断可证伪假设账本（Confirmed / Falsified / Pending）</div>
+                  <div id="dmn-hypotheses-box" style="max-height:220px;overflow-y:auto;"><div class="empty">暂无活跃可证伪假设</div></div>
+                </div>
+                <div style="min-width:0;">
+                  <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">⚡ 交互式结算工作台（Settle / 谓词签发）</div>
+                  <div id="dmn-settle-box" style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
+                    <input id="dmn-settle-impulse-id" class="input input-xs mono" type="text" placeholder="Impulse ID 或指纹 (自动预填待注入脉冲)" />
+                    <textarea id="dmn-settle-summary" class="input input-xs" rows="2" placeholder="内观结论摘要（需基于水合证据）..."></textarea>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                      <input id="dmn-settle-refs" class="input input-xs mono" type="text" placeholder="证据 refs (逗号分隔)" />
+                      <input id="dmn-settle-conflicts" class="input input-xs mono" type="text" placeholder="conflict:k 或 coexist:a:b" />
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                      <input id="dmn-settle-prediction" class="input input-xs mono" style="flex:1;min-width:180px;" type="text" placeholder="可证伪谓词 (如 zero_conflicts:pg_pool)" />
+                      <button id="btn-dmn-fill-coexist" class="btn btn-ghost btn-xs" type="button" title="从水合卡片自动填入 coexist:a:b">⇄ 填入 coexist</button>
+                      <button id="btn-dmn-fill-conflict" class="btn btn-ghost btn-xs" type="button" title="从水合卡片自动填入 conflict:key">✓ 填入归档键</button>
+                      <button id="btn-dmn-settle" class="btn btn-primary btn-xs" type="button">💎 提交逆熵结算</button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="mt-8">
-                <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">意识流与传出副本核验时间线（impulses → crystals / quarantined）</div>
+                <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">意识流与双闭环核验时间线（impulses → crystals / hypothesis_verified / interoceptive_auto / quarantined）</div>
                 <div id="dmn-stream-box" style="max-height:240px;overflow-y:auto;"><div class="empty">暂无意识流记录</div></div>
               </div>
             </div>

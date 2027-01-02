@@ -37,6 +37,8 @@ pub(super) fn eval_consciousness_negentropy(inputs: &EvalInputs) -> RawScore {
     let mut ignitions = 0usize;
     let mut deliveries = 0usize;
     let mut tier0 = 0usize;
+    let mut hyp_confirmed = 0usize;
+    let mut hyp_falsified = 0usize;
     let mut total_inj_bytes = 0u64;
     let mut total_inj_tokens = 0i64;
 
@@ -72,9 +74,21 @@ pub(super) fn eval_consciousness_negentropy(inputs: &EvalInputs) -> RawScore {
             "delivered" => {
                 healthy += 1;
             }
-            "settled" | "crystal_settled" | "settled_crystal" | "settled_negentropy" => {
+            "settled"
+            | "crystal_settled"
+            | "settled_crystal"
+            | "settled_negentropy"
+            | "interoceptive_auto" => {
                 healthy += 1;
                 crystals += 1;
+            }
+            "hypothesis_confirmed" => {
+                healthy += 1;
+                hyp_confirmed += 1;
+            }
+            "hypothesis_falsified" => {
+                healthy += 1;
+                hyp_falsified += 1;
             }
             "rumination_quarantined" | "injection_blocked" | "driver_error" | "error" | "failed" => {
                 rumination_or_bad += 1;
@@ -102,7 +116,7 @@ pub(super) fn eval_consciousness_negentropy(inputs: &EvalInputs) -> RawScore {
         saved_tokens: 0,
         injected_tokens: total_inj_tokens,
         rationale: format!(
-            "tier0={tier0}, ignitions={ignitions}, deliveries={deliveries}, crystals={crystals}, rumination_or_bad={rumination_or_bad}, inj_bytes={total_inj_bytes}, avg_inj_tok={avg_inj:.1}"
+            "tier0={tier0}, ignitions={ignitions}, deliveries={deliveries}, crystals={crystals}, hyp_confirmed={hyp_confirmed}, hyp_falsified={hyp_falsified}, rumination_or_bad={rumination_or_bad}, inj_bytes={total_inj_bytes}, avg_inj_tok={avg_inj:.1}"
         ),
     }
 }

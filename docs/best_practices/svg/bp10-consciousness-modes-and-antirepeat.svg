@@ -1,1 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="100%" height="auto" font-family="PingFang SC, Noto Sans CJK SC, sans-serif"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#245A6B"/></marker></defs><rect width="960" height="460" rx="10" fill="#FAF8F4" stroke="#D9D5CB" stroke-width="1.5"/><text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold">觉醒四模式 × 三道防反刍闸门 (RFC 42 最佳实践)</text><text x="32" y="54" fill="#46585F" font-size="11">从 0 Token 起步，按需升档；任何一档超预算都自动降级，永不失控烧钱</text><line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB"/><rect x="32" y="84" width="208" height="82" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="136.0" y="103" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">somatic_only</text><text x="136.0" y="119" fill="#245A6B" font-size="10"  text-anchor="middle">仅躯体</text><text x="136.0" y="135" fill="#46585F" font-size="9"  text-anchor="middle">0 后台 LLM · 不搭载</text><line x1="240" y1="125" x2="258" y2="125" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="258" y="84" width="208" height="82" rx="6" fill="#FBF1E8" stroke="#BE653B" stroke-width="1.3"/><text x="362.0" y="103" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">morning_epiphany（默认）</text><text x="362.0" y="119" fill="#245A6B" font-size="10"  text-anchor="middle">晨间顿悟</text><text x="362.0" y="135" fill="#46585F" font-size="9"  text-anchor="middle">0 后台 LLM · ≤280B 搭载 brief</text><line x1="466" y1="125" x2="484" y2="125" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="484" y="84" width="208" height="82" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="588.0" y="103" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">local_subconscious</text><text x="588.0" y="119" fill="#245A6B" font-size="10"  text-anchor="middle">本地潜意识</text><text x="588.0" y="135" fill="#46585F" font-size="9"  text-anchor="middle">本地模型 ollama_local · 成本≈电费</text><line x1="692" y1="125" x2="710" y2="125" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="710" y="84" width="208" height="82" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/><text x="814.0" y="103" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">active_monologue</text><text x="814.0" y="119" fill="#245A6B" font-size="10"  text-anchor="middle">主动独白</text><text x="814.0" y="135" fill="#46585F" font-size="9"  text-anchor="middle">16000 tok/日 · 单次 ≤4000 · 自动降级</text><text x="32" y="192" fill="#245A6B" font-size="10">← 成本与自主性递增 · 推荐从第二档起步 →</text><text x="32" y="226" fill="#1E4B5A" font-size="12" font-weight="bold">三道防反刍闸门（任何一道不过 → 不结晶、不写长期记忆、进入 72h 冷却）</text><rect x="32" y="240" width="280" height="96" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/><text x="172.0" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 1 · 脱敏与注入 Fail-Closed</text><text x="172.0" y="275" fill="#46585F" font-size="9.5"  text-anchor="middle">独白先过 SecretRedactor + 注入扫描</text><text x="172.0" y="291" fill="#BE653B" font-size="9.5"  text-anchor="middle">命中注入 → 直接隔离</text><line x1="312" y1="288" x2="332" y2="288" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="332" y="240" width="280" height="96" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/><text x="472.0" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 2 · 锚点核验</text><text x="472.0" y="275" fill="#46585F" font-size="9.5"  text-anchor="middle">evidence-ref 须是库内真实存在的对象</text><text x="472.0" y="291" fill="#BE653B" font-size="9.5"  text-anchor="middle">真实锚点=0 → quarantined_rumination</text><line x1="612" y1="288" x2="632" y2="288" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)" /><rect x="632" y="240" width="280" height="96" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/><text x="772.0" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 3 · 逆熵判据</text><text x="772.0" y="275" fill="#46585F" font-size="9.5"  text-anchor="middle">ΔF&gt;0.5，或 ≥2 真实锚点且独白 ≤600 字</text><text x="772.0" y="291" fill="#BE653B" font-size="9.5"  text-anchor="middle">不满足 → 散文化反刍，冷却隔离</text><rect x="32" y="360" width="896" height="74" rx="8" fill="#F1EFE9" stroke="#D9D5CB"/><text x="48" y="382" fill="#1E4B5A" font-size="11.5" font-weight="bold">落地命令（真实 CLI）</text><text x="48" y="402" fill="#1B2B33" font-size="10" font-family="monospace">agent-body body awaken status --json  ·  body awaken pulse --dry-run true  ·  body awaken drivers</text><text x="48" y="420" fill="#1B2B33" font-size="10" font-family="monospace">agent-body body awaken settle --impulse-id ID --summary TEXT --evidence-ref mem:...</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="100%" height="auto" font-family="PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#245A6B"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="500" rx="10" fill="#FAF8F4" stroke="#D9D5CB" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#1B2B33" font-size="16" font-weight="bold">觉醒四级能效档位 × 主动推断谓词与三道防反刍闸门 (RFC 42 v3.0 最佳实践)</text>
+  <text x="28" y="54" fill="#46585F" font-size="11">默认 0 后台 Token 起步 · Daemon 外调默认关闭 · 变构阈值 θ_eff(t) 自适应 · 每次结晶必签可证伪前向谓词</text>
+  <line x1="28" y1="66" x2="952" y2="66" stroke="#D9D5CB"/>
+
+  <!-- 4 Modes -->
+  <rect x="28" y="84" width="214" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="135" y="104" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">somatic_only</text>
+  <text x="135" y="122" fill="#245A6B" font-size="10" text-anchor="middle">纯躯体观测与反射自愈</text>
+  <text x="135" y="140" fill="#46585F" font-size="9" text-anchor="middle">0 后台 LLM · 不注入 brief</text>
+  <text x="135" y="156" fill="#2F7A66" font-size="8.5" text-anchor="middle">禁止调用外置驱动 (Fail-Closed)</text>
+
+  <line x1="242" y1="126" x2="260" y2="126" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="260" y="84" width="214" height="84" rx="6" fill="#FBF1E8" stroke="#BE653B" stroke-width="1.4"/>
+  <text x="367" y="104" fill="#BE653B" font-size="10.5" font-weight="bold" text-anchor="middle">morning_epiphany（默认）</text>
+  <text x="367" y="122" fill="#245A6B" font-size="10" text-anchor="middle">晨间顿悟 + 内感受闭环</text>
+  <text x="367" y="140" fill="#46585F" font-size="9" text-anchor="middle">≤280B 嵌入可执行 impulse_id</text>
+  <text x="367" y="156" fill="#2F7A66" font-size="8.5" text-anchor="middle">ΔF≥4 自动 0-tok 结案</text>
+
+  <line x1="474" y1="126" x2="492" y2="126" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="492" y="84" width="214" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="599" y="104" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">local_subconscious</text>
+  <text x="599" y="122" fill="#245A6B" font-size="10" text-anchor="middle">本地水合潜意识 (v3.0)</text>
+  <text x="599" y="140" fill="#46585F" font-size="9" text-anchor="middle">ollama_local / hermes_cli</text>
+  <text x="599" y="156" fill="#2F7A66" font-size="8.5" text-anchor="middle">≤4KiB 卡片 + ≤1KiB 线程</text>
+
+  <line x1="706" y1="126" x2="724" y2="126" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="724" y="84" width="228" height="84" rx="6" fill="#FFFFFF" stroke="#A4C4C6" stroke-width="1.3"/>
+  <text x="838" y="104" fill="#1E4B5A" font-size="10.5" font-weight="bold" text-anchor="middle">active_monologue</text>
+  <text x="838" y="122" fill="#245A6B" font-size="10" text-anchor="middle">受预算约束高阶独白</text>
+  <text x="838" y="140" fill="#46585F" font-size="9" text-anchor="middle">日限 16000 tok · 单次 ≤4000 tok</text>
+  <text x="838" y="156" fill="#BE653B" font-size="8.5" text-anchor="middle">超支或连发 2 次反刍自动降级</text>
+
+  <text x="28" y="192" fill="#245A6B" font-size="10">← 变构公式: desensitize = min(rum,3)*4；sensitize = (rum==0 &amp;&amp; (crystals+confirmed)&gt;=2) ? -(min(sup,3)-1)*3 : 0；clamp[-6,+12] →</text>
+
+  <!-- 3 Anti-Rumination Gates -->
+  <text x="28" y="224" fill="#1E4B5A" font-size="12" font-weight="bold">外置独白回流三道防反刍闸门（支持 impulse_id / impulse_fp 定位 · 过闸后自动登记可证伪前向谓词）</text>
+
+  <rect x="28" y="238" width="292" height="110" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="174" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 1 · 脱敏与防注入 Fail-Closed</text>
+  <text x="174" y="278" fill="#46585F" font-size="9.5" text-anchor="middle">出境卡片/线程与入境结案双端脱敏</text>
+  <text x="174" y="297" fill="#46585F" font-size="9.5" text-anchor="middle">PromptInjectionScanner 拦截越权指令</text>
+  <text x="174" y="317" fill="#BE653B" font-size="9" text-anchor="middle">命中注入 → 立即隔离，0 长期记忆写入</text>
+  <text x="174" y="335" fill="#245A6B" font-size="8.5" text-anchor="middle">auto_dispatch_in_daemon 默认 false</text>
+
+  <line x1="320" y1="293" x2="344" y2="293" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="344" y="238" width="292" height="110" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="490" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 2 · 宿主真锚点与全通道对账</text>
+  <text x="490" y="278" fill="#46585F" font-size="9.5" text-anchor="middle">核验 mem:/conflict:/retro:/gap:/hyp:</text>
+  <text x="490" y="297" fill="#46585F" font-size="9.5" text-anchor="middle">旧副本归档自动清扫存活对端孤儿指针</text>
+  <text x="490" y="317" fill="#245A6B" font-size="9" text-anchor="middle">coexist:A:B 无损解绑正交活跃决策</text>
+  <text x="490" y="335" fill="#2F7A66" font-size="8.5" text-anchor="middle">retro: 结案自动降摩擦并打 dmn:prevention</text>
+
+  <line x1="636" y1="293" x2="660" y2="293" stroke="#245A6B" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="660" y="238" width="292" height="110" rx="6" fill="#E9F3EE" stroke="#2F7A66" stroke-width="1.3"/>
+  <text x="806" y="259" fill="#2F7A66" font-size="11" font-weight="bold" text-anchor="middle">闸门 3 · 诚实 ΔF 与可证伪假设</text>
+  <text x="806" y="278" fill="#46585F" font-size="9.5" text-anchor="middle">真实 ΔF (排除拟结案锚点) 决定是否入库</text>
+  <text x="806" y="297" fill="#46585F" font-size="9.5" text-anchor="middle">拆分 Tier-0 ΔF 与结晶 ΔF，统计命中率</text>
+  <text x="806" y="317" fill="#BE653B" font-size="9" text-anchor="middle">谓词违背 → 即刻 falsified (+18 惊奇)</text>
+  <text x="806" y="335" fill="#245A6B" font-size="8.5" text-anchor="middle">反刍隔离 72h · 推高 Δθ 抑制复发</text>
+
+  <!-- CLI Footer -->
+  <rect x="28" y="370" width="924" height="104" rx="8" fill="#F1EFE9" stroke="#D9D5CB"/>
+  <text x="44" y="393" fill="#1E4B5A" font-size="11.5" font-weight="bold">常用 CLI 诊断、假设签发与对账指令（与 MCP / REST / WebUI 交互结算台同源）</text>
+  <text x="44" y="415" fill="#1B2B33" font-size="10" font-family="monospace">agent-body body awaken status --json   ·   agent-body body awaken pulse --dry-run   ·   agent-body body awaken drivers</text>
+  <text x="44" y="436" fill="#1B2B33" font-size="10" font-family="monospace">agent-body body awaken run --driver ollama_local --dry-run   ·   agent-body demo run scene-8</text>
+  <text x="44" y="457" fill="#1B2B33" font-size="10" font-family="monospace">agent-body body awaken settle --impulse-id ID --summary TEXT --evidence-ref mem:A --prediction zero_conflicts:key</text>
+</svg>

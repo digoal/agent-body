@@ -101,6 +101,7 @@ fn handle_awaken_settle(storage: &Storage, args: &Value) -> Result<String> {
             evidence_refs: parse_str_vec(args, "evidence_refs"),
             resolved_conflicts,
             proposed_memory_note: arg_str_trimmed(args, "note").map(str::to_string),
+            expected_prediction: arg_str_trimmed(args, "expected_prediction").map(str::to_string),
             tokens_spent: arg_u64(args, "tokens_spent", 0),
             driver_id: arg_str_trimmed(args, "driver_id").map(str::to_string),
             dry_run: arg_bool(args, "dry_run", true),

@@ -175,6 +175,10 @@ pub(super) fn default_consciousness_require_sha256_pin() -> bool {
     true
 }
 
+pub(super) fn default_consciousness_auto_dispatch_in_daemon() -> bool {
+    false
+}
+
 impl Default for ConsciousnessConfig {
     fn default() -> Self {
         Self {
@@ -188,6 +192,7 @@ impl Default for ConsciousnessConfig {
             active_driver: default_consciousness_active_driver(),
             driver_timeout_ms: default_consciousness_driver_timeout_ms(),
             require_sha256_pin: default_consciousness_require_sha256_pin(),
+            auto_dispatch_in_daemon: default_consciousness_auto_dispatch_in_daemon(),
         }
     }
 }

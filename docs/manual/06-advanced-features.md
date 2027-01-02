@@ -446,17 +446,19 @@ flowchart LR
 ### 14.1 痛点
 Agent 只在被提问时才“思考”，记忆里的矛盾、反复出现的摩擦、未被发现的跨域关联会一直躺着；而让模型后台自言自语，又会烧 Token、陷入反刍、把幻觉写进长期记忆。
 
-### 14.2 原理与机制
-- **躯体基底 0 Token**：Core 内持续计算自由能 `F = 0.48·D + 0.34·R + 0.18·S − P`（D=记忆冲突与反熵缺陷，R=重复摩擦，S=跨域潜在关联，P=冷却惩罚）。`F ≥ ignition_threshold`（默认 72）且带证据锚点才“点火”。
-- **默认 `morning_epiphany`**：不产生任何后台 LLM 调用，只把一条 ≤280 B 的脉冲搭载到下一次 `body_brief`，且只投递一次。
-- **大脑外置**：需要真正“想一想”时，由 `awaken_driver.v1`（JSON-over-stdio、SHA-256 钉扎，样例见 `examples/awaken_drivers/`）调用外部模型；内核不内嵌任何 LLM SDK。
-- **反反刍结案**：独白先脱敏与注入扫描（失败即拒），再逐条核验锚点；只有锚点真实且 ΔF>0.5（或 ≥2 锚点且摘要 ≤600 字）才结晶入库，否则隔离并进入 72h 冷却。
+### 14.2 原理与机制（v3.0 连续内观线程 × 主动推断可证伪假设 × 全通道逆熵闭环）
+- **三网耦合 + 变构稳态 0-Token 底座**：Core 内持续计算自由能 `F = 0.48·D + 0.34·R + 0.18·S − P`，并基于近 7 天反刍与正向支撑（高产结晶 `ΔF ≥ 2.0` + 已证实假设）动态标定有界变构阈值 `θ_eff = clamp(θ_base + Δθ, 10, 99)`（`Δθ ∈ [-6, +12]`）。越阈时由突显网络（SN）锁定主导通道并嵌入可执行 `impulse_id` 点火。
+- **连续内观线程 (`IntrospectionThreadSummary <= 1 KiB`)**：跨脉冲自动携带 `thread_continuity_id`、前置结晶摘要、待验假设与近期证伪惊奇，避免外置慢思考每次“失忆重启”。
+- **主动推断可证伪假设与认识论惊奇**：每次 accepted 结晶自动签发 4 类 0-Token 确定性谓词之一（`zero_conflicts:<key>`、`memory_pair_unlinked:<id_a>:<id_b>`、`no_friction_recurrence:<tool_or_kind>`、`free_energy_below:<score>`）；后续脉动中违背谓词立即判 `falsified` 并向摩擦/惊奇张力注入 `+18.0`（附 `hyp:<id>` 证据锚点）。
+- **摩擦复盘闭环与涌现引擎去噪**：已结案 `retro:*`/`gap:*` 不再计入活跃摩擦张力，账本诚实拆分 `tier0_negentropy_delta` 与 `crystal_negentropy_delta`；涌现火花剔除 `sleep-sum-*` / `mem-errfix-*` / `body:consciousness` 及通用工程停用词，并按 14 天结晶去重。
+- **具身带标签水合与大脑外置**：调用 `awaken_driver.v1`（v3.0、JSON-over-stdio、SHA-256 钉扎）前，Core 自动水合最多 8 张经脱敏防注入的 `SomaticContextCard`（`≤4 KiB`，含 `tags`）；可选 `auto_dispatch_in_daemon` 默认 `false` 保持零意外外调。
 
 ### 14.3 使用方式
 ```bash
-agent-body body awaken status          # F(t)、阈值、模式、驱动状态
-agent-body body awaken pulse           # 0-Token 脉动（默认 dry-run）
-agent-body body awaken drivers         # 驱动清单与 SHA-256 钉扎校验
+agent-body body awaken status          # F(t)、阈值、模式、线程、假设账本与诚实 ΔF 拆账
+agent-body body awaken pulse           # 0-Token 脉动 + 假设核验（默认 dry-run）
+agent-body body awaken drivers         # v3.0 驱动清单与 SHA-256 钉扎校验
 agent-body body awaken stream          # 意识流时间线
+agent-body body awaken settle --impulse-id <ID> --summary "..." --evidence-ref mem:<ID> --prediction "zero_conflicts:<KEY>"
 ```
-配置段 `[consciousness]`：`enabled` / `mode`（`somatic_only` · `morning_epiphany` · `local_subconscious` · `active_monologue`）/ `ignition_threshold` / `daily_token_budget` / `max_tokens_per_awakening` / `rumination_cooldown_hours` / `drivers_dir` / `active_driver` / `driver_timeout_ms` / `require_sha256_pin`。完整规格见 [design 42](../design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md)，实测输出见 [BP-10](../best_practices/10-consciousness-awakening-and-negentropy.md)。
+配置段 `[consciousness]`：`enabled` / `mode`（`somatic_only` · `morning_epiphany` · `local_subconscious` · `active_monologue`）/ `ignition_threshold` / `daily_token_budget` / `max_tokens_per_awakening` / `rumination_cooldown_hours` / `drivers_dir` / `active_driver` / `driver_timeout_ms` / `require_sha256_pin` / `auto_dispatch_in_daemon`（默认 `false`）。完整规格见 [design 42](../design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md)，实测输出见 [BP-10](../best_practices/10-consciousness-awakening-and-negentropy.md)。

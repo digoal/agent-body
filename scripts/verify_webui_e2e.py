@@ -1143,14 +1143,32 @@ def run_browser_checks(
                 const scenarios = await apiGet('/api/v1/demo/scenarios');
                 const hasScene8 = Array.isArray(scenarios) && scenarios.some(s => s.id === 'scene-8');
                 const run8 = await apiPost('/api/v1/demo/run', { scenario_id: 'scene-8' });
+                const stripEl = document.getElementById('dmn-triple-net-strip');
+                const cardsEl = document.getElementById('dmn-context-cards-box');
+                const hypEl = document.getElementById('dmn-hypotheses-box');
+                const threadEl = document.getElementById('dmn-thread-box');
+                const settleEl = document.getElementById('dmn-settle-box');
+                const cardEl = document.getElementById('body-consciousness-card');
+                const overflowOk = cardEl ? (cardEl.scrollWidth <= cardEl.clientWidth + 2) : false;
                 return {
                     ok: Boolean(
                         st && st.free_energy && st.thermodynamics
+                        && typeof st.network_state === 'string'
+                        && typeof st.dominant_channel === 'string'
+                        && Array.isArray(st.f_trajectory)
+                        && st.introspection_thread
+                        && Array.isArray(st.hypotheses)
                         && pulse && pulse.after
                         && drvs && Array.isArray(drvs.drivers)
+                        && stripEl && stripEl.children.length === 3
+                        && cardsEl && hypEl && threadEl && settleEl && overflowOk
                         && hasScene8 && run8 && run8.scenario_id === 'scene-8'
+                        && run8.with_body && run8.with_body.negentropy_crystal && run8.with_body.negentropy_crystal.accepted
+                        && run8.with_body.negentropy_crystal.hypothesis_id
+                        && run8.with_body.introspection_thread
                     ),
                     driverCount: drvs && Array.isArray(drvs.drivers) ? drvs.drivers.length : -1,
+                    networkState: st ? st.network_state : null,
                 };
             }"""
         )

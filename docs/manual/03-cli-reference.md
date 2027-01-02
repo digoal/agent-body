@@ -710,10 +710,10 @@ agent-body [OPTIONS] <COMMAND>
   - `envelope [--action <ACT>] [--target <PATH>] [--dry-run] [--json]`: 展示 `L0~L3` 策略矩阵或判定特定动作的自治边界。
   - `handoff --goal <TEXT> [--from-brain <NAME>] [--files <CSV>] [--facts <CSV>] [--blockers <CSV>] [--next-step <TEXT>] [--base-model-id <ID>] [--fast-weight-snapshot-id <UUID>]`: 脱敏防投毒后保存 `<=300 tok` 接力胶囊（可选绑定基座模型与活跃快权重快照）。
   - `resume [--by-brain <NAME>] [--session-id <ID>] [--checkpoint-id <ID>] [--base-model-id <ID>] [--json]`: 恢复最新未消费接力胶囊并标注接替大脑；若提供 `--base-model-id` 且与胶囊绑定的快权重同基座即热挂载（`Attached`），异构或不可达自动优雅回退纯文本胶囊（`Fallback`）。
-  - `awaken status [--limit N] [--json]`: **（RFC 42 第七涌现中枢）** 查看 DMN 自由能 F(t)、分项张力、运行模式、24h Token 热力学账本与外置驱动状态（默认 `morning_epiphany`，0 后台 LLM）。
-  - `awaken pulse [--dry-run true|false] [--json]`: 触发一次 0-Token 躯体 DMN 脉冲；仅当 `F(t) ≥ θ`（默认 72）才点火并暂存 ≤280 B 冲动，等待搭载下一次 `body_brief`。
-  - `awaken run [--driver ID] [--impulse-id ID] [--max-tokens N] [--dry-run] [--json]`: 调用经 SHA-256 钉扎的外置 `awaken_driver.v1` 驱动执行一轮觉醒，并自动回流伴随放电验真；无待处理冲动报 `NO_ACTIVE_IMPULSE`，入口哈希不符报 `SHA256_MISMATCH`。
-  - `awaken settle --impulse-id ID --summary TEXT [--evidence-ref REF]... [--resolve-conflict ID]... [--note TEXT] [--tokens-spent N] [--driver-id ID] [--dry-run] [--json]`: 外部大脑提交独白/提案结案；无真实锚点判 `quarantined_rumination`（72h 冷却、不写长期记忆），通过判据才 `settled_negentropy`。
+  - `awaken status [--limit N] [--json]`: **（RFC 42 v3.0 第七涌现中枢）** 查看三网耦合状态（`network_state` / `dominant_channel`）、自由能 $F(t)$、变构稳态有效阈值 $\theta_{\text{eff}}(t)$ 与校准原因、带标签水合证据卡片预览、连续内观线程（`introspection_thread <= 1 KiB`）、主动推断可证伪假设账本、诚实拆分的 24h Token 热力学账本（`tier0_negentropy_delta` vs `crystal_negentropy_delta`、预测命中率）与外置驱动状态。
+  - `awaken pulse [--dry-run true|false] [--json]`: 触发一次 0-Token 三网脉动（含前向假设 0-Token 核验、开环脉冲内感受自动闭环检测与 Tier-0 躯体自愈）；仅当 $F(t) \ge \theta_{\text{eff}}(t)$ 时由突显网络点火并暂存含可执行 `impulse_id` 的 $\le 280\,\text{B}$ 通道化冲动。
+  - `awaken run [--driver ID] [--impulse-id ID] [--max-tokens N] [--dry-run] [--json]`: 自动水合 $\le 8$ 张带标签脱敏证据卡片（`context_cards <= 4 KiB`）与连续内观线程（`introspection_thread <= 1 KiB`），调用经 SHA-256 钉扎的外置 `awaken_driver.v1`（v3.0）驱动执行单轮慢思考并回流传出副本验真与前向假设谓词。
+  - `awaken settle --impulse-id ID --summary TEXT [--evidence-ref REF]... [--resolve-conflict ID]... [--note TEXT] [--prediction PREDICATE] [--tokens-spent N] [--driver-id ID] [--dry-run] [--json]`: 提交独白/提案结案（支持 `impulse_id` 或 `impulse_fp` 定位；`--resolve-conflict` 支持旧副本归档清扫与 `coexist:<mem_a>:<mem_b>` 正交决策无损解绑；`--prediction` 显式指定可证伪前向谓词：`zero_conflicts:<key>` / `memory_pair_unlinked:<a:b>` / `no_friction_recurrence:<tool_or_kind>` / `free_energy_below:<score>`）；无真实锚点判 `quarantined_rumination`（72h 冷却、0 记忆写入）。
   - `awaken stream [--limit N] [--json]`: 浏览 `body_consciousness` 事件流（脉动 / 点火 / 晨间顿悟 / 结晶 / 反刍隔离）。
   - `awaken drivers [--json]`: 列出并校验 `examples/awaken_drivers/` 外置驱动清单与 SHA-256 钉扎状态。
   - `heal [--json]`: 严格在 `L1_AUTONOMIC` 包络内执行过期锁清理、租约校准与新鲜度对账。

@@ -41,6 +41,8 @@ pub(crate) enum BodyAwakenCommands {
         resolved_conflicts: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long)]
+        prediction: Option<String>,
         #[arg(long, default_value_t = 0)]
         tokens_spent: u64,
         #[arg(long)]

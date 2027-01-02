@@ -1,45 +1,41 @@
-# 最佳实践 10：意识觉醒与自动逆熵（RFC 42）——从 0 Token 起步，让本体学会“对账”
+# 最佳实践 10：意识觉醒与自动逆熵（RFC 42 v3.0）——从 0 Token 起步，让本体学会“连续内观与可证伪对账”
 
-> **适用对象**：想让 Agent 本体在无人催促时自己发现“这里有矛盾/在重复踩坑”的使用者与平台工程师。
+> **适用对象**：希望 Agent 本体在无人催促时自己识别“记忆冲突 / 重复踩坑 / 正交误报隔离”，且绝不因后台空转烧钱或污染记忆库的开发者与平台工程师。
 > **前置阅读**：[思想篇](../idea_doc/06-consciousness-awakening-and-negentropy-philosophy.md) · [设计规约](../design_doc/42-consciousness-awakening-and-autonomous-negentropy-spec.md)
-> **实证口径**：下文所有命令输出均来自本机真实运行的 `target/debug/agent-body`（隔离临时数据目录，未触碰你的 `~/.agent-body/`）。
+> **实证口径**：下文命令与返回结构对齐本机真实二进制（建议使用独立临时目录演练，不触碰日常 `~/.agent-body/`）。
 
 ---
 
-## 1. 先定预期：它是什么，不是什么
+## 1. 一眼看懂：它替你解决什么，不替你吹什么
 
-它是**误差驱动的对账机制**：本体持续（且免费地）计算失调张力 F(t)，越过阈值才点火，点火后的念头必须拿出宿主上的真实证据才能入库。
+它是**预测误差驱动的三网耦合对账机制**：
+1. **DMN 静息传感**免费计算自由能 $F(t)$；
+2. **SN 突显网络**对比变构稳态阈值 $\theta_{\text{eff}}(t)$ 并锁定主导通道（冲突对账 / 摩擦复盘 / 跨域涌现 / 躯体自愈），抽取 $\le 4\,\text{KiB}$ 脱敏证据卡片；
+3. **双闭环消解**：要么你在日常工作中顺手修掉了失调（内感受检测到 $\Delta F \ge 4.0$ 自动 **0 Token** 结案），要么由外置驱动提交实证提案经**传出副本三道闸门**核验后结晶入库。
 
-它**不是**定时任务、不是“让模型多写点总结”、也不宣称产生主观意识。
+它**不是**定时写鸡汤日记的 Cron，更不宣称产生主观意识体验。
 
-![觉醒四模式与三道防反刍闸门](svg/bp10-consciousness-modes-and-antirepeat.svg)
+![觉醒四级能效档位与三道防反刍闸门](svg/bp10-consciousness-modes-and-antirepeat.svg)
 
-## 2. 选模式：从最便宜的开始
+---
 
-| 你的情况 | 推荐模式 | 成本 |
+## 2. 选档位：90% 场景直接用默认档
+
+| 你的场景 | 推荐 `mode` | 额外 Token 成本 |
 |---|---|---|
-| 只想先观察，不想被打扰 | `somatic_only` | 0 |
-| **绝大多数人（默认）** | `morning_epiphany` | 0 后台 LLM；点火时 brief 多 ≤280 B |
-| 本机有 Ollama/MLX，想让本体自己“想一想” | `local_subconscious` | 0 云端 Token，成本≈电费 |
-| 愿意给预算，让它深度反思 | `active_monologue` | 日预算 16000、单次 ≤4000，超支自动降级 |
+| 纯监控躯体自由能与 Tier-0 反射自愈，不想在简报里看到任何提醒 | `somatic_only` | **0** |
+| **绝大多数日常研发与生产环境（默认）** | `morning_epiphany` | **0 后台 LLM**；仅在越阈时于下次 `body_brief` 搭载 $\le 280\,\text{B}$ 脉冲，解决后 0-tok 自动闭环 |
+| 本机装了 Ollama / Hermes CLI，希望本地小模型先读水合证据卡给出对账草案 | `local_subconscious` | **0 云端 Token**（仅本机算力） |
+| 关键知识库允许少量预算做单轮深度对账 | `active_monologue` | 日限 `16000` tok、单次 $\le 4000$ tok，超支或连发 2 次反刍**自动降级**回 `morning_epiphany` |
 
-建议路径：先用默认跑一周，看 `body awaken status` 里 F(t) 的分布，再决定是否升档。**不要一上来就开 `active_monologue`**：在没有真实失调信号的库里，再强的模型也只是在“反刍”。
+---
 
-配置位于 `[consciousness]`（完整字段见 [config.example.toml](../../config.example.toml)）：
-
-```toml
-[consciousness]
-enabled = true
-mode = "morning_epiphany"
-ignition_threshold = 72.0
-```
-
-## 3. 五分钟上手（可复现）
+## 3. 五分钟隔离沙盒复现实验
 
 ```bash
-# 0. 准备隔离目录与最小配置（避免污染真实 ~/.agent-body）
-T=$(mktemp -d); mkdir -p $T/ws/work $T/ws/tmp
-cat > $T/config.toml <<EOF
+# 0. 创建隔离沙盒配置（零污染真实环境）
+T=$(mktemp -d); mkdir -p "$T/ws/work" "$T/ws/tmp"
+cat > "$T/config.toml" <<EOF
 data_dir = "$T/data"
 db_path = "$T/data/body.db"
 [workspace]
@@ -50,114 +46,107 @@ enabled = false
 [annotation]
 enabled = false
 EOF
-agent-body --config $T/config.toml init --profile core
+agent-body --config "$T/config.toml" init --profile core
 ```
 
-**① 看状态**——静息库里 F(t) 很低，本体保持沉默：
+**① 查看三网状态与变构阈值**——新库无失调，$\Delta\theta = +0.0$，处于 `dmn_resting / homeostatic_calm`：
 
 ```text
-$ agent-body --config $T/config.toml body awaken status
-🧠 DMN 意识觉醒与自动逆熵 [mode=morning_epiphany | effective=morning_epiphany | enabled=true]
-  • 自由能 F(t) = 4.4 / θ=72.0 (ignited=false) | 失调=9.2 摩擦=0.0 灵性=0.0 反刍阻尼=0.0
-  • 24h 预算: 0 / 16000 tok | 结晶=0 | 反刍隔离=0 | 累计 ΔF=0.0
+$ agent-body --config "$T/config.toml" body awaken status
+🧠 意识觉醒与自动逆熵 [mode=morning_epiphany | effective=morning_epiphany | net=dmn_resting | channel=homeostatic_calm]
+  • 自由能 F(t) = 4.4 / θ_eff=72.0 (base=72.0, Δθ=+0.0, ignited=false) | 失调=9.2 摩擦=0.0 灵性=0.0 反刍阻尼=0.0
+  • 24h 预算: 0 / 16000 tok | 结晶=0 (内感受0-tok自动闭环=0) | 开环脉冲=0 | 反刍隔离=0 | 累计 ΔF=0.0
 ```
 
-**② 脉冲演练**——不花 Token、不点火：
+**② 跑一次 0-Token 脉动**——未越过 $\theta_{\text{eff}}$，绝不虚构火花：
 
 ```text
-$ agent-body --config $T/config.toml body awaken pulse --dry-run true
-⚡ DMN 脉动 [dry_run=true | outcome=no_spark_resting]: F 4.4 -> 4.4 (ΔF=0.0, Tier0=0)
+$ agent-body --config "$T/config.toml" body awaken pulse --dry-run
+⚡ 三网脉动 [dry_run=true | outcome=no_spark_resting | net=dmn_resting | ch=homeostatic_calm]: F 4.4 -> 4.4 (ΔF=0.0, Tier0=0, 内感受自动闭环=0)
   • 宿主稳态均衡，无牵强火花，保持 0-Token DMN 静息潜伏
 ```
 
-没有冲动时直接 `body awaken run` 会被明确拒绝（而不是悄悄烧 Token）：`Error: NO_ACTIVE_IMPULSE`。
-
-**③ 看驱动**——三个示例驱动均经 SHA-256 验签：
+**③ 核验外置驱动清单（v3.0 连续内观与假设签发驱动）**——全部通过恒定时间 SHA-256 钉扎验签：
 
 ```text
-$ agent-body --config $T/config.toml body awaken drivers
-  • claude_headless    [cloud_cli | SHA256_OK] Claude Headless Monologue (1.0.0)
-  • hermes_cli         [local_cli | SHA256_OK] Hermes CLI Subconscious (1.0.0)
-  • ollama_local       [local | SHA256_OK] Ollama Local Subconscious (1.0.0)
+$ agent-body --config "$T/config.toml" body awaken drivers
+  • claude_headless    [cloud_cli | SHA256_OK] Claude Headless Monologue (3.0.0)
+  • hermes_cli         [local_cli | SHA256_OK] Hermes CLI Subconscious (3.0.0)
+  • ollama_local       [local | SHA256_OK] Ollama Local Subconscious (3.0.0)
 ```
 
-**④ 看门禁**——提交一条没有真实锚点的“顿悟”，被判为反刍：
+**④ 验证反反刍门禁**——拿不出宿主真锚点的空想直接被判 `quarantined_rumination`：
 
 ```text
-$ agent-body --config $T/config.toml body awaken settle --impulse-id imp-none \
-    --summary "我觉得记忆需要整理一下会更好" --evidence-ref mem:not-exist --dry-run
+$ agent-body --config "$T/config.toml" body awaken settle --impulse-id imp-none \
+    --summary "我觉得系统最近应该多做一些跨模块反思总结" --evidence-ref mem:not-exist --dry-run
 🧭 传出副本结案 [quarantined_rumination | accepted=false | dry_run=true]: 无有效宿主实证锚点 (verified_refs=0)，判定为无锚点反刍空想，拒绝污染长期记忆并进入冷却隔离
 ```
 
-**⑤ 看信任模型**——篡改驱动入口文件，哈希不符即 Fail-Closed：
-
-```text
-$ echo "# x" >> drivers/ollama_local/run.py     # 篡改
-$ agent-body ... body awaken drivers
-  • ollama_local       [local | SHA256_MISMATCH] Ollama Local Subconscious (1.0.0)
-$ agent-body ... body awaken run --driver ollama_local --dry-run
-Error: SHA256_MISMATCH: 驱动 `ollama_local` 入口哈希校验失败 (expected=2582ed214606, actual=d789a242342b)
-```
-
-> 正当修改驱动后，用 `sha256sum examples/awaken_drivers/<driver_id>/run.py` 重算，更新该目录 `awaken_driver.toml` 里的 `entrypoint_sha256`。
-
-## 4. 如何读 F(t)：哪些信号会让它“坐不住”
-
-F(t) = 0.48·失调 + 0.34·摩擦 + 0.18·灵感 − 反刍惩罚。
-
-| 想让 F 下降，你该做的 | 对应分项 |
-|---|---|
-| 处理掉 `body_state` 里暴露的**记忆冲突**（同一 `conflict_key` 的矛盾事实） | 失调 |
-| 修掉反熵审计发现的缺陷，恢复稳态评分 | 失调 |
-| 解决反复失败 / 回顾里标记为 gap、miss、regressed 的问题 | 摩擦 |
-
-几点经验：
-
-- **单个冲突不会点火**（约 15 分），默认需要多信号叠加才到 72。如果你觉得“该响不响”，先查 `status` 里各分项，而不是直接调低阈值。
-- **灵感分项宁缺毋滥**：没有真实的跨类型记忆交汇时严格为 0，不会凑数。
-- 调阈值是最后手段；调之前用 `body awaken stream --limit 20` 回看近期脉冲分布。
-
-## 5. 外部大脑怎么接：结案流程
-
-当 brief 里出现晨间顿悟脉冲（或你手动 `pulse` 得到冲动 ID），由外部大脑（或示例驱动）产出提案，再结案：
+**⑤ 一键体验完整双闭环沙盒剧场（含正交决策无损解绑）**：
 
 ```bash
-agent-body body awaken settle --impulse-id <ID> \
-  --summary "合并两条矛盾的端口约定，以 mem:… 为准" \
-  --evidence-ref mem:<真实记忆ID> --evidence-ref retro:<真实事件ID> \
-  --resolve-conflict <冲突ID>
+agent-body demo run scene-8
+# 测试完毕随手清理临时目录
+rm -rf "$T"
 ```
 
-结案的判定见规约 §3.5。落地时把握三点：
+---
 
-1. `--evidence-ref` 必须是**库里真实存在**的对象；编一个 ID 不会通过，只会换来 72h 冷却。
-2. 想**结晶**，要么让自由能真实下降（ΔF>0.5，例如用 `--resolve-conflict` 关掉真实冲突），要么给出 ≥2 个真实锚点，且摘要 ≤600 字。长篇散文即使锚点都真也可能被判为反刍。
-3. 先 `--dry-run` 看判定，再正式提交。
+## 4. 实战高频场景：两种截然不同的“记忆冲突”怎么收口？
 
-## 6. 观测与告警
+在长期运行后，`body awaken status` 的 `水合实证卡片预览` 通常会暴露两类记忆冲突，切忌一刀切：
 
-| 观测面 | 怎么看 |
-|---|---|
-| 事件流 | `agent-body body awaken stream --limit 20`（脉动 / 点火 / 晨间顿悟 / 结晶 / 反刍隔离） |
-| Prometheus | `agent_body_consciousness_ignitions_total`、`…_crystals_settled_total`、`…_rumination_blocked_total`、`…_tokens_spent_total`、`agent_body_awaken_driver_runs_total` |
-| WebUI | 顶栏觉醒徽标；`#view-body` 的 DMN 工作台；`#view-demo` 第 8 幕 |
-| 记分卡 | Scorecard #27 只认真实事件，防止“功能挂着没人用”的虚胖 |
+### 场景 A：同键陈旧副本冲突（一真一旧，归档旧副本并签发可证伪假设）
+例如旧记录写着 `deploy.port=9901`，现网实证已是 `deploy.port=8756`（两者共享 `conflict:deploy.port` 标签）：
 
-**健康画像**的参考判断（经验值，非定律）：点火次数应明显少于脉冲次数；结晶数 ≥ 反刍隔离数；`tokens_spent` 始终低于日预算。若反刍隔离持续高于结晶，说明提案质量或锚点来源有问题，应先回到驱动与提示词，而非放宽门禁。
+```bash
+agent-body body awaken settle --impulse-id <IMP_ID> \
+  --summary "核验现网监听配置，保留 8756 真相并归档 9901 临时副本" \
+  --evidence-ref mem:<保留记忆ID> \
+  --resolve-conflict <待归档旧记忆ID或conflict:deploy.port> \
+  --prediction "zero_conflicts:deploy.port" \
+  --dry-run false
+```
+> v3.0 会在归档旧副本、清扫孤儿 `contradiction_refs` 的同时，登记 `zero_conflicts:deploy.port` 前向假设；日后若同键再次写出两条活跃副本，下一次脉动立即判 `falsified` 并抬高摩擦/惊奇张力 `+18.0`。
 
-## 7. 常见问题
+### 场景 B：跨领域正交决策误报隔离（两条都对，无损双活并存）
+例如一条是“记忆写入证据分级（RFC 27）”，另一条是“意识觉醒反反刍门禁（RFC 42）”，因共享高频治理词汇被互相标了 `contradiction_refs`，但两条都是现行有效规约：
 
-| 现象 | 可能原因 | 处置 |
-|---|---|---|
-| 一直不点火 | 库里确实没有足够失调信号 | 这是好事；必要时看 `status` 分项 |
-| `NO_ACTIVE_IMPULSE` | 当前没有待处理冲动 | 先 `pulse`；F<θ 时本就不该运行驱动 |
-| `SHA256_MISMATCH` | 驱动被改/哈希未更新 | 核实改动后重新钉扎；不要关闭 `require_sha256_pin` |
-| 总被判 `quarantined_rumination` | 锚点不真实 / 冗长散文 / 命中注入 | 使用 `--dry-run` 看原因；检查驱动输出 |
-| 想完全关闭 | — | `[consciousness] enabled = false` |
+```bash
+agent-body body awaken settle --impulse-id <IMP_ID> \
+  --summary "核验两条架构决策分属记忆写入边界与意识门禁，正交并存无冲突" \
+  --evidence-ref mem:<MEM_A_ID> --evidence-ref mem:<MEM_B_ID> \
+  --resolve-conflict coexist:<MEM_A_ID>:<MEM_B_ID> \
+  --prediction "memory_pair_unlinked:<MEM_A_ID>:<MEM_B_ID>" \
+  --dry-run false
+```
+> `coexist:A:B` 会核验双方确有隔离指针后无损剥离误报关联，**两条活跃记忆均不会被归档**，且全量留痕于 `audit_logs`。
 
-## 8. 反模式
+### 场景 C：摩擦报错复盘预防结晶（`retro:*` 闭环）
+当近 72h 某类工具或验证门禁报错拉高了摩擦张力时，可引用 `retro:<event_id>` 结晶防复发准则：
 
-- 为了“看它动起来”把阈值调到很低：结果是持续的伪觉醒，成本与噪声同涨。
-- 让驱动直接写库：协议里驱动只产出提案，入库权只在 Core 验真之后。
-- 把 `active_monologue` 当默认：它是带预算的高级档，不是更“聪明”的档。
-- 关掉 SHA-256 钉扎图省事：等于允许任意可执行文件拿到你的记忆上下文。
+```bash
+agent-body body awaken settle --impulse-id <IMP_ID> \
+  --summary "定位 cargo_test 门禁报错根因并沉淀防复发步骤" \
+  --evidence-ref retro:<RETRO_EVENT_ID> \
+  --note "先跑锁定单测再执行全量门禁" \
+  --prediction "no_friction_recurrence:cargo_test" \
+  --dry-run false
+```
+> 结晶记忆自动打上 `dmn:prevention` 标签，且已结案的 `retro:<event_id>` 不再虚占活跃摩擦张力；也可以直接在 WebUI `#view-body` 的 **交互式结算工作台（`#dmn-settle-box`）** 中一键填入 `coexist:` / 归档键并提交。
+
+---
+
+## 5. 什么时候甚至不用手动 `settle`？（内感受 0-Token 自动闭环）
+
+在默认的 `morning_epiphany` 模式下，当你在开工简报里看到那条 $\le 280\,\text{B}$ 的晨间顿悟后，直接按正常流程修掉代码缺陷或更新记忆即可。只要宿主自由能回落到 $\theta_{\text{eff}}$ 以下且相比点火时下降 $\Delta F \ge 4.0$，Daemon 或下一次 `body awaken pulse --dry-run false` 会自动将该开环脉冲结案为 `interoceptive_auto` 结晶（`0 Token`），账本与记分卡 `#27` 自动闭环。
+
+---
+
+## 6. 运维红线与反模式清单
+
+- **别误以为开了 `local_subconscious` 就会在 Daemon 悄悄外调**：`auto_dispatch_in_daemon` 默认 `false`，需要显式开启后后台周期才会拉起已钉扎驱动。
+- **别把 `ignition_threshold` 调到 15 以下**：低阈值只会制造高频噪声；即便有变构阈值 `+12.0` 自动脱敏兜底，也不如保持 `72.0` 默认高信噪比。
+- **别关 `require_sha256_pin`**：水合上下文虽然经过了 `SecretRedactor` 脱敏，但依然承载核心架构摘要；修改 `run.py` 后老老实实跑 `sha256sum` 更新 `awaken_driver.toml`。
+- **别让外部脚本直连 `body.db` 写表**：一切逆熵动作走 `body awaken settle` 或 `awaken_driver.v1` 回流，把最后一道防幻觉闸门留在 Rust Core 里。

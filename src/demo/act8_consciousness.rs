@@ -16,6 +16,8 @@ use super::{DemoBlackScreenMirror, DemoExecutionResult, DemoScenarioMeta};
 use crate::body::consciousness::{
     consume_morning_epiphany_for_brief, pulse_consciousness, MAX_EPIPHANY_BRIEF_BYTES,
 };
+use crate::body::consciousness_context::hydrate_somatic_context_cards;
+use crate::body::consciousness_hypothesis::build_introspection_thread;
 use crate::body::consciousness_verify::{settle_awakening, SettleAwakeningInput};
 use crate::config::ConsciousnessConfig;
 use crate::memory::MemoryManager;
@@ -77,6 +79,32 @@ pub fn run_scene_8() -> Result<DemoExecutionResult> {
         Some("demo:consciousness"),
         vec!["retro".to_string()],
     )?;
+    // 构造一对正交领域决策被词面相似度误标为互相隔离（验证 coexist:<a_id>:<b_id> 无损并存解绑）
+    let orth_a_id = mm.add(
+        "decision",
+        "记忆治理准则：写入边界执行证据分级，置顶真相禁止被未经验证推断覆盖",
+        Some("rfc27.revision.guard"),
+        Some("demo:consciousness"),
+        vec!["rfc27".to_string()],
+    )?;
+    let orth_b_id = mm.add(
+        "decision",
+        "意识唤醒准则：三网耦合仅在自由能越过变构阈值时点火，结案必须核验传出副本",
+        Some("rfc42.triple.network"),
+        Some("demo:consciousness"),
+        vec!["rfc42".to_string()],
+    )?;
+    if let (Ok(Some(mut rec_a)), Ok(Some(mut rec_b))) = (
+        sandbox.get_memory_by_id(&orth_a_id),
+        sandbox.get_memory_by_id(&orth_b_id),
+    ) {
+        rec_a.contradiction_refs = vec![orth_b_id.clone()];
+        rec_a.trust_level = "low".to_string();
+        rec_b.contradiction_refs = vec![orth_a_id.clone()];
+        rec_b.trust_level = "low".to_string();
+        sandbox.insert_memory(&rec_a)?;
+        sandbox.insert_memory(&rec_b)?;
+    }
 
     let cfg = ConsciousnessConfig {
         enabled: true,
@@ -95,6 +123,7 @@ pub fn run_scene_8() -> Result<DemoExecutionResult> {
         .clone()
         .ok_or_else(|| anyhow::anyhow!("scene-8 沙盒预期点火生成 impulse，但未触发"))?;
     let epiphany_line = consume_morning_epiphany_for_brief(&sandbox, &cfg).unwrap_or_default();
+    let hydrated_cards = hydrate_somatic_context_cards(&sandbox, &impulse.evidence_refs);
 
     // 2. 反刍空想尝试（伪造锚点）-> 必须被隔离
     let rumination = settle_awakening(
@@ -106,31 +135,40 @@ pub fn run_scene_8() -> Result<DemoExecutionResult> {
             evidence_refs: vec!["mem:nonexistent-fake-anchor".to_string()],
             resolved_conflicts: Vec::new(),
             proposed_memory_note: Some("应该多写一些反思日记".to_string()),
+            expected_prediction: None,
             tokens_spent: 0,
             driver_id: Some("demo-rumination".to_string()),
             dry_run: false,
         },
     )?;
 
-    // 3. 真逆熵结晶（引用真实记忆锚点并关闭冲突副本）
+    // 3. 真逆熵结晶（引用真实水合锚点：归档重复冲突副本 + 无损解绑正交决策并存）
     let crystal = settle_awakening(
         &sandbox,
         &cfg,
         SettleAwakeningInput {
             impulse_id: impulse.impulse_id.clone(),
-            monologue_summary: "核验 deploy.port 与 cache.ttl 两组冲突副本，建议收敛旧临时配置并保留现网真相。".to_string(),
+            monologue_summary: "核验水合证据卡片：归档 deploy.port 与 cache.ttl 临时旧副本，并对 rfc27/rfc42 正交架构决策执行无损解绑并存。".to_string(),
             evidence_refs: vec![
                 format!("mem:{m1_id}"),
                 format!("mem:{m3_id}"),
                 format!("mem:{m5_id}"),
+                format!("mem:{orth_a_id}"),
             ],
-            resolved_conflicts: vec![m2_id, m4_id],
-            proposed_memory_note: Some("现网端口与缓存 TTL 已完成冲突收敛，保留最新实证真相".to_string()),
+            resolved_conflicts: vec![
+                m2_id,
+                m4_id,
+                format!("coexist:{orth_a_id}:{orth_b_id}"),
+            ],
+            proposed_memory_note: Some("现网端口与缓存 TTL 已收敛旧副本，正交架构决策已无损解绑并存".to_string()),
+            expected_prediction: Some(format!("memory_pair_unlinked:{orth_a_id}:{orth_b_id}")),
             tokens_spent: 0,
             driver_id: Some("demo-crystal".to_string()),
             dry_run: false,
         },
     )?;
+    let post_pulse = pulse_consciousness(&sandbox, &cfg, false)?;
+    let thread = build_introspection_thread(&sandbox);
 
     let elapsed_us = t0.elapsed().as_micros();
     let epiphany_bytes = epiphany_line.len();
@@ -157,7 +195,12 @@ pub fn run_scene_8() -> Result<DemoExecutionResult> {
         with_body: json!({
             "impulse_id": impulse.impulse_id,
             "impulse_fp": impulse.impulse_fp,
+            "network_state": pulse.after.network_state,
+            "dominant_channel": pulse.after.dominant_channel,
             "free_energy_before": pulse.after.free_energy_score,
+            "effective_ignition_threshold": pulse.after.ignition_threshold,
+            "context_cards_hydrated": hydrated_cards.len(),
+            "hydrated_card_tags": hydrated_cards.iter().map(|c| json!({"ref_id": c.ref_id, "tags": c.tags})).collect::<Vec<_>>(),
             "epiphany_brief_line": epiphany_line,
             "epiphany_bytes": epiphany_bytes,
             "rumination_attempt": {
@@ -173,7 +216,14 @@ pub fn run_scene_8() -> Result<DemoExecutionResult> {
                 "conflicts_closed": crystal.conflicts_closed,
                 "delta_f": crystal.delta_f,
                 "crystal_memory_id": crystal.crystal_memory_id,
+                "hypothesis_id": crystal.hypothesis_id,
+                "hypothesis_predicate": crystal.hypothesis_predicate,
             },
+            "forward_verification": {
+                "hypotheses_confirmed": post_pulse.hypotheses_confirmed,
+                "hypotheses_falsified": post_pulse.hypotheses_falsified,
+            },
+            "introspection_thread": thread,
         }),
         roi_metrics: json!({
             "background_tokens_spent": 0,

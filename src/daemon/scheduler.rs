@@ -60,6 +60,8 @@ pub struct SchedulerCycleReport {
     pub consciousness_free_energy: f64,
     #[serde(default)]
     pub consciousness_impulse_staged: bool,
+    #[serde(default)]
+    pub consciousness_auto_dispatched: bool,
 }
 
 fn parse_auto_emp_report_cadences(
@@ -653,9 +655,10 @@ impl BackgroundScheduler {
             }
         }
 
-        // 10.6 RFC 42 0-Token 躯体 DMN 静息自由能脉动（跳过 `:memory:` 测试库，绝不发起后台 LLM 调用）
+        // 10.6 RFC 42 0-Token 躯体 DMN 静息自由能脉动（跳过 `:memory:` 测试库；仅显式 auto_dispatch_in_daemon=true 且非静息模式时派发外置驱动）
         let mut consciousness_free_energy = 0.0f64;
         let mut consciousness_impulse_staged = false;
+        let mut consciousness_auto_dispatched = false;
         if cfg.consciousness.enabled
             && crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some()
         {
@@ -667,6 +670,35 @@ impl BackgroundScheduler {
                 Ok(out) => {
                     consciousness_free_energy = out.after.free_energy_score;
                     consciousness_impulse_staged = out.impulse.is_some();
+                    let mode = crate::body::consciousness::ConsciousnessMode::from_str_lossy(
+                        &cfg.consciousness.mode,
+                    );
+                    if cfg.consciousness.auto_dispatch_in_daemon
+                        && matches!(
+                            mode,
+                            crate::body::consciousness::ConsciousnessMode::LocalSubconscious
+                                | crate::body::consciousness::ConsciousnessMode::ActiveMonologue
+                        )
+                    {
+                        if let Some(ref imp) = out.impulse {
+                            match crate::body::awaken_driver::run_awaken_driver(
+                                &self.storage,
+                                &cfg.consciousness,
+                                None,
+                                Some(&imp.impulse_id),
+                                None,
+                                None,
+                                false,
+                            ) {
+                                Ok(_) => consciousness_auto_dispatched = true,
+                                Err(err) => {
+                                    eprintln!(
+                                        "[Scheduler][Consciousness][WARN] 自动派发觉醒驱动失败: {err}"
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     eprintln!("[Scheduler][Consciousness][WARN] DMN 静息脉动失败: {}", e);
@@ -707,6 +739,7 @@ impl BackgroundScheduler {
             emp_reports_swept,
             consciousness_free_energy,
             consciousness_impulse_staged,
+            consciousness_auto_dispatched,
         };
 
         crate::audit::AuditLogger::record_best_effort(

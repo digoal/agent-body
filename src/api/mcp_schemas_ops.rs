@@ -623,6 +623,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("shift_id", serde_json::json!({ "type": "string", "description": "数字员工值班班次 ID（可选引用）" })),
             ("driver_id", serde_json::json!({ "type": "string", "description": "外置 awaken_driver.v1 驱动 ID（awaken_run/awaken_settle）" })),
             ("impulse_id", serde_json::json!({ "type": "string", "description": "意识觉醒冲动 ID（awaken_run/awaken_settle）" })),
+            ("expected_prediction", serde_json::json!({ "type": "string", "description": "可选主动推断可证伪谓词（zero_conflicts:<key>|memory_pair_unlinked:<a>:<b>|no_friction_recurrence:<target>|free_energy_below:<score>）" })),
             ("tokens_spent", serde_json::json!({ "type": "integer", "default": 0, "description": "本次唤醒实际消耗 Token（awaken_settle 账本记账）" })),
         ] {
             props.entry(k.to_string()).or_insert(v);

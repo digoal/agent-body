@@ -26,7 +26,7 @@ use crate::config::ConsciousnessConfig;
 use crate::feedback::anti_entropy::AntiEntropyEngine;
 use crate::hooks::prescription::truncate_utf8_bytes;
 use crate::hooks::telemetry_sink::{
-    record_hook_telemetry_with_storage_best_effort, HookTelemetryEvent, HOOK_TELEMETRY_STREAM,
+    record_hook_telemetry_with_storage_best_effort, HookTelemetryEvent,
 };
 use crate::scanner::redactor::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::Storage;
@@ -44,25 +44,14 @@ static CONSCIOUSNESS_RUMINATION_BLOCKED_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CONSCIOUSNESS_TOKENS_SPENT_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-pub fn record_ignition_metric() {
-    CONSCIOUSNESS_IGNITIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-}
-
+pub fn record_ignition_metric() { CONSCIOUSNESS_IGNITIONS_TOTAL.fetch_add(1, Ordering::Relaxed); }
 #[inline]
-pub fn record_crystal_settled_metric() {
-    CONSCIOUSNESS_CRYSTALS_SETTLED_TOTAL.fetch_add(1, Ordering::Relaxed);
-}
-
+pub fn record_crystal_settled_metric() { CONSCIOUSNESS_CRYSTALS_SETTLED_TOTAL.fetch_add(1, Ordering::Relaxed); }
 #[inline]
-pub fn record_rumination_blocked_metric() {
-    CONSCIOUSNESS_RUMINATION_BLOCKED_TOTAL.fetch_add(1, Ordering::Relaxed);
-}
-
+pub fn record_rumination_blocked_metric() { CONSCIOUSNESS_RUMINATION_BLOCKED_TOTAL.fetch_add(1, Ordering::Relaxed); }
 #[inline]
 pub fn record_tokens_spent_metric(tokens: u64) {
-    if tokens > 0 {
-        CONSCIOUSNESS_TOKENS_SPENT_TOTAL.fetch_add(tokens, Ordering::Relaxed);
-    }
+    if tokens > 0 { CONSCIOUSNESS_TOKENS_SPENT_TOTAL.fetch_add(tokens, Ordering::Relaxed); }
 }
 
 /// Prometheus 导出用的意识觉醒原子计数器快照。
@@ -126,6 +115,9 @@ pub struct InspirationBreakdown {
     pub serendipity_pairs: usize,
     /// 处于 72h 冷却期内的指纹数
     pub active_cooldown_fingerprints: usize,
+    /// 近 72h 未回应的已证伪前向假设（认识论惊奇）
+    #[serde(default)]
+    pub falsified_hypotheses: usize,
 }
 
 /// 零 Token 自由能快照 $F(t) \in [0, 100]$。
@@ -133,8 +125,18 @@ pub struct InspirationBreakdown {
 pub struct FreeEnergySnapshot {
     pub free_energy_score: f64,
     pub ignition_threshold: f64,
+    #[serde(default)]
+    pub base_ignition_threshold: f64,
+    #[serde(default)]
+    pub allostasis_offset: f64,
+    #[serde(default)]
+    pub allostasis_reason: String,
     pub ignited: bool,
     pub phase: String,
+    #[serde(default)]
+    pub network_state: String,
+    #[serde(default)]
+    pub dominant_channel: String,
     pub recommended_tier: u8,
     pub breakdown: InspirationBreakdown,
     pub evidence_refs: Vec<String>,
@@ -148,6 +150,8 @@ pub struct AwakeningImpulse {
     pub impulse_id: String,
     pub impulse_fp: String,
     pub mode: String,
+    #[serde(default)]
+    pub dominant_channel: String,
     pub free_energy_before: f64,
     pub ignition_threshold: f64,
     pub focus_question: String,
@@ -172,6 +176,14 @@ pub struct PulseOutcome {
     pub after: FreeEnergySnapshot,
     pub delta_f: f64,
     pub tier0_repairs_applied: usize,
+    #[serde(default)]
+    pub auto_settled_impulses: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_settled_ids: Vec<String>,
+    #[serde(default)]
+    pub hypotheses_confirmed: usize,
+    #[serde(default)]
+    pub hypotheses_falsified: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cow_branch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,10 +222,30 @@ pub struct TokenThermodynamicsLedger {
     pub budget_remaining_24h: u64,
     pub ignitions_total: usize,
     pub settled_crystals_total: usize,
+    #[serde(default)]
+    pub auto_settled_crystals_total: usize,
+    #[serde(default)]
+    pub delivered_epiphanies_total: usize,
+    #[serde(default)]
+    pub open_impulses_count: usize,
     pub tier0_resolved_total: usize,
     pub rumination_quarantined_total: usize,
     pub cumulative_negentropy_delta: f64,
+    #[serde(default)]
+    pub tier0_negentropy_delta: f64,
+    #[serde(default)]
+    pub crystal_negentropy_delta: f64,
     pub negentropy_yield_per_1k_tok: f64,
+    #[serde(default)]
+    pub allostasis_offset: f64,
+    #[serde(default)]
+    pub hypotheses_pending: usize,
+    #[serde(default)]
+    pub hypotheses_confirmed: usize,
+    #[serde(default)]
+    pub hypotheses_falsified: usize,
+    #[serde(default)]
+    pub prediction_accuracy_pct: f64,
     pub auto_downgraded_to_morning_epiphany: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub downgrade_reason: Option<String>,
@@ -227,12 +259,32 @@ pub struct ConsciousnessStatusReport {
     pub effective_mode: String,
     pub active_driver: String,
     pub ignition_threshold: f64,
+    #[serde(default)]
+    pub effective_ignition_threshold: f64,
+    #[serde(default)]
+    pub allostasis_offset: f64,
+    #[serde(default)]
+    pub allostasis_reason: String,
+    #[serde(default)]
+    pub auto_dispatch_in_daemon: bool,
+    #[serde(default)]
+    pub network_state: String,
+    #[serde(default)]
+    pub dominant_channel: String,
     pub rumination_cooldown_hours: u64,
     pub require_sha256_pin: bool,
     pub free_energy: FreeEnergySnapshot,
     pub thermodynamics: TokenThermodynamicsLedger,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged_epiphany: Option<AwakeningImpulse>,
+    #[serde(default)]
+    pub introspection_thread: crate::body::consciousness_hypothesis::IntrospectionThreadSummary,
+    #[serde(default)]
+    pub hypotheses: Vec<crate::body::consciousness_hypothesis::ConsciousnessHypothesis>,
+    #[serde(default)]
+    pub context_preview: Vec<crate::body::consciousness_context::SomaticContextCard>,
+    #[serde(default)]
+    pub f_trajectory: Vec<crate::body::consciousness_context::FreeEnergyPoint>,
     pub recent_stream: Vec<ConsciousnessStreamEvent>,
     pub drivers: Vec<crate::body::awaken_driver::AwakenDriverDescriptor>,
 }
@@ -257,13 +309,16 @@ pub(crate) fn compute_impulse_fp(evidence_refs: &[String], breakdown: &Inspirati
     let mut sorted: Vec<&str> = evidence_refs.iter().map(String::as_str).collect();
     sorted.sort_unstable();
     sorted.dedup();
-    let canonical = format!(
+    let mut canonical = format!(
         "d={}|r={}|s={}|refs={}",
         breakdown.open_memory_conflicts,
         breakdown.friction_signals,
         breakdown.serendipity_pairs,
         sorted.join(",")
     );
+    if breakdown.falsified_hypotheses > 0 {
+        canonical.push_str(&format!("|h={}", breakdown.falsified_hypotheses));
+    }
     let hex = sha256_hex_str(&canonical);
     let short: String = hex.chars().take(12).collect();
     format!("ab-imp-{short}")
@@ -458,79 +513,24 @@ fn count_open_memory_conflicts(storage: &Storage) -> (usize, Vec<String>) {
     (conflict_count, refs)
 }
 
-fn count_friction_signals(storage: &Storage) -> (usize, Vec<String>) {
-    let mut refs = Vec::new();
-    let mut seen_keys: BTreeSet<(String, String, String)> = BTreeSet::new();
-    let mut count = 0usize;
-    let cutoff = Utc::now() - Duration::hours(72);
-    let since_iso = Some(cutoff.to_rfc3339());
-
-    // 1. hook_telemetry 中的硬摩擦/错误/反刍告警（跳过自身 kind 防止自激放大）
-    let ht_filter = EventQueryFilter {
-        stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
-        since_iso: since_iso.clone(),
-        limit: 0,
-        ..Default::default()
-    };
-    if let Ok(mut rows) = storage.provider().event_query(&ht_filter) {
-        rows.reverse();
-        for r in rows {
-            let kind = r.payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-            if kind == TELEMETRY_KIND_CONSCIOUSNESS {
-                continue;
-            }
-            let tool = r.payload.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
-            let outcome = r
-                .payload
-                .get("outcome")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let is_friction = matches!(
-                outcome.as_str(),
-                "error" | "failed" | "harmful" | "unfulfilled" | "regressed" | "stale_rejected" | "tampered"
-            ) || (kind == "emp_self_retro"
-                && matches!(outcome.as_str(), "gap" | "miss" | "unfulfilled" | "regressed"));
-            if is_friction && seen_keys.insert((kind.to_string(), tool.to_string(), outcome)) {
-                count += 1;
-                if refs.len() < 12 {
-                    refs.push(format!("retro:{}", r.event_id));
-                }
-            }
-        }
-    }
-
-    // 2. FDE 岗位盲区信号
-    let gap_filter = EventQueryFilter {
-        stream: Some("fde_gap_signal".to_string()),
-        since_iso,
-        limit: 0,
-        ..Default::default()
-    };
-    if let Ok(mut rows) = storage.provider().event_query(&gap_filter) {
-        rows.reverse();
-        for r in rows {
-            let key = r
-                .entity_id
-                .as_deref()
-                .unwrap_or(&r.event_type)
-                .to_string();
-            if seen_keys.insert(("fde_gap_signal".to_string(), key, r.event_type.clone())) {
-                count += 1;
-                if refs.len() < 12 {
-                    refs.push(format!("gap:{}", r.event_id));
-                }
-            }
-        }
-    }
-
-    (count, refs)
+/// 零 Token 评估当前宿主躯干的自由能 $F(t) \in [0, 100]$（含三网突显分诊与变构稳态阈值标定）。
+pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> FreeEnergySnapshot {
+    evaluate_free_energy_with_exclusions(storage, cfg, &BTreeSet::new())
 }
 
-/// 零 Token 评估当前宿主躯干的自由能 $F(t) \in [0, 100]$。
-pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> FreeEnergySnapshot {
+/// 同 `evaluate_free_energy`，支持结算验真阶段无副作用地排除待结案的 `retro:`/`gap:`/`hyp:` 锚点以计算诚实 `ΔF`。
+pub(crate) fn evaluate_free_energy_with_exclusions(
+    storage: &Storage,
+    cfg: &ConsciousnessConfig,
+    extra_closed_refs: &BTreeSet<String>,
+) -> FreeEnergySnapshot {
     let now = Utc::now();
-    let threshold = cfg.ignition_threshold.clamp(10.0, 99.0);
+    let mode = ConsciousnessMode::from_str_lossy(&cfg.mode);
+    let allostasis = crate::body::consciousness_context::compute_allostasis_calibration(
+        storage,
+        cfg.ignition_threshold,
+    );
+    let threshold = allostasis.effective_threshold;
 
     let (open_conflicts, conflict_refs) = count_open_memory_conflicts(storage);
     let ae_defects = AntiEntropyEngine::audit(storage)
@@ -543,11 +543,22 @@ pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> Fre
         ((open_conflicts as f64) * 32.0 + (ae_defects as f64) * 8.0 + vitals_penalty * 0.8)
             .clamp(0.0, 100.0);
 
-    let (friction_signals, friction_refs) = count_friction_signals(storage);
-    let retro_friction_tension = ((friction_signals as f64) * 28.0).clamp(0.0, 100.0);
+    let (friction_signals, friction_refs) =
+        crate::body::consciousness_context::count_friction_signals_excluding(
+            storage,
+            extra_closed_refs,
+        );
+    let (falsified_hypotheses, hyp_refs) =
+        crate::body::consciousness_hypothesis::count_unaddressed_falsifications(
+            storage,
+            extra_closed_refs,
+        );
+    let retro_friction_tension =
+        ((friction_signals as f64) * 28.0 + (falsified_hypotheses as f64) * 18.0)
+            .clamp(0.0, 100.0);
 
     let (serendipity_pairs, serendipity_refs) =
-        crate::body::consciousness_verify::detect_serendipity_sparks(storage);
+        crate::body::consciousness_hypothesis::detect_serendipity_sparks(storage);
     // 宁缺毋滥：若没有真实跨领域交叉，严格保持 0.0
     let serendipity_tension = if serendipity_pairs == 0 {
         0.0
@@ -556,18 +567,10 @@ pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> Fre
     };
 
     let mut evidence_refs = Vec::new();
-    for r in conflict_refs
-        .into_iter()
-        .chain(friction_refs)
-        .chain(serendipity_refs)
-    {
-        if !evidence_refs.contains(&r) {
-            evidence_refs.push(r);
-        }
+    for r in conflict_refs.into_iter().chain(hyp_refs).chain(friction_refs).chain(serendipity_refs) {
+        if !evidence_refs.contains(&r) { evidence_refs.push(r); }
     }
-    if ae_defects > 0 && evidence_refs.len() < 16 {
-        evidence_refs.push(format!("anti_entropy:defects={ae_defects}"));
-    }
+    if ae_defects > 0 && evidence_refs.len() < 16 { evidence_refs.push(format!("anti_entropy:defects={ae_defects}")); }
 
     let cooldowns = active_rumination_cooldowns(storage, now);
     let preview_breakdown = InspirationBreakdown {
@@ -580,6 +583,7 @@ pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> Fre
         friction_signals,
         serendipity_pairs,
         active_cooldown_fingerprints: cooldowns.len(),
+        falsified_hypotheses,
     };
     let preview_fp = compute_impulse_fp(&evidence_refs, &preview_breakdown);
     let rumination_penalty = if cooldowns.contains_key(&preview_fp) {
@@ -588,86 +592,60 @@ pub fn evaluate_free_energy(storage: &Storage, cfg: &ConsciousnessConfig) -> Fre
         0.0
     };
 
-    let raw_f = 0.48 * dissonance_tension + 0.34 * retro_friction_tension + 0.18 * serendipity_tension
-        - rumination_penalty;
+    let raw_f = 0.48 * dissonance_tension + 0.34 * retro_friction_tension + 0.18 * serendipity_tension - rumination_penalty;
     let free_energy_score = round1(raw_f.clamp(0.0, 100.0));
     let ignited = cfg.enabled && free_energy_score >= threshold && !evidence_refs.is_empty();
-
-    let recommended_tier =
-        if !ignited || (ae_defects > 0 && open_conflicts == 0 && friction_signals == 0) {
-            0
-        } else if serendipity_pairs > 0 && open_conflicts == 0 {
-            1
-        } else {
-            2
-        };
-
-    let phase = if rumination_penalty > 0.0 {
-        "cooldown_quarantine"
-    } else if ignited {
-        "pre_ignition"
-    } else if free_energy_score >= threshold * 0.7 {
-        "tier0_autonomic"
-    } else {
-        "resting_dmn"
-    }
-    .to_string();
-
-    let spark_note = if serendipity_pairs == 0 {
-        "本周无牵强跨领域火花(0.0)"
-    } else {
-        "存在跨域高显著交汇"
+    let recommended_tier = if !ignited || (ae_defects > 0 && open_conflicts == 0 && friction_signals == 0) { 0 } else if serendipity_pairs > 0 && open_conflicts == 0 { 1 } else { 2 };
+    let phase = if rumination_penalty > 0.0 { "cooldown_quarantine" } else if ignited { "pre_ignition" } else if free_energy_score >= threshold * 0.7 { "tier0_autonomic" } else { "resting_dmn" }.to_string();
+    let spark_note = if serendipity_pairs == 0 { "本周无牵强跨领域火花(0.0)" } else { "存在跨域高显著交汇" };
+    let final_breakdown = InspirationBreakdown {
+        dissonance_tension: round1(dissonance_tension),
+        retro_friction_tension: round1(retro_friction_tension),
+        serendipity_tension: round1(serendipity_tension),
+        rumination_penalty: round1(rumination_penalty),
+        open_memory_conflicts: open_conflicts,
+        anti_entropy_defects: ae_defects,
+        friction_signals,
+        serendipity_pairs,
+        active_cooldown_fingerprints: cooldowns.len(),
+        falsified_hypotheses,
     };
+    let salience = crate::body::consciousness_context::classify_triple_network_salience(
+        mode,
+        ignited,
+        free_energy_score,
+        threshold,
+        &final_breakdown,
+    );
     let summary = format!(
-        "F(t)={free_energy_score:.1}/100 (阈值 {threshold:.1}) · 失调={:.1}(冲突={open_conflicts}, 熵缺陷={ae_defects}) · 摩擦={:.1}(信号={friction_signals}) · 灵感={:.1}({spark_note})",
-        dissonance_tension, retro_friction_tension, serendipity_tension
+        "F(t)={free_energy_score:.1}/100 (θ_eff={threshold:.1}, Δθ={:+.1}) · 三网={}/{} · 失调={:.1}(冲突={open_conflicts}, 熵缺陷={ae_defects}) · 摩擦={:.1}(信号={friction_signals}) · 灵感={:.1}({spark_note})",
+        allostasis.offset,
+        salience.network_state,
+        salience.dominant_channel,
+        dissonance_tension,
+        retro_friction_tension,
+        serendipity_tension
     );
 
     FreeEnergySnapshot {
         free_energy_score,
         ignition_threshold: round1(threshold),
+        base_ignition_threshold: allostasis.base_threshold,
+        allostasis_offset: allostasis.offset,
+        allostasis_reason: allostasis.reason,
         ignited,
         phase,
+        network_state: salience.network_state,
+        dominant_channel: salience.dominant_channel,
         recommended_tier,
-        breakdown: InspirationBreakdown {
-            dissonance_tension: round1(dissonance_tension),
-            retro_friction_tension: round1(retro_friction_tension),
-            serendipity_tension: round1(serendipity_tension),
-            rumination_penalty: round1(rumination_penalty),
-            open_memory_conflicts: open_conflicts,
-            anti_entropy_defects: ae_defects,
-            friction_signals,
-            serendipity_pairs,
-            active_cooldown_fingerprints: cooldowns.len(),
-        },
+        breakdown: final_breakdown,
         evidence_refs,
         summary,
         evaluated_at: now.to_rfc3339(),
     }
 }
 
-/// 生成严格 `<= 280` UTF-8 字节的晨间顿悟单行简报。
-pub(crate) fn build_epiphany_brief_line(
-    score: f64,
-    impulse_fp: &str,
-    conflicts: usize,
-    friction: usize,
-    refs: &[String],
-) -> String {
-    let sample_refs = refs
-        .iter()
-        .take(2)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(",");
-    let raw = format!(
-        "[🌅 觉醒顿悟 F={score:.1} | {impulse_fp}] 失调{conflicts}/摩擦{friction} ({sample_refs})；用 awaken_status/awaken_settle 闭环逆熵"
-    );
-    let safe = SecretRedactor::redact(&raw);
-    truncate_utf8_bytes(&safe, MAX_EPIPHANY_BRIEF_BYTES)
-}
-
-/// 执行一次零 Token 自由能脉冲：先跑 Tier-0 安全自愈，若残余 $F(t) \ge \theta$ 则签发脱敏觉醒脉冲。
+/// 执行一次零 Token 自由能脉冲：先跑 Tier-0 安全自愈与内感受隐式消解，若残余 $F(t) \ge \theta_{\text{eff}}$ 则签发脱敏觉醒脉冲。
 pub fn pulse_consciousness(
     storage: &Storage,
     cfg: &ConsciousnessConfig,
@@ -685,6 +663,10 @@ pub fn pulse_consciousness(
             before,
             delta_f: 0.0,
             tier0_repairs_applied: 0,
+            auto_settled_impulses: 0,
+            auto_settled_ids: Vec::new(),
+            hypotheses_confirmed: 0,
+            hypotheses_falsified: 0,
             cow_branch_id: None,
             impulse: None,
             cooldown_suppressed: false,
@@ -699,35 +681,46 @@ pub fn pulse_consciousness(
     if !dry_run && before.breakdown.anti_entropy_defects > 0 {
         if let Ok(rep) = AntiEntropyEngine::repair(storage, false) {
             cow_branch_id = rep.pre_repair_branch_id;
-            tier0_repairs = rep.missing_assets_marked
-                + rep.drifted_assets_refreshed
-                + rep.missing_segment_assets_refreshed
-                + rep.orphan_segments_deleted
-                + rep.dangling_links_deleted
-                + rep.zombie_skills_marked
-                + rep.zombie_mcps_marked
-                + rep.zombie_artifacts_marked
-                + rep.expired_memories_archived
-                + rep.fts_tables_rebuilt.len();
+            tier0_repairs = rep.missing_assets_marked + rep.drifted_assets_refreshed
+                + rep.missing_segment_assets_refreshed + rep.orphan_segments_deleted
+                + rep.dangling_links_deleted + rep.zombie_skills_marked
+                + rep.zombie_mcps_marked + rep.zombie_artifacts_marked
+                + rep.expired_memories_archived + rep.fts_tables_rebuilt.len();
         }
     }
 
-    let after = if tier0_repairs > 0 {
+    let mut after = if tier0_repairs > 0 {
         evaluate_free_energy(storage, cfg)
     } else {
         before.clone()
     };
-    let delta_f = round1((before.free_energy_score - after.free_energy_score).max(0.0));
+    let hyp_verify = crate::body::consciousness_hypothesis::verify_open_hypotheses(
+        storage,
+        after.free_energy_score,
+        dry_run,
+    );
+    if hyp_verify.falsified_count > 0 && !dry_run {
+        after = evaluate_free_energy(storage, cfg);
+    }
+    let auto_settle =
+        crate::body::consciousness_context::settle_resolved_open_impulses(storage, &after, dry_run);
+    let delta_f = round1(
+        (before.free_energy_score - after.free_energy_score)
+            .max(auto_settle.total_delta_f)
+            .max(0.0),
+    );
 
     // 若残余自由能低于阈值，零 Token 静息返回
     if !after.ignited || mode == ConsciousnessMode::SomaticOnly {
         let outcome = if tier0_repairs > 0 {
             "tier0_resolved"
+        } else if auto_settle.settled_count > 0 {
+            "interoceptive_settled"
         } else {
             "no_spark_resting"
         };
         if !dry_run {
-            let should_log = if tier0_repairs > 0 {
+            let should_log = if tier0_repairs > 0 || auto_settle.settled_count > 0 {
                 true
             } else {
                 let latest = query_consciousness_events(storage, 1);
@@ -779,11 +772,20 @@ pub fn pulse_consciousness(
             after,
             delta_f,
             tier0_repairs_applied: tier0_repairs,
+            auto_settled_impulses: auto_settle.settled_count,
+            auto_settled_ids: auto_settle.settled_ids,
+            hypotheses_confirmed: hyp_verify.confirmed_count,
+            hypotheses_falsified: hyp_verify.falsified_count,
             cow_branch_id,
             impulse: None,
             cooldown_suppressed: false,
             message: if tier0_repairs > 0 {
                 format!("Tier-0 自主逆熵修复 {tier0_repairs} 项缺陷 (ΔF={delta_f:.1})，残余自由能已回落至静息区")
+            } else if auto_settle.settled_count > 0 {
+                format!(
+                    "内感受 0-Token 自动闭环消解 {} 条历史待结案脉冲 (ΔF={delta_f:.1})，宿主回归静息稳态",
+                    auto_settle.settled_count
+                )
             } else {
                 "宿主稳态均衡，无牵强火花，保持 0-Token DMN 静息潜伏".to_string()
             },
@@ -811,6 +813,10 @@ pub fn pulse_consciousness(
             after,
             delta_f,
             tier0_repairs_applied: tier0_repairs,
+            auto_settled_impulses: auto_settle.settled_count,
+            auto_settled_ids: auto_settle.settled_ids,
+            hypotheses_confirmed: hyp_verify.confirmed_count,
+            hypotheses_falsified: hyp_verify.falsified_count,
             cow_branch_id,
             impulse: None,
             cooldown_suppressed: true,
@@ -828,6 +834,10 @@ pub fn pulse_consciousness(
                 after,
                 delta_f,
                 tier0_repairs_applied: tier0_repairs,
+                auto_settled_impulses: auto_settle.settled_count,
+                auto_settled_ids: auto_settle.settled_ids,
+                hypotheses_confirmed: hyp_verify.confirmed_count,
+                hypotheses_falsified: hyp_verify.falsified_count,
                 cow_branch_id,
                 impulse: None,
                 cooldown_suppressed: false,
@@ -858,6 +868,10 @@ pub fn pulse_consciousness(
             after,
             delta_f,
             tier0_repairs_applied: tier0_repairs,
+            auto_settled_impulses: auto_settle.settled_count,
+            auto_settled_ids: auto_settle.settled_ids,
+            hypotheses_confirmed: hyp_verify.confirmed_count,
+            hypotheses_falsified: hyp_verify.falsified_count,
             cow_branch_id,
             impulse: None,
             cooldown_suppressed: false,
@@ -865,14 +879,7 @@ pub fn pulse_consciousness(
         });
     }
 
-    let raw_focus = format!(
-        "当前自由能 F={:.1} 越过阈值 {:.1}：检出 {} 组记忆冲突/漂移、{} 项复盘摩擦、{} 对跨域候选。请仅依据所列 evidence_refs 判断主要矛盾并提出可验证的最小逆熵动作。",
-        after.free_energy_score,
-        after.ignition_threshold,
-        after.breakdown.open_memory_conflicts,
-        after.breakdown.friction_signals,
-        after.breakdown.serendipity_pairs
-    );
+    let raw_focus = crate::body::consciousness_context::build_salience_focus_question(&after);
     let safe_focus = SecretRedactor::redact(&raw_focus);
     if PromptInjectionScanner::scan_and_sanitize(&safe_focus).suspected {
         anyhow::bail!("PROMPT_INJECTION_BLOCKED: 生成的觉醒脉冲包含可疑注入载荷，已 Fail-Closed 拦截");
@@ -883,9 +890,11 @@ pub fn pulse_consciousness(
         Utc::now().format("%Y%m%d%H%M%S"),
         &uuid::Uuid::new_v4().simple().to_string()[..6]
     );
-    let epiphany_brief_line = build_epiphany_brief_line(
+    let epiphany_brief_line = crate::body::consciousness_context::build_epiphany_brief_line(
         after.free_energy_score,
+        &impulse_id,
         &impulse_fp,
+        &after.dominant_channel,
         after.breakdown.open_memory_conflicts,
         after.breakdown.friction_signals,
         &after.evidence_refs,
@@ -894,6 +903,7 @@ pub fn pulse_consciousness(
         impulse_id: impulse_id.clone(),
         impulse_fp: impulse_fp.clone(),
         mode: mode.as_str().to_string(),
+        dominant_channel: after.dominant_channel.clone(),
         free_energy_before: after.free_energy_score,
         ignition_threshold: after.ignition_threshold,
         focus_question: safe_focus,
@@ -919,7 +929,8 @@ pub fn pulse_consciousness(
             "impulse_staged",
             "ignited",
             &format!(
-                "id={impulse_id};fp={impulse_fp};f={:.1};refs={}",
+                "id={impulse_id};fp={impulse_fp};ch={};f={:.1};refs={}",
+                after.dominant_channel,
                 after.free_energy_score,
                 after.evidence_refs.len()
             ),
@@ -934,10 +945,14 @@ pub fn pulse_consciousness(
         after,
         delta_f,
         tier0_repairs_applied: tier0_repairs,
+        auto_settled_impulses: auto_settle.settled_count,
+        auto_settled_ids: auto_settle.settled_ids,
+        hypotheses_confirmed: hyp_verify.confirmed_count,
+        hypotheses_falsified: hyp_verify.falsified_count,
         cow_branch_id,
         impulse: Some(impulse),
         cooldown_suppressed: false,
-        message: format!("全局工作空间已点火 ({impulse_id} / {impulse_fp})，已生成 <=280B 晨间顿悟脉冲"),
+        message: format!("三网突显切换点火 ({impulse_id} / {impulse_fp})，已生成 <=280B 晨间顿悟脉冲"),
     })
 }
 

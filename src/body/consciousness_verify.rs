@@ -6,7 +6,7 @@
 //!   ③ 要么自由能真实下降 (`ΔF > 0.5`)，要么给出 `>= 2` 个真实锚点支撑的紧凑可证伪提案。
 //! - 未通过验真的长篇散文会被直接判为 `rumination_quarantine`，拒绝写入长期记忆并施加 `rumination_cooldown_hours` 冷却隔离。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::Result;
 use chrono::{Duration, Utc};
@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::consciousness::{
     append_consciousness_event, compute_impulse_fp, emit_consciousness_telemetry,
-    evaluate_free_energy, parse_rfc3339_utc, query_consciousness_events,
-    record_crystal_settled_metric, record_rumination_blocked_metric, record_tokens_spent_metric,
-    round1, AwakeningImpulse, ConsciousnessMode, ConsciousnessStatusReport,
-    ConsciousnessStreamEvent, TokenThermodynamicsLedger, MAX_EPIPHANY_BRIEF_BYTES,
-    MAX_STREAM_SCAN, RECENT_COOLDOWN_CHECK,
+    evaluate_free_energy, evaluate_free_energy_with_exclusions, parse_rfc3339_utc,
+    query_consciousness_events, record_crystal_settled_metric, record_rumination_blocked_metric,
+    record_tokens_spent_metric, round1, AwakeningImpulse, ConsciousnessMode,
+    ConsciousnessStatusReport, ConsciousnessStreamEvent, TokenThermodynamicsLedger,
+    MAX_EPIPHANY_BRIEF_BYTES, MAX_STREAM_SCAN, RECENT_COOLDOWN_CHECK,
 };
 use crate::config::ConsciousnessConfig;
 use crate::hooks::prescription::truncate_utf8_bytes;
@@ -39,6 +39,8 @@ pub struct SettleAwakeningInput {
     pub resolved_conflicts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_memory_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_prediction: Option<String>,
     #[serde(default)]
     pub tokens_spent: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +67,10 @@ pub struct SettleAwakeningOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crystal_memory_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hypothesis_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hypothesis_predicate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooldown_until: Option<String>,
     pub reason: String,
     pub monologue_summary: String,
@@ -75,118 +81,6 @@ fn memory_conflict_key(m: &MemoryRecord) -> Option<&str> {
         .iter()
         .find_map(|t| t.strip_prefix("conflict:").map(str::trim))
         .filter(|s| !s.is_empty())
-}
-
-fn memory_conflict_tags(m: &MemoryRecord) -> BTreeSet<&str> {
-    m.tags
-        .iter()
-        .filter_map(|t| t.strip_prefix("conflict:").map(str::trim))
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn is_cjk_char(c: char) -> bool {
-    ('\u{4E00}'..='\u{9FFF}').contains(&c)
-}
-
-fn extract_spark_terms(content: &str, stop: &BTreeSet<&str>) -> BTreeSet<String> {
-    let mut terms = BTreeSet::new();
-    for tok in content.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-') {
-        let lower = tok.to_ascii_lowercase();
-        let has_alpha = lower.bytes().any(|b| b.is_ascii_alphabetic());
-        if lower.len() >= 6 && has_alpha && !stop.contains(lower.as_str()) {
-            terms.insert(lower);
-        }
-    }
-    let mut run = String::new();
-    for ch in content.chars().chain(std::iter::once(' ')) {
-        if is_cjk_char(ch) {
-            run.push(ch);
-        } else if !run.is_empty() {
-            if run.chars().count() >= 3 && !stop.contains(run.as_str()) {
-                terms.insert(std::mem::take(&mut run));
-            } else {
-                run.clear();
-            }
-        }
-    }
-    terms
-}
-
-/// 严格遵守“宁缺毋滥”：仅扫描 active 记忆，稀有度 IDF 护栏 (2..=4 条)，跨 >=2 种类型且无共同 conflict:* 标签。
-pub(crate) fn detect_serendipity_sparks(storage: &Storage) -> (usize, Vec<String>) {
-    let active: Vec<_> = storage
-        .list_all_memories(500)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|m| m.status == "active")
-        .take(80)
-        .collect();
-    if active.len() < 2 {
-        return (0, Vec::new());
-    }
-
-    let stop: BTreeSet<&str> = [
-        "the", "and", "for", "with", "this", "that", "from", "into", "using", "agent", "body",
-        "true", "false", "none", "null", "test", "config", "file", "data", "path", "mode",
-        "error", "errors", "build", "state", "status", "check", "value", "query", "memory",
-        "memories", "cargo", "sqlite", "session", "workspace", "local", "table", "index", "count",
-        "score", "output", "input", "result", "report", "module", "target", "default", "system",
-        "server", "client", "command", "script", "token", "tokens", "agent-body", "https", "http",
-        "json", "toml", "rust", "python", "active", "archived", "updated", "created", "summary",
-        "detail", "evidence", "conflict", "decision", "experience", "note", "task", "should",
-        "already", "without", "before", "after", "when", "where", "which", "would", "could",
-        "version", "branch", "commit", "change", "changes", "failed", "passed", "enabled",
-        "disabled", "return", "string", "number", "object", "array", "field", "fields",
-        "已经完成", "需要注意", "默认配置", "当前系统", "执行结果", "相关内容",
-    ]
-    .into_iter()
-    .collect();
-
-    let mut anchors: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (idx, m) in active.iter().enumerate() {
-        for term in extract_spark_terms(&m.content, &stop) {
-            anchors.entry(term).or_default().push(idx);
-        }
-    }
-
-    let mut pairs = 0usize;
-    let mut refs = Vec::new();
-    for (_anchor, hits) in anchors {
-        if hits.len() < 2 || hits.len() > 4 {
-            continue;
-        }
-        let distinct_types: BTreeSet<&str> =
-            hits.iter().map(|&i| active[i].memory_type.as_str()).collect();
-        if distinct_types.len() < 2 {
-            continue;
-        }
-        let mut has_shared_conflict = false;
-        let tag_sets: Vec<BTreeSet<&str>> =
-            hits.iter().map(|&i| memory_conflict_tags(&active[i])).collect();
-        'outer: for i in 0..tag_sets.len() {
-            for j in (i + 1)..tag_sets.len() {
-                if tag_sets[i].intersection(&tag_sets[j]).next().is_some() {
-                    has_shared_conflict = true;
-                    break 'outer;
-                }
-            }
-        }
-        if has_shared_conflict {
-            continue;
-        }
-        pairs += 1;
-        if refs.len() < 4 {
-            refs.push(format!("mem:{}", active[hits[0]].id));
-            refs.push(format!("mem:{}", active[hits[1]].id));
-        }
-        if pairs >= 4 {
-            break;
-        }
-    }
-    refs.sort();
-    refs.dedup();
-    (pairs, refs)
 }
 
 fn verify_single_evidence_ref(
@@ -277,6 +171,13 @@ fn verify_single_evidence_ref(
             .map(|rows| rows.iter().any(|row| row.entity_id.as_deref() == Some(id)))
             .unwrap_or(false);
     }
+    if let Some(hyp_id) = r.strip_prefix("hyp:") {
+        let id = hyp_id.trim();
+        if id.is_empty() {
+            return false;
+        }
+        return crate::body::consciousness_hypothesis::find_hypothesis_by_id(storage, id).is_some();
+    }
     if let Some(def_str) = r.strip_prefix("anti_entropy:defects=") {
         if let Ok(n) = def_str.trim().parse::<usize>() {
             return n > 0 && (live_ae_defects > 0 || staged_refs.iter().any(|x| x == r));
@@ -298,53 +199,6 @@ fn is_impulse_already_settled(storage: &Storage, impulse_id: &str) -> bool {
         })
 }
 
-fn close_resolved_conflicts(storage: &Storage, resolved_conflicts: &[String], dry_run: bool) -> usize {
-    if dry_run || resolved_conflicts.is_empty() {
-        return 0;
-    }
-    // `list_all_memories` 已按 updated_at DESC 排序；仅处理 active 状态
-    let memories = storage.list_all_memories(500).unwrap_or_default();
-    let mut closed = 0usize;
-    for raw_key in resolved_conflicts {
-        let key = raw_key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        // 支持直接传 memory_id 或 conflict:<key>
-        if let Some(target_mem) = memories.iter().find(|m| m.id == key) {
-            if !target_mem.pinned
-                && target_mem.memory_type != "pinned"
-                && target_mem.status == "active"
-                && storage.update_memory_status(&target_mem.id, "archived").is_ok()
-            {
-                closed += 1;
-            }
-            continue;
-        }
-        let ckey = key.trim_start_matches("conflict:");
-        let matches: Vec<MemoryRecord> = memories
-            .iter()
-            .filter(|m| memory_conflict_key(m) == Some(ckey) && m.status == "active")
-            .cloned()
-            .collect();
-        if matches.len() < 2 {
-            continue;
-        }
-        // 稳定排序：pinned 优先置顶，其次保留最新 updated_at 的 1 条，归档较旧非 pinned 副本
-        let mut sorted = matches;
-        sorted.sort_by_key(|m| !(m.pinned || m.memory_type == "pinned"));
-        for stale in sorted.into_iter().skip(1) {
-            if stale.pinned || stale.memory_type == "pinned" {
-                continue;
-            }
-            if storage.update_memory_status(&stale.id, "archived").is_ok() {
-                closed += 1;
-            }
-        }
-    }
-    closed
-}
-
 /// 执行伴随放电验真结算：区分“真实逆熵结晶”与“无实证反刍空想”。
 pub fn settle_awakening(
     storage: &Storage,
@@ -352,6 +206,10 @@ pub fn settle_awakening(
     input: SettleAwakeningInput,
 ) -> Result<SettleAwakeningOutcome> {
     let impulse_opt = find_impulse_by_id(storage, &input.impulse_id);
+    let resolved_impulse_id = impulse_opt
+        .as_ref()
+        .map(|imp| imp.impulse_id.clone())
+        .unwrap_or_else(|| input.impulse_id.clone());
     let current_before = evaluate_free_energy(storage, cfg);
     let (impulse_fp, f_before) = match &impulse_opt {
         Some(imp) => (
@@ -365,9 +223,9 @@ pub fn settle_awakening(
     };
 
     // 0. 幂等防重复结案（允许仅被 quarantined_rumination 的脉冲携带真实锚点重试）
-    if is_impulse_already_settled(storage, &input.impulse_id) {
+    if is_impulse_already_settled(storage, &resolved_impulse_id) {
         return Ok(SettleAwakeningOutcome {
-            impulse_id: input.impulse_id,
+            impulse_id: resolved_impulse_id,
             impulse_fp,
             status: "already_settled".to_string(),
             accepted: false,
@@ -380,6 +238,8 @@ pub fn settle_awakening(
             conflicts_closed: 0,
             tokens_spent: 0,
             crystal_memory_id: None,
+            hypothesis_id: None,
+            hypothesis_predicate: None,
             cooldown_until: None,
             reason: "该觉醒脉冲已完成逆熵结晶结案，已拒绝重复写入与重复记账".to_string(),
             monologue_summary: SecretRedactor::redact(input.monologue_summary.trim()),
@@ -406,9 +266,9 @@ pub fn settle_awakening(
             if let Err(err) = append_consciousness_event(
                 storage,
                 "consciousness.rumination_quarantined",
-                Some(input.impulse_id.clone()),
+                Some(resolved_impulse_id.clone()),
                 serde_json::json!({
-                    "impulse_id": input.impulse_id,
+                    "impulse_id": resolved_impulse_id,
                     "impulse_fp": impulse_fp,
                     "status": "quarantined_rumination",
                     "reason": "prompt_injection_blocked",
@@ -428,11 +288,11 @@ pub fn settle_awakening(
                 storage,
                 "settle",
                 "injection_blocked",
-                &format!("id={};fp={impulse_fp}", input.impulse_id),
+                &format!("id={resolved_impulse_id};fp={impulse_fp}"),
             );
         }
         return Ok(SettleAwakeningOutcome {
-            impulse_id: input.impulse_id,
+            impulse_id: resolved_impulse_id,
             impulse_fp,
             status: "quarantined_rumination".to_string(),
             accepted: false,
@@ -445,6 +305,8 @@ pub fn settle_awakening(
             conflicts_closed: 0,
             tokens_spent: input.tokens_spent,
             crystal_memory_id: None,
+            hypothesis_id: None,
+            hypothesis_predicate: None,
             cooldown_until: Some(cooldown_until),
             reason: "PROMPT_INJECTION_BLOCKED: 独白或结晶内容命中注入规则，已 Fail-Closed 隔离".to_string(),
             monologue_summary: "（已拦截）".to_string(),
@@ -473,14 +335,24 @@ pub fn settle_awakening(
         }
     }
 
-    // 3. 若传入 resolved_conflicts 且非 dry_run，安全关闭非 pinned 旧冲突副本并重算自由能
+    // 3. 若传入 resolved_conflicts 且非 dry_run，安全关闭旧冲突副本（或无损解除正交误报隔离）；
+    //    对 retro:/gap:/hyp: 锚点采用无副作用排除重算，确保单条有效复盘/证伪回应也能得到诚实 ΔF。
     let conflicts_closed = if !verified_refs.is_empty() {
-        close_resolved_conflicts(storage, &input.resolved_conflicts, input.dry_run)
+        crate::body::consciousness_context::reconcile_conflict_entries(
+            storage,
+            &input.resolved_conflicts,
+            input.dry_run,
+        )
     } else {
         0
     };
-    let after_eval = if conflicts_closed > 0 {
-        evaluate_free_energy(storage, cfg)
+    let projected_closed_refs: BTreeSet<String> = verified_refs
+        .iter()
+        .filter(|r| r.starts_with("retro:") || r.starts_with("gap:") || r.starts_with("hyp:"))
+        .cloned()
+        .collect();
+    let after_eval = if conflicts_closed > 0 || !projected_closed_refs.is_empty() {
+        evaluate_free_energy_with_exclusions(storage, cfg, &projected_closed_refs)
     } else {
         current_before
     };
@@ -508,9 +380,9 @@ pub fn settle_awakening(
             if let Err(err) = append_consciousness_event(
                 storage,
                 "consciousness.rumination_quarantined",
-                Some(input.impulse_id.clone()),
+                Some(resolved_impulse_id.clone()),
                 serde_json::json!({
-                    "impulse_id": input.impulse_id,
+                    "impulse_id": resolved_impulse_id,
                     "impulse_fp": impulse_fp,
                     "status": "quarantined_rumination",
                     "reason": reason,
@@ -533,12 +405,12 @@ pub fn settle_awakening(
                 storage,
                 "settle",
                 "rumination_quarantined",
-                &format!("id={};fp={impulse_fp};vrefs={};df={delta_f:.1}", input.impulse_id, verified_refs.len()),
+                &format!("id={resolved_impulse_id};fp={impulse_fp};vrefs={};df={delta_f:.1}", verified_refs.len()),
             );
         }
 
         return Ok(SettleAwakeningOutcome {
-            impulse_id: input.impulse_id,
+            impulse_id: resolved_impulse_id,
             impulse_fp,
             status: "quarantined_rumination".to_string(),
             accepted: false,
@@ -551,18 +423,39 @@ pub fn settle_awakening(
             conflicts_closed,
             tokens_spent: input.tokens_spent,
             crystal_memory_id: None,
+            hypothesis_id: None,
+            hypothesis_predicate: None,
             cooldown_until: Some(cooldown_until),
             reason,
             monologue_summary: safe_summary,
         });
     }
 
-    // 5. 真逆熵结晶：落盘 MonologueCrystal 与可选经验记忆（绝不静默篡改 pinned 记忆）
+    // 5. 真逆熵结晶：落盘 MonologueCrystal、通道化经验记忆与主动推断前向假设（绝不静默篡改 pinned 记忆）
+    let dominant_channel = impulse_opt
+        .as_ref()
+        .map(|i| i.dominant_channel.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| after_eval.dominant_channel.clone());
+    let channel_tag = match dominant_channel.as_str() {
+        "friction_retrospective" => "dmn:prevention",
+        "episodic_synthesis" => "dmn:synthesis",
+        "conflict_reconciliation" => "dmn:reconciliation",
+        _ => "dmn:homeostasis",
+    };
+    let hypothesis_predicate = crate::body::consciousness_hypothesis::derive_hypothesis_predicate(
+        storage,
+        input.expected_prediction.as_deref(),
+        &input.resolved_conflicts,
+        &verified_refs,
+        after_eval.free_energy_score,
+    );
     let mut crystal_memory_id: Option<String> = None;
+    let mut hypothesis_id: Option<String> = None;
     if !input.dry_run {
         if let Some(ref note) = safe_note {
             let content = format!(
-                "[DMN 觉醒结晶 | {impulse_fp}] {note}\n验证锚点: {}\n自由能变化: ΔF={delta_f:.1}",
+                "[DMN 觉醒结晶 | {impulse_fp}] {note}\n验证锚点: {}\n自由能变化: ΔF={delta_f:.1}\n前向假设: {hypothesis_predicate}",
                 verified_refs.join(", ")
             );
             let mm = MemoryManager::new(storage.clone());
@@ -571,18 +464,33 @@ pub fn settle_awakening(
                 &content,
                 Some(&safe_summary),
                 Some("body:consciousness"),
-                vec!["dmn".to_string(), "negentropy".to_string()],
+                vec![
+                    "dmn".to_string(),
+                    "negentropy".to_string(),
+                    channel_tag.to_string(),
+                ],
             ) {
                 crystal_memory_id = Some(mid);
             }
         }
+        if let Some(hyp) = crate::body::consciousness_hypothesis::register_hypothesis(
+            storage,
+            &resolved_impulse_id,
+            &dominant_channel,
+            &safe_summary,
+            &hypothesis_predicate,
+            crate::body::consciousness_hypothesis::DEFAULT_VERIFY_AFTER_HOURS,
+        ) {
+            hypothesis_id = Some(hyp.hypothesis_id);
+        }
         if let Err(err) = append_consciousness_event(
             storage,
             "consciousness.crystal_settled",
-            Some(input.impulse_id.clone()),
+            Some(resolved_impulse_id.clone()),
             serde_json::json!({
-                "impulse_id": input.impulse_id,
+                "impulse_id": resolved_impulse_id,
                 "impulse_fp": impulse_fp,
+                "dominant_channel": dominant_channel,
                 "status": "settled_negentropy",
                 "monologue_summary": safe_summary,
                 "free_energy_before": f_before,
@@ -592,6 +500,8 @@ pub fn settle_awakening(
                 "unverified_refs": unverified_refs,
                 "conflicts_closed": conflicts_closed,
                 "crystal_memory_id": crystal_memory_id,
+                "hypothesis_id": hypothesis_id,
+                "hypothesis_predicate": hypothesis_predicate,
                 "tokens_spent": input.tokens_spent,
                 "driver_id": input.driver_id,
             }),
@@ -605,8 +515,7 @@ pub fn settle_awakening(
             "settle",
             "settled_negentropy",
             &format!(
-                "id={};fp={impulse_fp};vrefs={};df={delta_f:.1};tok={}",
-                input.impulse_id,
+                "id={resolved_impulse_id};fp={impulse_fp};vrefs={};df={delta_f:.1};tok={}",
                 verified_refs.len(),
                 input.tokens_spent
             ),
@@ -614,7 +523,7 @@ pub fn settle_awakening(
     }
 
     Ok(SettleAwakeningOutcome {
-        impulse_id: input.impulse_id,
+        impulse_id: resolved_impulse_id,
         impulse_fp,
         status: "settled_negentropy".to_string(),
         accepted: true,
@@ -627,6 +536,8 @@ pub fn settle_awakening(
         conflicts_closed,
         tokens_spent: input.tokens_spent,
         crystal_memory_id,
+        hypothesis_id,
+        hypothesis_predicate: Some(hypothesis_predicate),
         cooldown_until: None,
         reason: if delta_f > 0.5 {
             format!("伴随放电验真通过：自由能真实下降 ΔF={delta_f:.1}，已结晶归档")
@@ -668,7 +579,7 @@ pub fn latest_staged_impulse(storage: &Storage) -> Option<AwakeningImpulse> {
     None
 }
 
-/// 按 `impulse_id` 查找历史上已签发的脉冲（无论是否已在简报中投递）。
+/// 按 `impulse_id` 或 `impulse_fp` 查找历史上已签发的脉冲（无论是否已在简报中投递）。
 pub fn find_impulse_by_id(storage: &Storage, impulse_id: &str) -> Option<AwakeningImpulse> {
     let target = impulse_id.trim();
     if target.is_empty() {
@@ -679,7 +590,7 @@ pub fn find_impulse_by_id(storage: &Storage, impulse_id: &str) -> Option<Awakeni
             continue;
         }
         if let Ok(imp) = serde_json::from_value::<AwakeningImpulse>(ev.payload) {
-            if imp.impulse_id == target {
+            if imp.impulse_id == target || imp.impulse_fp == target {
                 return Some(imp);
             }
         }
@@ -801,7 +712,8 @@ pub fn compute_thermodynamics_ledger(
     let mut settled_crystals_total = 0usize;
     let mut tier0_resolved_total = 0usize;
     let mut rumination_quarantined_total = 0usize;
-    let mut cumulative_negentropy_delta = 0.0f64;
+    let mut tier0_negentropy_delta = 0.0f64;
+    let mut crystal_negentropy_delta = 0.0f64;
     let mut recent_outcomes: Vec<&str> = Vec::new();
 
     for ev in &events {
@@ -813,7 +725,7 @@ pub fn compute_thermodynamics_ledger(
             "consciousness.resting_pulse" => {
                 if ev.payload.get("outcome").and_then(|v| v.as_str()) == Some("tier0_resolved") {
                     tier0_resolved_total += 1;
-                    cumulative_negentropy_delta += ev
+                    tier0_negentropy_delta += ev
                         .payload
                         .get("delta_f")
                         .and_then(|v| v.as_f64())
@@ -822,7 +734,7 @@ pub fn compute_thermodynamics_ledger(
             }
             "consciousness.crystal_settled" => {
                 settled_crystals_total += 1;
-                cumulative_negentropy_delta += ev
+                crystal_negentropy_delta += ev
                     .payload
                     .get("delta_f")
                     .and_then(|v| v.as_f64())
@@ -851,6 +763,7 @@ pub fn compute_thermodynamics_ledger(
         }
     }
 
+    let cumulative_negentropy_delta = tier0_negentropy_delta + crystal_negentropy_delta;
     let budget_remaining_24h = cfg.daily_token_budget.saturating_sub(tokens_used_24h);
     let negentropy_yield_per_1k_tok = if tokens_used_24h > 0 {
         round1(cumulative_negentropy_delta * 1000.0 / (tokens_used_24h as f64))
@@ -877,16 +790,43 @@ pub fn compute_thermodynamics_ledger(
         (false, None)
     };
 
+    let (open_impulses_count, delivered_epiphanies_total, auto_settled_crystals_total) =
+        crate::body::consciousness_context::count_open_impulses_and_deliveries(storage);
+    let allostasis = crate::body::consciousness_context::compute_allostasis_calibration(
+        storage,
+        cfg.ignition_threshold,
+    );
+    let all_hyps = crate::body::consciousness_hypothesis::list_hypotheses(storage, MAX_STREAM_SCAN);
+    let hypotheses_pending = all_hyps.iter().filter(|h| h.status == "pending").count();
+    let hypotheses_confirmed = all_hyps.iter().filter(|h| h.status == "confirmed").count();
+    let hypotheses_falsified = all_hyps.iter().filter(|h| h.status == "falsified").count();
+    let verified_total = hypotheses_confirmed + hypotheses_falsified;
+    let prediction_accuracy_pct = if verified_total > 0 {
+        round1((hypotheses_confirmed as f64) * 100.0 / (verified_total as f64))
+    } else {
+        0.0
+    };
+
     TokenThermodynamicsLedger {
         tokens_used_24h,
         daily_token_budget: cfg.daily_token_budget,
         budget_remaining_24h,
         ignitions_total,
         settled_crystals_total,
+        auto_settled_crystals_total,
+        delivered_epiphanies_total,
+        open_impulses_count,
         tier0_resolved_total,
         rumination_quarantined_total,
         cumulative_negentropy_delta: round1(cumulative_negentropy_delta),
+        tier0_negentropy_delta: round1(tier0_negentropy_delta),
+        crystal_negentropy_delta: round1(crystal_negentropy_delta),
         negentropy_yield_per_1k_tok,
+        allostasis_offset: allostasis.offset,
+        hypotheses_pending,
+        hypotheses_confirmed,
+        hypotheses_falsified,
+        prediction_accuracy_pct,
         auto_downgraded_to_morning_epiphany: auto_downgraded,
         downgrade_reason,
     }
@@ -912,9 +852,24 @@ pub fn consciousness_status_report(
         configured_mode
     };
     let staged_epiphany = latest_staged_impulse(storage);
+    let preview_refs: &[String] = staged_epiphany
+        .as_ref()
+        .map(|imp| imp.evidence_refs.as_slice())
+        .unwrap_or(free_energy.evidence_refs.as_slice());
+    let context_preview =
+        crate::body::consciousness_context::hydrate_somatic_context_cards(storage, preview_refs);
+    let f_trajectory = crate::body::consciousness_context::build_free_energy_trajectory(
+        storage,
+        free_energy.free_energy_score,
+        16,
+    );
     let recent_stream = list_consciousness_stream(storage, stream_limit.clamp(1, 50), None);
     let drivers_dir = crate::body::awaken_driver::resolve_awaken_drivers_dir(&cfg.drivers_dir);
     let drivers = crate::body::awaken_driver::list_awaken_drivers(&drivers_dir).unwrap_or_default();
+
+    let introspection_thread =
+        crate::body::consciousness_hypothesis::build_introspection_thread(storage);
+    let hypotheses = crate::body::consciousness_hypothesis::list_hypotheses(storage, 12);
 
     ConsciousnessStatusReport {
         enabled: cfg.enabled,
@@ -922,11 +877,21 @@ pub fn consciousness_status_report(
         effective_mode: effective_mode.as_str().to_string(),
         active_driver: cfg.active_driver.clone(),
         ignition_threshold: round1(cfg.ignition_threshold),
+        effective_ignition_threshold: free_energy.ignition_threshold,
+        allostasis_offset: free_energy.allostasis_offset,
+        allostasis_reason: free_energy.allostasis_reason.clone(),
+        auto_dispatch_in_daemon: cfg.auto_dispatch_in_daemon,
+        network_state: free_energy.network_state.clone(),
+        dominant_channel: free_energy.dominant_channel.clone(),
         rumination_cooldown_hours: cfg.rumination_cooldown_hours,
         require_sha256_pin: cfg.require_sha256_pin,
         free_energy,
         thermodynamics,
         staged_epiphany,
+        introspection_thread,
+        hypotheses,
+        context_preview,
+        f_trajectory,
         recent_stream,
         drivers,
     }
